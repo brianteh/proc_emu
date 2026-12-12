@@ -43,6 +43,8 @@
 | 16 | Post-layout SDF simulation measured and **descoped** with reasons (F48) | `398614e` |
 | 17 | FPGA bench port for the MicroPhase A7-Lite (XC7Z010): top, real pin XDC, Vivado batch build, host-SPI loader | `b0b8f47` |
 | 18 | First Vivado build used the wrong board's pin file (A7-Lite); switched to the **Z7-Lite** map from the vendor manual (`N18` clock, `P15`/`U12` LEDs, JP1 header) and built a 3-pin self-test bitstream: **3,512 LUTs (19.95 %), 1,715 FFs (4.87 %), WNS +8.945 ns, WHS +0.023 ns** at 50 MHz (F49) | `223b5e6` |
+| 19 | Header build closes after fixing the output-delay constraint (5 ns → 2 ns) and false-pathing the asynchronous inputs: **3,431 LUTs (19.49 %), 1,589 FFs (4.51 %), 27 IOB, WNS +1.276 ns**; self-test bitstream flashed over JTAG (F50) | this commit |
+| 20 | Recorded the cross-engine translation route table (`ROUTE0=0x81`, `ROUTE1=0x80`, `BRIDGE_EN=0x03`) and its catch: buffer-then-drop with `sticky_rxovr`, need for flow control (F51), plus the FIFO-depth trade-off (F52) | this commit |
 
 ## Numbers worth quoting
 
@@ -89,6 +91,9 @@
 | F47 | Precheck passed 10/10 on the first correct-PDK attempt |
 | F48 | Post-layout SDF sim measured, descoped, and why |
 | F49 | The A7-Lite 7010 pin table is the 7020 map; self-test build (3 pins) added, header bench waits on the 7010 schematic |
+| F50 | Header build timing miss was an over-tight output delay (5 ns → 2 ns, inputs false-pathed); final +1.276 ns |
+| F51 | Cross-engine A↔B translation works; the catch is buffer-then-drop with `sticky_rxovr`, not wire backpressure |
+| F52 | FIFO depth is burst tolerance, not throughput; 8 is the ASIC fit, 32 is nearly free on the FPGA |
 
 ## Still open / deliberately not done
 

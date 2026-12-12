@@ -30,7 +30,7 @@ if {$mode eq "selftest"} {
 } elseif {$mode eq "full"} {
     set top  "z7010_top"
     set xdc  [file join $here z7010_header.xdc]
-    set bit  [file join $out z7010_top.bit]
+    set bit  [file join $out z7010_header.bit]
     puts "== mode: full header bench"
 } else {
     error "unknown mode '$mode' (use selftest or full)"

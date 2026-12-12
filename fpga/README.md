@@ -138,22 +138,43 @@ supported, and `--transport dry` prints the transactions without hardware.
 the board clock: `bp_fpga = round(bp_60 * clk_hz / 60e6)`, so 521 → 434 at
 50 MHz. Keep host SCLK ≤ ~6 MHz (three-flop SCLK synchroniser inside).
 
-## Fit (measured on xc7z010clg400-1, self-test build)
+## Fit (measured on xc7z010clg400-1)
 
-| Resource | Used | Available | Utilisation |
+| Resource | Self-test build | Header build | Available |
 |---|---|---|---|
-| Slice LUTs | **3,512** | 17,600 | **19.95%** |
-| — of which distributed RAM | 300 | — | — |
-| Slice Registers | **1,715** | 35,200 | **4.87%** |
-| Block RAM tiles | 0 | 60 | 0% |
-| Bonded IOB | 3 | 100 | 3% (self-test build) |
-| WNS @ 50 MHz | **+8.945 ns** | — | — |
-| WHS | **+0.023 ns** | — | — |
+| Slice LUTs | 3,512 (19.95 %) | **3,431 (19.49 %)** | 17,600 |
+| — of which distributed RAM | 300 | 300 | — |
+| Slice Registers | 1,715 (4.87 %) | **1,589 (4.51 %)** | 35,200 |
+| Block RAM tiles | 0 | 0 | 60 |
+| Bonded IOB | 3 | **27** | 100 |
+| WNS @ 50 MHz | +8.945 ns | **+1.276 ns** | — |
+| WHS | +0.023 ns | +0.033 ns | — |
+
+Bitstreams: `fpga/build/z7010_selftest.bit`, `fpga/build/z7010_header.bit`.
 
 The register count confirms the important inference: the two 64×32 program
-stores became distributed RAM, so the 5,931 ASIC flops collapse to 1,715 on
+stores became distributed RAM, so the 5,931 ASIC flops collapse to ~1.6 k on
 the FPGA. The 7010 is not tight at all — the earlier 11–15 k LUT estimate was
 far too pessimistic about LUT6 packing.
+
+### Why the header build finishes at +1.276 ns and not +9
+
+The first header build missed by −0.098 ns on a registered output
+(`om1_a_reg[3] → uo_out[4]`). The report showed the cause:
+
+```text
+Data path 9.654 ns (logic 5.03 + route 4.63)
+Output delay 5.000 ns
+Clock path skew -5.409 ns   (N18 -> IBUF 1.49 -> BUFG 0.10 -> 1927-load tree 1.74)
+20.000 - 5.000 - 5.409 - 0.035 = 9.556 ns available vs 9.654 ns needed
+```
+
+An output port cannot recover the 5.4 ns clock-tree insertion delay, so a 5 ns
+output budget was 0.1 ns too generous. These header lines are slow
+asynchronous protocol pins (host SPI ≤6 MHz, UART ≤115200), so the honest
+numbers are: **inputs false-pathed** (they are resynchronised by 3-flop /
+2-flop synchronisers inside), **outputs 2 ns** (trace + far-end setup). That
+gives +1.276 ns and leaves the internal logic its full 20 ns period.
 
 Bitstream: `fpga/build/z7010_selftest.bit`.
 

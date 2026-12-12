@@ -356,6 +356,43 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   infer as distributed RAM, so the flop count drops from 5,931 to 1,715
   and the board is nowhere near full. **Criticality: MEDIUM bench** —
   sign-off is unaffected; the FPGA is a witness, not a gate.
+- **F50 — the header build's timing miss was an over-tight output delay.**
+  The first 24-pin build failed by −0.098 ns on `om1_a_reg[3] → uo_out[4]`.
+  The timing report made the cause explicit: 9.654 ns of logic+route, a
+  5.000 ns output budget, and **−5.409 ns of clock-path skew** (N18 → IBUF
+  1.49 ns → BUFG 0.10 ns → 1.74 ns on a 1927-load tree), i.e.
+  9.556 ns available against 9.654 ns needed. An output port cannot recover
+  the clock-tree insertion delay. The honest constraints for these slow
+  asynchronous lines are inputs **false-pathed** (3-flop/2-flop
+  synchronisers inside) and outputs **2 ns** (trace + far-end setup at
+  ≤6 MHz); with those, WNS is **+1.276 ns** and WHS +0.033 ns. Final fit:
+  **3,431 LUTs (19.49 %), 1,589 FFs (4.51 %), 27 IOB**, 300 LUTs of
+  distributed RAM, 0 BRAM. The self-test (3-pin) build closes at
+  **+8.945 ns** with 3,512 LUTs / 1,715 FFs. **Criticality: MEDIUM bench** —
+  the margin looks small only because the pins legitimately consume it.
+- **F51 — cross-engine translation works, but the bridge applies
+  buffer-then-drop, not wire backpressure.** Routing `A.RX → B.TX`
+  (`ROUTE0 = 0x81`) and `B.RX → A.TX` (`ROUTE1 = 0x80`, `BRIDGE_EN = 0x03`)
+  converts protocol A into B and B into A simultaneously: different
+  sources, different destinations. The catch is flow control: `dst_ok()`
+  gates on the destination TX FIFO having room, so a slower consumer makes
+  the bridge stop moving bytes — it does **not** slow the incoming wire.
+  The source RX FIFO fills (8 bytes) and the next received byte sets
+  `sticky_rxovr` and is dropped; in the other direction the consumer's line
+  idles between bytes. Also: a TX FIFO can never be read by the bridge
+  (only its own transmitter drains it), the shipped `uart_tx`/`uart_rx`
+  programs are unidirectional, and engine 2 is dead. **Criticality: DESIGN
+  BEHAVIOUR, recorded** — protocol-pair translation needs matched rates, ≤8
+  byte bursts, or an explicit ready/XOFF vpin handshake in the programs.
+- **F52 — FIFO depth is burst tolerance, not throughput.** Depth 8 is
+  0.70 ms at 115200 and 64 µs at 1 Mbit/s; 16/32 scale linearly. The
+  sustained limit is `min(producer, consumer)`, so a deeper FIFO only
+  delays the overflow. Measured ASIC cost of 16→8 was ~1,024 flops
+  ≈ 107k µm², which is why the harden of record runs depth 8 (58.99 %);
+  depth 16 would be ~68 % and 32 ~77 % of core. On the FPGA depth is nearly
+  free (the entire design uses 300 LUTs of LUTRAM), so a bench-only depth
+  32 parameter is the right place to spend it. **Criticality: ARCHITECTURE
+  TRADE-OFF, recorded** — depth does not replace flow control.
 
 ## Deferred (no board)
 

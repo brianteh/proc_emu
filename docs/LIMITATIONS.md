@@ -103,6 +103,69 @@ Future protocols:
   validates static `.sys` files, not arbitrary host writes.
 - Engine 2 routes are dead (source count 0; destination has no engine).
 
+### Engine-to-engine translation (protocol A ↔ protocol B)
+
+The bridge can translate one engine's protocol into the other engine's
+protocol, in both directions at once. The direction is always
+**source.RX FIFO → destination.TX FIFO**: a byte received on engine A's pins
+is pushed into engine B's transmitter, which then sends it on B's protocol.
+
+| Register | Source | Write | Effect |
+|---|---|---|---|
+| `0x07` `BRIDGE_EN` | — | `0x03` | enable sources 0 and 1 |
+| `0x08` `ROUTE0` | engine 0 RX | `0x81` | A.RX → B.TX |
+| `0x09` `ROUTE1` | engine 1 RX | `0x80` | B.RX → A.TX |
+
+Destination encoding is `route[2:0]`: `0/1/2` = engine 0/1/2 TX FIFO, other =
+host RX. `route[7]` is the valid bit. The two routes are legal
+simultaneously because they use different sources and different destinations.
+
+- **A TX FIFO cannot be read by the bridge.** It is drained by its own
+  engine's transmitter; there is no "TX → other RX" path.
+- **The catch: pressure is buffer-then-drop, not wire backpressure.**
+  `dst_ok()` requires the destination TX FIFO to have room, so when the
+  consumer is slower the bridge simply stops moving bytes. Nothing throttles
+  the incoming wire: the UART keeps sampling and the SPI slave keeps
+  shifting. The source RX FIFO fills (8 bytes), and the next received byte
+  sets `sticky_rxovr` and is **dropped**. In the other direction the
+  consumer's TX FIFO runs dry and its line idles between bytes.
+- **Depth 8 is the whole budget:** ~0.7 ms at 115200 baud, ~64 µs at
+  1 Mbit/s SPI. A rate mismatch therefore overflows quickly; a deeper FIFO
+  only delays the overflow (see below).
+- **Full-duplex translation needs duplex programs.** The shipped demos are
+  unidirectional (`uart_tx` *or* `uart_rx`), and each engine is one
+  sequencer, so those give one direction at a time. The ISA can express
+  both paths; that is a program-authoring task, not an RTL change.
+- Real backpressure must be protocol-level: assert a "ready"/XOFF vpin from
+  the consumer and honour it in the producer's program.
+
+### FIFO depth
+
+Depth buys **burst tolerance**, never throughput. The sustained limit is
+`min(producer, consumer)`; a deeper FIFO only delays the overflow.
+
+| Depth | Buffer @115200 (87 µs/byte) | Buffer @1 Mbit/s SPI (8 µs/byte) |
+|---|---|---|
+| 8 (shipped) | 0.70 ms | 64 µs |
+| 16 | 1.39 ms | 128 µs |
+| 32 | 2.78 ms | 256 µs |
+
+It absorbs host scheduling jitter (USB round-trip is milliseconds), short
+protocol turnarounds, and N-byte bursts with N ≤ depth. It does **not** add
+flow control, and it does not raise sustained throughput.
+
+Cost on the ASIC (measured 16→8 delta was ~1,024 flops ≈ 107k µm²):
+
+| Depth | Area (est.) | vs core |
+|---|---|---|
+| 8 | 712,741 µm² | 58.99 % |
+| 16 | ~820,000 µm² | ~68 % |
+| 32 | ~927,000 µm² | ~77 % |
+
+On the FPGA it is nearly free (LUTRAM): the whole design uses 300 LUTs of
+distributed RAM for both program stores and all FIFOs, so depth 32 is a
+bench-only parameter, not an ASIC change.
+
 ### Instruction memory
 
 - **64 words is the flop capacity.** Complex future framing (full USB,

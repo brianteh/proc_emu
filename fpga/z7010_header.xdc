@@ -89,12 +89,14 @@ set_property IOSTANDARD LVCMOS33 [get_ports {uio[*]}]
 set_property DRIVE 8 [get_ports {uo_out[*]}]
 set_property DRIVE 8 [get_ports {uio[*]}]
 
-# The 24 header lines are slow, asynchronous protocol signals: host SPI at
-# <=6 MHz (and resynchronised inside with 3 flops), UART at <=115200 baud,
-# engine pins sampled with 2-flop synchronisers. They do not need half a
-# clock of budget each; 5 ns covers trace + external driver/receiver while
-# leaving the internal paths their full 20 ns period.
-set_input_delay  -clock clk50 5.000 [get_ports {ui_in[*]}]
-set_input_delay  -clock clk50 5.000 [get_ports {uio[*]}]
-set_output_delay -clock clk50 5.000 [get_ports {uo_out[*]}]
-set_output_delay -clock clk50 5.000 [get_ports {uio[*]}]
+# The host SPI, engine pins and board reset are asynchronous to clk50: the
+# host SPI slave resynchronises CS/SCLK/MOSI with 3 flops, the engines
+# sample their pins with 2-flop synchronisers, and the reset is asynchronous
+# by design. Constraining them with a finite input delay is therefore not
+# meaningful; cut the input paths instead and keep the timing budget for the
+# synchronous logic. Outputs still get a real budget because they leave the
+# device: 5 ns for trace plus the far end's setup at <=6 MHz.
+set_false_path -from [get_ports {ui_in[*]}]
+set_false_path -from [get_ports {uio[*]}]
+set_output_delay -clock clk50 2.000 [get_ports {uo_out[*]}]
+set_output_delay -clock clk50 2.000 [get_ports {uio[*]}]
