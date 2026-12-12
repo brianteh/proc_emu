@@ -267,7 +267,8 @@ from LibreLane.
 - **F44 — for IHP, the sign-off DRC is KLayout, not Magic.** The TT
   precheck gates each check by technology
   (`tt/precheck/precheck.py`): `Magic DRC` runs only for `sky130A`, while
-  `ihp-sg13cmos5l` gets `KLayout SG13CMOS5L DRC` (`sg13cmos5l_mr.drc`)
+  `ihp-sg13cmos5l` gets `KLayout SG13CMOS5L DRC` — the PDK's own deck,
+  `…/ihp-sg13cmos5l/libs.tech/klayout/tech/drc/ihp-sg13cmos5l.drc` —
   plus the pin-label, boundary, power-pin, layer, zero-area and Verilog
   checks. The competition FAQ says the same: "the precheck and shuttle
   sign-off use KLayout DRC, not Magic". LVS is **not** in the precheck; it
