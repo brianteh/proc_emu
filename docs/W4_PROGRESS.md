@@ -486,6 +486,40 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   bug in `pe_top.v`; it needs a lint/synthesis check before sustained bridge
   traffic is claimed, and it blocks any top-level pacing demonstration.
   Not changed here (RTL out of scope). **Criticality: RTL/TOOLING, open.**
+- **F65 — one route holds 16 bytes, and that is the whole mismatch budget.**
+  In-flight = source RX (8) + destination TX (8) (`pe_top.v:62`, `:150`,
+  `:167`); the bridge has no register, it pops and pushes in the same cycle
+  (`pe_top.v:507-514`, `484-495`). A stalled consumer lets a burst split
+  across both FIFOs, so the 17th byte is the first loss. `POP_TX` removes a
+  byte at its first bit, so the OSR byte adds no capacity. The loss is the
+  source's `PUSH_RX` (`sticky_rxovr`), because the bridge refuses to pop
+  when `dst_ok` is false — which is exactly the flag `RX_NOT_FULL` pacing
+  watches. Bench caveat: `tb_engine` uses depth 16 (D = 32), `tb_top`/ASIC
+  8 (D = 16); a shared destination shares its 8.
+  **Criticality: ARCHITECTURE, recorded.**
+- **F66 — the mismatch ceiling is structural: rate becomes time or loss.**
+  Loss-free iff `produced − consumed ≤ 16`. The best current-design
+  operating point is producer pacing: any ratio, lossless, throughput = the
+  slow side, latency ≤ 16 consumer byte times. Unpaced tolerance is 16
+  bytes of burst/jitter and no sustained excess; matching the byte rate
+  (`T_B/T_A = bits_A/bits_B`, e.g. SCLK ≈ 92.16 kHz for UART 115200 ↔ SPI)
+  is the only zero-latency answer; a host bridge can buffer arbitrarily at
+  the cost of the host link. Eight conditions for a trouble-free translation
+  (byte framing, the invariant, a stallable producer, a consumable sink, no
+  silent upstream drop, deadlines covering `D × T_consumer`, one clock
+  domain, CRC downgrade) are in `docs/FLOW_CONTROL_STAGES.md`.
+  **Criticality: USAGE CONTRACT, recorded.**
+- **F67 — the reference project solves the same problem differently.**
+  The vendored reference is one engine with five EDF-scheduled lanes and
+  **no on-chip translation**; the host is the byte path (its PIT does
+  learn→spec→emulate across two chips). It answers rate mismatch with
+  *report, never stall*: four 2-deep queues (`TXD = 2`, `TXN = 4`), sticky
+  TX-full, per-lane underrun that sends a zero byte, sticky RX-drop, and a
+  host that paces from the status frame. What it does bound is time
+  (non-preemptive EDF + response-time analysis). Our bridge is the
+  capability it lacks; its host-visible flags are the capability we lack.
+  Full comparison in `docs/FLOW_CONTROL_STAGES.md`.
+  **Criticality: ARCHITECTURE COMPARISON, recorded.**
 
 ## Deferred (no board)
 

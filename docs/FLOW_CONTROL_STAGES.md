@@ -119,6 +119,124 @@ resolved (or the bench must kick `BRIDGE_EN` after every stall, which is a
 workaround, not a fix). The engine-level matrix above is the part that is
 cycle-exact verified today.
 
+## Route capacity: why 16 bytes
+
+A byte that the source has received but the destination has not yet started
+to transmit sits in one of exactly two places:
+
+1. the source engine's **RX FIFO** (written by `PUSH_RX`, read by the
+   bridge), and
+2. the destination engine's **TX FIFO** (written by the bridge, read by
+   `POP_TX`).
+
+The bridge stores nothing: it is one combinational block that asserts
+`b_rx_popN` and calls `do_dst(...)` in the same cycle (`pe_top.v:507-514`,
+`484-495`), and both take effect on the same clock edge. Both FIFOs are 8
+deep in the shipped configuration (`pe_top.v:62` `localparam FIFO_DEPTH = 8`,
+passed to both engines at `:150` and `:167`), so
+
+```
+D = 8 (source RX) + 8 (dest TX) = 16 bytes in flight per route.
+```
+
+- **Not 8:** the bridge keeps draining RX into TX until TX is full, so a
+  burst splits across both. With a stalled consumer: 8 land in RX, move to
+  TX; the next 8 fill RX; the **17th** `PUSH_RX` is the first to be lost.
+- **Not 17:** `POP_TX` removes a byte at the *first bit* of its frame, i.e.
+  popping is the consumption event. A byte already in the OSR no longer
+  occupies buffer space and adds no capacity.
+- **Where the loss happens:** the bridge tests `dst_ok(dsel)` *before*
+  popping (`pe_top.v:509`), so with a full destination it simply stops. The
+  source RX then fills and the loss is the source's own `PUSH_RX` setting
+  `sticky_rxovr`. That is why `WAIT_COND ., 0, RX_NOT_FULL` is the correct
+  check — it watches the same 8 bytes that overflow.
+- **Caveats on the number:** `tb_engine.v` instantiates `FIFO_DEPTH(16)`, so
+  the engine bench has `D = 32`; `tb_top`/the ASIC have `D = 16`. Mixing
+  them (16-deep engine under an 8-deep `pe_top`) is what corrupted one early
+  measurement. If several sources route to one destination, the 8 in its TX
+  is shared, so each source's slack is its own 8 RX plus a fair share of
+  that 8. The host route is the same arithmetic: host TX FIFO 8 + engine TX
+  8 = 16.
+
+## The best achievable on a mismatch
+
+Everything follows from one invariant: for each route,
+
+> **a translation is loss-free exactly while `produced(t) − consumed(t) ≤ D`
+> for all `t`.**
+
+| Mode | Guarantee | Throughput | Added latency |
+|---|---|---|---|
+| **A. Match the byte rate** | `T_B/T_A = bits_A/bits_B` | maximum (slow side's line rate) | one frame |
+| **B. Unpaced burst / jitter** | cumulative deficit never exceeds `D`, no sustained excess | peak average = slow side | ≤ `D × T_consumer` |
+| **C. Producer pacing** (`WAIT_COND RX_NOT_FULL`) | deficit saturates at `D` and waits | exactly the slow side | ≤ `D × T_consumer` + 1 frame |
+| **D. Host-mediated** (A → host → B) | host RAM is the buffer; host paces from counts | host link | host round-trip |
+
+Numbers for UART 115200 ↔ SPI: a UART 8N1 byte is 10 bits = 86.8 µs, an SPI
+byte at 1 MHz is 8 µs — a **10.9×** mismatch. Matching needs
+SCLK ≈ **92.16 kHz** (10 bits vs 8 per byte). Unpaced slack is **16 bytes**:
+1.39 ms of UART time or 128 µs of 1 MHz SPI time. Paced, the pair runs at
+**11.5 kB/s** whatever the instantaneous ratio.
+
+So the best the current design can do is **C**: lossless at any ratio,
+including 1000×, at the cost of throughput equal to the slow side and up to
+`D` bytes of queueing latency. A store-and-forward bridge can only turn rate
+into *time* or into *loss*; no FIFO depth changes that.
+
+## Conditions for a trouble-free translation
+
+All of these must hold at once; each is a failure mode observed here.
+
+1. **Byte-granular framing.** The bridge moves bytes. Sub-byte frames must
+   be masked or widened (F58). Bit-level recoding (Manchester→NRZ, 8N2→8N1)
+   is done by the per-engine program, not by the bridge.
+2. **The deficit invariant holds** — one of A/B/C/D. "Rates look similar" is
+   not a condition.
+3. **The producer can stall.** Pacing stretches CS gaps, so the far end must
+   be CS-framed (or support clock stretching). A protocol that demands an
+   uninterrupted clock needs a ready line instead (option C of the ladder).
+4. **The consumer can always consume.** It must not overflow an undrained
+   FIFO of its own, and its TX FIFO must have room for the bridge.
+5. **No hidden drop point upstream.** A host push into a full engine TX FIFO
+   is silent (F53); feed from `TX_STATUS`, or keep the host out of the path.
+6. **Deadlines cover the queueing.** Worst-case added latency is
+   `D × T_consumer`; response-timeout protocols must budget for that, not for
+   the bit time.
+7. **One clock domain.** Both engines share the 60 MHz clock, so there is no
+   CDC rate term — the one thing genuinely free here.
+8. **Loss degrades, it does not corrupt.** If a byte is lost anyway, a
+   CRC/stop-bit check must catch it; the bridge has no packet boundary and
+   will splice.
+
+## How the reference project handles the same problem
+
+The vendored reference (`reference_project/protocol-emulator-asic-work-v2-final`)
+is a *different architecture* and does not translate on-chip:
+
+- **One** `pe_engine`, five protocol lanes under non-preemptive EDF
+  (`README.md`). There is no route table and no engine-to-engine path; every
+  byte a lane transmits came from the host, every byte it receives goes back
+  to the host. Its "translation" is learn → spec → emulate across two chips
+  (the Protocol Inference Tile), which is host-mediated, not live forwarding.
+  Lanes coordinate in *time* via `POST`/`WAIT`/`OBSERVE` flags, not in bytes.
+- **Rate mismatch is reported, never stalled**: four **2-deep** tagged TX
+  queues (`TXD = 2`, `TXN = 4`, `project.v:730`), sticky **TX-full** on a
+  refused push, a per-lane **underrun** that sends a zero byte to keep
+  framing, and a sticky **RX-drop**. `HOST_INTERFACE.md`: *"the host has no
+  back-pressure pin, so a flag in the stream is the only honest answer."*
+- What it *does* solve is **time**: non-preemptive EDF with worst-case
+  response-time analysis (pyRTA cross-check, Lean-checked scheduler), 2-byte
+  staging as the jitter absorber, `ARM`/`REARM` reactive release, protocol
+  flow control where it exists (I²C clock stretch is surfaced in the status
+  byte), and the host firmware as the byte-level rate matcher.
+
+So: the reference has the same physical mismatch problem, does not absorb it
+in silicon, and pushes the policy to the host with flags. Our bridge removes
+the host from the byte path — a capability the reference lacks — but we copy
+its weakness instead of its strength: there is no host-visible drop/overflow
+flag. The two are complements: their model is *observe and let the host
+pace*, ours is *forward in silicon and let the program pace*.
+
 ## Stage 1 — depth parameter + overflow visibility (bench-first)
 
 - Replace the hard-coded `5'd8` comparisons in `pe_top.v` (bridge `dst_ok`,
@@ -126,6 +244,12 @@ cycle-exact verified today.
   depths above 31 need wider fields.
 - Add the missing **sticky host-TX-overflow** flag: today a direct host push
   into a full host FIFO is dropped silently (documented gap).
+- Add **host-visible engine RX-overflow / bridge-drop** sticky bits. Today
+  `sticky_rxovr` is engine-internal and `irq` only pulses on `HALT_IRQ`, so
+  the chip top reports a loss only by absence of a byte. The reference
+  project's status frame is the model (`tx_full_sticky`, `rx_drop_sticky`,
+  per-lane underrun). Without this, "report, never stall" is impossible and
+  programs must rely on pacing alone.
 - Bench build (`z7010_top`) may pass `FIFO_DEPTH = 32`, which is nearly free
   on the FPGA (the whole design uses 300 LUTs of LUTRAM); the ASIC config
   stays at 8, so no re-harden is implied.
