@@ -422,6 +422,21 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   (`ROUTE1 = 0x80`) needs a duplex `uart` program plus flow control because
   SPI outruns UART ~90×. Engine 2 is not involved. **Criticality: USAGE
   GUIDANCE, recorded.**
+- **F55 — Stage-0 flow control has a template but no green gate yet.**
+  `programs/spi_master_paced.asm` implements producer pacing
+  (`WAIT_COND ., 0, RX_NOT_FULL` before each transaction), assembles in
+  7 words, and is part of the `w1_build.sh` set; the engine suite stays
+  9/9 green. Its co-sim test diverges from the golden model at the
+  FIFO-full boundary (cycle ~556, `clk` drive): the instruction issued
+  right after the `PUSH_RX` that fills the FIFO stalls in RTL while the
+  model proceeds. That is a model-ordering gap of the F9 class, so the
+  test was withdrawn rather than weakening the reference; fixing
+  `golden.py`'s push/wait ordering is the prerequisite for a green gate.
+  The full alternatives ladder (stage 0 program control, stage 1 depth
+  parameter + sticky host-TX overrun, stage 2 FIFO 16 ≈ 68 %, stage 3 SRAM
+  ≈ 41 % with the F27 fetch redesign, stage 4 third-engine shim) is in
+  `docs/FLOW_CONTROL_STAGES.md`. **Criticality: TOOLING/DESIGN OPTIONS,
+  recorded.**
 
 ## Deferred (no board)
 

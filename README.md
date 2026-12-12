@@ -21,6 +21,7 @@ didn't exist at tape-out — are firmware, not silicon.
 | `docs/W4_PROGRESS.md` | Week-4 record: TT wrapper, 60 MHz harden of record, flop-vs-SRAM measurement, GL/precheck, findings F32-F48 |
 | `docs/W4_MILESTONES.md` | Week-4 one-page timeline, gate summary, numbers, F32-F48 index |
 | `docs/LIMITATIONS.md` | Supported envelope and limits of the 2-engine / 64-word flop / FIFO-8 harden, and the SRAM/third-engine path |
+| `docs/FLOW_CONTROL_STAGES.md` | Options for rate mismatch: program flow control (stage 0), depth, SRAM, third-engine shim — with costs and risks |
 | `fpga/README.md` | A7-Lite (XC7Z010) bench port: real GPIO1 pin map, Vivado batch build, host-SPI loader |
 | `docs/MANUAL_TESTING.md` | Step-by-step manual verification for Week 1–4, including GTKWave |
 

@@ -14,7 +14,7 @@ bash "$REPO/sync_wsl.sh" >/dev/null
 
 echo "=== assembling programs ==="
 mkdir -p build
-for p in uart_tx uart_rx spi_master i2c_master usb_tx usb_rx usb_rx_chain; do
+for p in uart_tx uart_rx spi_master spi_master_paced i2c_master usb_tx usb_rx usb_rx_chain; do
   python tools/asm.py programs/$p.asm -o build/$p
 done
 
