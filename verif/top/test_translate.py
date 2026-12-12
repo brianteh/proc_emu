@@ -40,6 +40,32 @@ def a82_maps(data):
             "CIN": 31, "AIN": 31}
 
 
+def gen_maps():
+    """Free-running S5 receiver: auto-clock on its own pin (5), data in on 3.
+    No DATA/AUX, so it never collides with the sink's 8/9/10."""
+    return {"DATA": 31, "CLK": 5, "AUX": 31, "DIN": 3,
+            "CIN": 31, "AIN": 31}
+
+
+def attach_s5(sim, specs):
+    """specs: [(data_vp, miso_bytes)]. Ticks every peer on every step,
+    including during host SPI transfers, via TopSim.on_step."""
+    peers = [(S5Slave(b), vp) for vp, b in specs]
+    sim.clk_edges = 0
+    prev = {}
+
+    def tick(s):
+        for peer, vp in peers:
+            clk = (s.uio_out >> (vp + 1 - 5)) & 1
+            if prev.get(vp) == 0 and clk == 1:
+                sim.clk_edges += 1
+            prev[vp] = clk
+            peer.tick(*s5_observe(s, vp))
+
+    sim.on_step = tick
+    return [p for p, _ in peers]
+
+
 async def bring_up(dut):
     clock = Clock(dut.clk, 10, unit="ns")
     cocotb.start_soon(clock.start())
@@ -274,3 +300,32 @@ async def test_translate_sync_to_sync_matched_burst(dut):
         f"sink saw {sink.frames} CS frames, expected {len(words)}")
     assert sink.clocks == 5 * len(words), (
         f"sink saw {sink.clocks} SCLK rises, expected 5 per frame")
+
+@cocotb.test()
+async def test_bridge_keeps_moving_past_first_fill(dut):
+    """Regression for F64: the bridge must not freeze when the destination
+    TX FIFO fills. Before the sensitivity fix it stopped at exactly 12
+    frames and stayed there; a paced producer keeps it fed indefinitely."""
+    dut._log.info("bridge keeps moving past first fill")
+    sim = await bring_up(dut)
+    idle = 1 << RX_VP
+
+    await load_engine(sim, 0, "madeup_sync5_gen_paced", bp=6, ext_in=idle,
+                      maps=gen_maps())
+    await load_engine(sim, 1, "madeup_sync5_tx", bp=16, ext_in=idle,
+                      maps=s5_maps(8))
+    await spi_xfer(sim, 0x08, 0x81, ext_in=idle)     # ROUTE0 -> dest 1
+    await spi_xfer(sim, 0x07, 0x01, ext_in=idle)     # bridge source 0 on
+
+    [sink] = attach_s5(sim, [(8, [0xE0] * 80)])
+    await start_engine(sim, 0, ext_in=idle)
+    await start_engine(sim, 1, ext_in=idle)
+
+    # 80 frames at 16 cycles/bit, 7 bits per frame, plus margin.
+    for _ in range(80 * 7 * 16 + 4000):
+        await sim.step(ext_in=idle)
+
+    dut._log.info("delivered=%d frames=%d", len(sink.rx), sink.frames)
+    assert len(sink.rx) >= 40, (
+        f"bridge stalled after {len(sink.rx)} frames (F64 regression)")
+    assert sink.frames == len(sink.rx)

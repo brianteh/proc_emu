@@ -47,7 +47,7 @@ Two engines, invented protocols on both sides, host used only as the loader:
 So all four class combinations are exercised: sync→async, async→sync,
 async→async, and sync→sync, each with at least one rate-mismatched variant.
 
-Suite: **10/10** (`test_top` + `test_translate`).
+Suite: **11/11** (`test_top` + `test_translate`).
 
 ## Flow control for a sustained sync→sync mismatch
 
@@ -63,8 +63,10 @@ cycles. Bench FIFO depth 16.
 | `test_flow_unpaced_matched_consumer_ok` | 20 | no overflow |
 | `test_flow_paced_matched_consumer_ok` | 20 | no overflow, pacing free |
 
-The end-to-end version through the chip's bridge could not be measured:
-the bridge freezes after its first destination-FIFO fill (F64 below).
+The end-to-end version through the chip's bridge is now measurable too:
+`test_bridge_keeps_moving_past_first_fill` (top level) sustains 110 frames
+through engine 0 → bridge → engine 1 after the bridge sensitivity fix
+(F64).
 
 ## Findings
 
@@ -106,17 +108,16 @@ the bridge freezes after its first destination-FIFO fill (F64 below).
   line, in-band credit) would remove the pipeline-depth blind spot, and
   depth only buys burst tolerance; `docs/FLOW_CONTROL_STAGES.md` has the
   ladder.
-- **F64 — the chip-top bridge freezes after one destination-FIFO fill.**
-  Delivering engine 0 RX to engine 1 TX, delivery stops after exactly 12
-  frames with the source RX full, the sink TX empty, `br_en = 1`,
-  `route0 = 0x81` and every pop condition true — but `b_rx_pop0 = 0`. The
-  combinational bridge block is not re-evaluated when the destination
-  `tx_count` changes, because that count is read only inside the `dst_ok`
-  function. Toggling `BRIDGE_EN` off/on resumes delivery at the stall point
-  (12 → 24). Either an Icarus `always @*` sensitivity limitation or a real
-  sensitivity bug in `pe_top.v`; it needs a lint/synthesis check before any
-  sustained bridge traffic is claimed, and it is why the end-to-end
-  flow-control matrix is not claimed here. Not fixed (RTL out of scope).
+- **F64 — the chip-top bridge froze after one destination-FIFO fill
+  (fixed).** Delivery stopped after exactly 12 frames with the source RX
+  full, the sink TX empty, `br_en = 1`, `route0 = 0x81` and every pop
+  condition true — but `b_rx_pop0 = 0`. The combinational bridge block was
+  not re-evaluated when the destination `tx_count` changed, because that
+  count was read only inside the `dst_ok` function (Icarus does not add
+  function-body signals to `@*`). `dst_ok` now takes the counts and
+  host-push flags as arguments; logic unchanged. The regression
+  `test_bridge_keeps_moving_past_first_fill` delivers 110 frames (old stall
+  point: 12). `pe_top.v` changed, so the harden of record needs a re-run.
 
 
 ## Reproduce

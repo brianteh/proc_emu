@@ -451,7 +451,7 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   at a mismatched rate) are co-simulated cycle-exact against `golden.py`
   with no model change, and six translation paths run through the real
   bridge. Engine suite 20/20 (four of them the flow-control matrix), top
-  suite 10/10 (sync→async, async→sync
+  suite 11/11 (sync→async, async→sync
   including a rate-mismatched pair, async→async, and sync→sync at a
   mismatched rate). The five findings (ISR has no clear; the bit-banged
   receiver needs `BIT_PERIOD` ≈ 16; the bridge drops under a sustained
@@ -475,17 +475,22 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   keeping up (drain every 20), both variants run clean. Four-point matrix in
   `docs/FLOW_CONTROL_STAGES.md`.
   **Criticality: FLOW-CONTROL MECHANISM, verified.**
-- **F64 — the chip-top bridge freezes after one destination-FIFO fill.**
-  Delivering engine 0 RX to engine 1 TX, the bridge stops after exactly 12
-  frames with the source RX full, the sink TX empty, `br_en = 1`,
-  `route0 = 0x81`, and every pop condition true, but `b_rx_pop0 = 0`: the
-  combinational bridge block is not re-evaluated when the destination
-  `tx_count` changes (that count is read only inside the `dst_ok` function).
-  Writing `BRIDGE_EN` off/on resumes delivery at the stall point (12 → 24).
-  Either an Icarus `always @*` sensitivity limitation or a real sensitivity
-  bug in `pe_top.v`; it needs a lint/synthesis check before sustained bridge
-  traffic is claimed, and it blocks any top-level pacing demonstration.
-  Not changed here (RTL out of scope). **Criticality: RTL/TOOLING, open.**
+- **F64 — the chip-top bridge froze after one destination-FIFO fill
+  (FIXED).** Delivering engine 0 RX to engine 1 TX, the bridge stopped after
+  exactly 12 frames with the source RX full, the sink TX empty, `br_en = 1`,
+  `route0 = 0x81` and every pop condition true, but `b_rx_pop0 = 0`: the
+  combinational bridge block was not re-evaluated when the destination
+  `tx_count` changed, because that count was read only inside the `dst_ok`
+  function (Icarus does not add function-body signals to `@*`). Fix:
+  `dst_ok` now takes the four counts and the three host-push flags as
+  **arguments**, so the block's dependency on them is explicit and portable;
+  the logic is unchanged. Evidence: the old stall point was 12 frames; the
+  new regression `test_bridge_keeps_moving_past_first_fill` delivers **110**
+  frames in one run and the top suite is 11/11. Because `pe_top.v` changed,
+  the harden of record is stale — the change is function-inlining-only and
+  should be netlist-identical, but area/timing/LVS/precheck must be re-run
+  before quoting silicon numbers. **Criticality: RTL/TOOLING, fixed and
+  pending re-harden.**
 - **F65 — one route holds 16 bytes, and that is the whole mismatch budget.**
   In-flight = source RX (8) + destination TX (8) (`pe_top.v:62`, `:150`,
   `:167`); the bridge has no register, it pops and pushes in the same cycle
@@ -520,6 +525,16 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   capability it lacks; its host-visible flags are the capability we lack.
   Full comparison in `docs/FLOW_CONTROL_STAGES.md`.
   **Criticality: ARCHITECTURE COMPARISON, recorded.**
+- **F68 — pacing is only legal where the peer tolerates gaps.** The paced
+  producer converts a rate mismatch into a longer inter-frame gap (CS high
+  for a sync link). That is fine for any CS-framed protocol and for an
+  idling UART, but unusable where the far end needs an uninterrupted clock
+  or a continuous bit stream (a fixed-SCLK multi-byte burst, a serial link
+  with no framing, or a response timeout shorter than the stall). Those
+  need a ready/stretch line the producer reads with `WAIT_COND`, or matched
+  rates by construction. Recorded in `docs/LIMITATIONS.md` under
+  "Caveat on pacing".
+  **Criticality: USAGE CONSTRAINT, recorded.**
 
 ## Deferred (no board)
 

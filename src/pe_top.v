@@ -469,14 +469,27 @@ module pe_top (
   end
 
   // --------------------------------------------------------- bridge mux
+  // The destination counts and host-push flags are passed as ARGUMENTS, not
+  // read from the enclosing scope. `always @*` must be sensitive to them:
+  // Icarus does not include signals read only inside a function body, which
+  // left b_rx_pop0 low after the destination TX FIFO filled once and froze
+  // the bridge (F64). Passing them makes the dependency explicit and
+  // portable; the logic is unchanged.
   function dst_ok;
     input [2:0] d;
+    input [4:0] t0;
+    input [4:0] t1;
+    input [4:0] t2;
+    input [4:0] hc;
+    input       hp0;
+    input       hp1;
+    input       hp2;
     begin
       case (d)
-        3'd0: dst_ok = (tx_count0 != 5'd8) && !h_tx_push0;
-        3'd1: dst_ok = (tx_count1 != 5'd8) && !h_tx_push1;
-        3'd2: dst_ok = (tx_count2 != 5'd8) && !h_tx_push2;
-        default: dst_ok = (hrx_count != 5'd8);
+        3'd0: dst_ok = (t0 != 5'd8) && !hp0;
+        3'd1: dst_ok = (t1 != 5'd8) && !hp1;
+        3'd2: dst_ok = (t2 != 5'd8) && !hp2;
+        default: dst_ok = (hc != 5'd8);
       endcase
     end
   endfunction
@@ -506,7 +519,7 @@ module pe_top (
 
     if (br_en[0] && route0[7]) begin
       dsel = route0[2:0];
-      if ((rx_count0 != 5'd0) && !h_rx_pop0 && !dst_taken[dsel[1:0]] && dst_ok(dsel)) begin
+      if ((rx_count0 != 5'd0) && !h_rx_pop0 && !dst_taken[dsel[1:0]] && dst_ok(dsel, tx_count0, tx_count1, tx_count2, hrx_count, h_tx_push0, h_tx_push1, h_tx_push2)) begin
         dst_taken[dsel[1:0]] = 1'b1;
         b_rx_pop0 = 1'b1;
         do_dst(dsel, rx_head0);
@@ -514,7 +527,7 @@ module pe_top (
     end
     if (br_en[1] && route1[7]) begin
       dsel = route1[2:0];
-      if ((rx_count1 != 5'd0) && !h_rx_pop1 && !dst_taken[dsel[1:0]] && dst_ok(dsel)) begin
+      if ((rx_count1 != 5'd0) && !h_rx_pop1 && !dst_taken[dsel[1:0]] && dst_ok(dsel, tx_count0, tx_count1, tx_count2, hrx_count, h_tx_push0, h_tx_push1, h_tx_push2)) begin
         dst_taken[dsel[1:0]] = 1'b1;
         b_rx_pop1 = 1'b1;
         do_dst(dsel, rx_head1);
@@ -522,7 +535,7 @@ module pe_top (
     end
     if (br_en[2] && route2[7]) begin
       dsel = route2[2:0];
-      if ((rx_count2 != 5'd0) && !h_rx_pop2 && !dst_taken[dsel[1:0]] && dst_ok(dsel)) begin
+      if ((rx_count2 != 5'd0) && !h_rx_pop2 && !dst_taken[dsel[1:0]] && dst_ok(dsel, tx_count0, tx_count1, tx_count2, hrx_count, h_tx_push0, h_tx_push1, h_tx_push2)) begin
         dst_taken[dsel[1:0]] = 1'b1;
         b_rx_pop2 = 1'b1;
         do_dst(dsel, rx_head2);
@@ -530,7 +543,7 @@ module pe_top (
     end
     if (br_en[3] && route3[7]) begin
       dsel = route3[2:0];
-      if ((htx_count != 5'd0) && !dst_taken[dsel[1:0]] && dst_ok(dsel)) begin
+      if ((htx_count != 5'd0) && !dst_taken[dsel[1:0]] && dst_ok(dsel, tx_count0, tx_count1, tx_count2, hrx_count, h_tx_push0, h_tx_push1, h_tx_push2)) begin
         dst_taken[dsel[1:0]] = 1'b1;
         b_htx_pop = 1'b1;
         do_dst(dsel, htx_mem[htx_rd]);

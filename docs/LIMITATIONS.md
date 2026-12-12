@@ -202,6 +202,26 @@ Survivable options, in order of strength:
    drain time (8 × consumer byte time).
 4. **Depth** only helps bursts/jitter, never a sustained mismatch.
 
+### Caveat on pacing: the peer must tolerate gaps
+
+Pacing works by **not clocking** — it converts a rate mismatch into a longer
+inter-frame gap (CS high for a sync link). That is fine for any CS-framed
+protocol, which is the normal case (SPI, the made-up S5, I²C with a STOP,
+UART simply idling).
+
+It is **not** usable where the far end requires an uninterrupted clock or a
+continuous bit stream: a device that expects a fixed SCLK for a multi-byte
+burst, a synchronous serial link with no framing, or a protocol with a
+response timeout shorter than the stall. For those, pacing must be replaced
+by a **ready/stretch line** (the peer drives a vpin the producer reads with
+`WAIT_COND`) — or the rates must be matched by construction. The engine
+itself can drive the reverse case (it can hold SCL low for I²C clock
+stretching), but as a *producer* it cannot speed the consumer up; it can
+only stop.
+
+The stall is also visible to the peer as latency, and the worst-case added
+delay is `D × T_consumer` with `D = 16` bytes (8 RX + 8 TX).
+
 Detection: `sticky_rxovr` in the engine status is the hard signal. A direct
 host TX push into a full host FIFO is dropped **without** a sticky flag —
 that is one of the documented silent gaps in the host path.

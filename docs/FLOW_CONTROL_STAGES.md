@@ -114,10 +114,13 @@ clocking and the peer sees a longer CS gap, which is legal for any
 CS-framed sync protocol (not for a protocol that requires a continuous
 clock — that needs C, i.e. clock stretching/ready).
 
-**Before this can be claimed end to end through the chip**, F64 must be
-resolved (or the bench must kick `BRIDGE_EN` after every stall, which is a
-workaround, not a fix). The engine-level matrix above is the part that is
-cycle-exact verified today.
+**F64 is fixed, so this is now end to end.** The bridge's combinational
+block was not sensitive to the destination `tx_count` (read only inside
+`dst_ok`); `dst_ok` now takes the counts and host-push flags as arguments.
+The regression `test_bridge_keeps_moving_past_first_fill` drives the paced
+generator into the S5 sink through the bridge and delivers **110 frames**
+(previously the bridge froze at 12). With that fixed, pacing is a working
+top-level answer as well as an engine-level one.
 
 ## Route capacity: why 16 bytes
 
