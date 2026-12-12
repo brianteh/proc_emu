@@ -150,7 +150,7 @@ module selftest_seq #(
   reg        go;
   reg  [7:0] cmd;
   reg  [31:0] wdata;
-  reg        m_busy, m_done;
+  wire       m_busy, m_done;
   wire [31:0] m_rdata;
   reg  [7:0] wait_cnt;
 
