@@ -38,7 +38,7 @@ endif
 VERILOG_SOURCES += $(TB)
 
 TOPLEVEL = tb_top
-COCOTB_TEST_MODULES = test_top
+COCOTB_TEST_MODULES = test_top,test_translate
 
 export PYTHONPATH := $(PWD)/../../tools:$(PWD)$(if $(PYTHONPATH),:$(PYTHONPATH))
 

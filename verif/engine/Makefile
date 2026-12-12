@@ -11,7 +11,7 @@ VERILOG_SOURCES = $(SRC_DIR)/pe_engine.v $(SRC_DIR)/pe_sync.v $(PWD)/tb_engine.v
 
 SIM_BUILD = sim_build
 TOPLEVEL = tb_engine
-COCOTB_TEST_MODULES = test_engine,test_usb
+COCOTB_TEST_MODULES = test_engine,test_usb,test_madeup
 
 export PYTHONPATH := $(PWD)/../../tools$(if $(PYTHONPATH),:$(PYTHONPATH))
 

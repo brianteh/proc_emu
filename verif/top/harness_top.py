@@ -142,9 +142,13 @@ def out_map(cfg):
             (cfg["map"]["DATA"] & 0x1F))
 
 
-async def load_engine(sim, eng, stem, bp=None, ext_in=0, ext_uio=0):
-    """Load program + config for one engine through the host SPI."""
+async def load_engine(sim, eng, stem, bp=None, ext_in=0, ext_uio=0, maps=None):
+    """Load program + config for one engine through the host SPI.
+    `maps` overrides the program's pin map (e.g. to give each engine
+    distinct vpins at the chip top)."""
     words, cfg = load_program(stem)
+    if maps:
+        cfg["map"] = {**cfg["map"], **maps}
     base = 0x10 + 0x10 * eng
 
     await spi_xfer(sim, base + 0xD, 0, ext_in=ext_in, ext_uio=ext_uio)
@@ -209,3 +213,40 @@ def uart_wave(byte, bp):
     for b in bits:
         wave += [b] * bp
     return wave
+
+
+def async8n2_wave(byte, bp):
+    """A82 levels: start + 8 data LSB-first + two stop bits."""
+    bits = [0] + [(byte >> b) & 1 for b in range(8)] + [1, 1]
+    wave = []
+    for b in bits:
+        wave += [b] * bp
+    return wave
+
+
+def decode_async8n2(log, bp):
+    """Decode A82 (8 data LSB first, two stop bits) from a (cycle, level) log."""
+    levels = [lvl for _, lvl in log]
+    frames = []
+    i, n = 0, len(levels)
+    while i < n - 1:
+        if levels[i] == 1 and levels[i + 1] == 0:
+            start = i + 1
+            byte = 0
+            ok = True
+            for b in range(8):
+                idx = start + bp + b * bp + bp // 2
+                if idx >= n:
+                    ok = False
+                    break
+                if levels[idx]:
+                    byte |= 1 << b
+            if ok:
+                s1 = start + 9 * bp + bp // 2
+                s2 = start + 10 * bp + bp // 2
+                if s1 < n and s2 < n and levels[s1] == 1 and levels[s2] == 1:
+                    frames.append(byte)
+                    i = s2
+                    continue
+        i += 1
+    return frames

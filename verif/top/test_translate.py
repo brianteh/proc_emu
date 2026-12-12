@@ -1,0 +1,228 @@
+# SPDX-License-Identifier: Apache-2.0
+"""
+test_translate.py — made-up protocol translation through the real bridge.
+
+Two engines, each speaking an invented protocol, with the on-chip bridge
+moving bytes from the producer's RX FIFO to the consumer's TX FIFO. The
+host is only the loader; it is never in the byte path.
+
+  sync  -> async   S5 (5-bit MSB-first, engine-clocked)  ->  A82 (8N2)
+  async -> async   A82  ->  A82
+  sync  -> sync    S5   ->  S5 at a different rate (deliberate mismatch)
+
+The third case is the interesting one: the bridge is buffer-then-drop
+(F51/F53), so a sustained rate mismatch overruns the destination TX FIFO,
+backs up into the source RX FIFO and the surplus bytes are lost. A short
+burst rides through within the two FIFOs. These tests pin that behaviour
+down with the real bridge.
+
+All protocol pins are in the bidirectional uio bank (vpins 5..12), the bank
+the existing top tests exercise; vpin 3 (ui_in[6]) carries received data.
+"""
+
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import FallingEdge, RisingEdge
+
+from harness_top import (TopSim, async8n2_wave, decode_async8n2,
+                         load_engine, spi_xfer, start_engine)
+
+RX_VP = 3                                    # ui_in[6]
+
+
+def s5_maps(data, din=RX_VP):
+    return {"DATA": data, "CLK": data + 1, "AUX": data + 2,
+            "DIN": din, "CIN": 31, "AIN": 31}
+
+
+def a82_maps(data):
+    return {"DATA": data, "CLK": 31, "AUX": 31, "DIN": 31,
+            "CIN": 31, "AIN": 31}
+
+
+async def bring_up(dut):
+    clock = Clock(dut.clk, 10, unit="ns")
+    cocotb.start_soon(clock.start())
+    await FallingEdge(dut.clk)
+    dut.rst_n.value = 0
+    dut.ui_in.value = 0
+    dut.uio_in.value = 0
+    for _ in range(6):
+        await RisingEdge(dut.clk)
+    await FallingEdge(dut.clk)
+    dut.rst_n.value = 1
+    for _ in range(4):
+        await RisingEdge(dut.clk)
+    return TopSim(dut)
+
+
+class S5Slave:
+    """Far end of S5: samples MOSI on SCLK rising, presents MISO on the
+    falling edge, frames on CS (active low)."""
+
+    def __init__(self, miso_bytes):
+        self.tx = list(miso_bytes)
+        self.rx = []
+        self.sh = 0
+        self.bit_i = 0
+        self.cur = None
+        self.miso = 1
+        self.prev_clk = 0
+        self.prev_cs = 1
+        self.frames = 0
+        self.clocks = 0
+
+    def tick(self, mosi, clk, cs):
+        if self.prev_cs == 1 and cs == 0:
+            self.frames += 1
+        if self.prev_clk == 0 and clk == 1 and cs == 0:
+            self.clocks += 1
+        if self.prev_cs == 1 and cs == 0:
+            self.cur = self.tx.pop(0) if self.tx else None
+            self.sh = 0
+            self.bit_i = 0
+            self.miso = (self.cur >> 7) & 1 if self.cur is not None else 1
+        if self.prev_clk == 0 and clk == 1 and cs == 0:
+            self.sh = (self.sh << 1) | mosi
+            if self.bit_i == 4:
+                self.rx.append(self.sh & 0x1F)
+            self.bit_i += 1
+        elif self.prev_clk == 1 and clk == 0 and cs == 0:
+            if self.cur is not None and self.bit_i < 5:
+                self.miso = (self.cur >> (7 - self.bit_i)) & 1
+        self.prev_clk = clk
+        self.prev_cs = cs
+
+
+def s5_observe(sim, data_vp):
+    """(MOSI, SCLK, CS) for an S5 map whose slots start at data_vp."""
+    i = data_vp - 5
+    return ((sim.uio_out >> i) & 1,
+            (sim.uio_out >> (i + 1)) & 1,
+            (sim.uio_out >> (i + 2)) & 1)
+
+
+async def run_s5(sim, peer, data_vp, source_words, start_at=4, cycles=None):
+    """Start the S5 source inside the observation loop (so the peer sees the
+    very first frame) and tick the peer until `cycles` elapse."""
+    if cycles is None:
+        cycles = len(source_words) * 16 * 16 + 900
+    for i in range(cycles):
+        if i == start_at:
+            await start_engine(sim, 0, ext_in=1 << RX_VP)
+        mosi, clk, cs = s5_observe(sim, data_vp)
+        peer.tick(mosi, clk, cs)
+        await sim.step(ext_in=(peer.miso << RX_VP))
+
+
+@cocotb.test()
+async def test_translate_sync_to_async(dut):
+    """One S5 frame received by engine 0 -> bridge -> A82 sent by engine 1."""
+    dut._log.info("translate S5 -> A82")
+    sim = await bring_up(dut)
+    idle = 1 << RX_VP
+
+    await load_engine(sim, 0, "madeup_sync5", bp=8, ext_in=idle,
+                      maps=s5_maps(5))
+    await load_engine(sim, 1, "madeup_async8n2_tx", bp=8, ext_in=idle,
+                      maps=a82_maps(8))
+
+    await spi_xfer(sim, 0x08, 0x81, ext_in=idle)     # ROUTE0 -> dest 1
+    await spi_xfer(sim, 0x07, 0x01, ext_in=idle)     # bridge source 0 on
+    await spi_xfer(sim, 0x19, 0xA5, ext_in=idle)     # engine 0 TX word
+    await start_engine(sim, 1, ext_in=idle)
+
+    peer = S5Slave([0xB6])                           # -> frame 0x16
+    await run_s5(sim, peer, 5, [0xA5], cycles=80 * 8)
+
+    assert peer.rx == [0xA5 >> 3], (
+        f"engine 0 sent {[hex(v) for v in peer.rx]}")
+    frames = decode_async8n2(sim.uart_log, 8)
+    assert frames[:1] == [0x16], (
+        f"engine 1 transmitted {[hex(f) for f in frames]}")
+
+
+@cocotb.test()
+async def test_translate_async_to_async(dut):
+    """A82 frame received by engine 1 -> bridge -> A82 sent by engine 0."""
+    dut._log.info("translate A82 -> A82")
+    sim = await bring_up(dut)
+    idle = 1 << RX_VP
+
+    await load_engine(sim, 1, "madeup_async8n2_rx", bp=16, ext_in=idle,
+                      maps=s5_maps(31, din=RX_VP))
+    await load_engine(sim, 0, "madeup_async8n2_tx", bp=16, ext_in=idle,
+                      maps=a82_maps(8))
+
+    await spi_xfer(sim, 0x09, 0x80, ext_in=idle)     # ROUTE1 -> dest 0
+    await spi_xfer(sim, 0x07, 0x02, ext_in=idle)     # bridge source 1 on
+
+    await start_engine(sim, 1, ext_in=idle)
+    await start_engine(sim, 0, ext_in=idle)
+
+    wave = [1] * (4 * 16) + async8n2_wave(0x5A, 16) + [1] * (6 * 16)
+    for lvl in wave:
+        await sim.step(ext_in=(lvl << RX_VP))
+    for _ in range(20 * 16):
+        await sim.step(ext_in=idle)
+
+    frames = decode_async8n2(sim.uart_log, 16)
+    assert frames[:1] == [0x5A], (
+        f"engine 0 transmitted {[hex(f) for f in frames]}")
+
+
+async def _s5_pair(sim, bp0, bp1, words, idle):
+    await load_engine(sim, 0, "madeup_sync5", bp=bp0, ext_in=idle,
+                      maps=s5_maps(5))
+    await load_engine(sim, 1, "madeup_sync5", bp=bp1, ext_in=idle,
+                      maps=s5_maps(8))
+    await spi_xfer(sim, 0x08, 0x81, ext_in=idle)     # ROUTE0 -> dest 1
+    await spi_xfer(sim, 0x07, 0x01, ext_in=idle)     # bridge source 0 on
+    for w in words:
+        await spi_xfer(sim, 0x19, w, ext_in=idle)
+    await start_engine(sim, 1, ext_in=idle)
+
+
+@cocotb.test()
+async def test_translate_sync_to_sync_matched_burst(dut):
+    """S5 at 6 cycles/bit -> S5 at 16 cycles/bit: a short burst fits in the
+    two FIFOs and is delivered intact (bridge is buffer-then-drop)."""
+    dut._log.info("translate S5 -> S5 (short burst)")
+    sim = await bring_up(dut)
+    idle = 1 << RX_VP
+
+    words = [0xA5]                      # one frame: alignment is unambiguous
+    await _s5_pair(sim, 6, 16, words, idle)
+
+    sink = S5Slave([0xE0] * len(words))
+    await run_s5(sim, sink, 8, words)
+
+    assert len(sink.rx) == len(words), (
+        f"sink received {len(sink.rx)} of {len(words)}: "
+        f"{[hex(v) for v in sink.rx]}")
+    assert sink.frames == len(words), (
+        f"sink saw {sink.frames} CS frames, expected {len(words)}")
+    assert sink.clocks == 5 * len(words), (
+        f"sink saw {sink.clocks} SCLK rises, expected 5 per frame")
+
+
+@cocotb.test()
+async def test_translate_sync_to_sync_rate_mismatch_drops(dut):
+    """S5 at 6 cycles/bit -> S5 at 16 cycles/bit: a sustained burst overruns
+    the FIFOs and the surplus is dropped, not back-pressured."""
+    dut._log.info("translate S5 -> S5 (rate mismatch)")
+    sim = await bring_up(dut)
+    idle = 1 << RX_VP
+
+    n = 40
+    words = [0x20 | (i & 0x1F) for i in range(n)]
+    await _s5_pair(sim, 6, 16, words, idle)
+
+    sink = S5Slave([0xE0] * n)
+    await run_s5(sim, sink, 8, words, cycles=n * 12 * 16 + 1600)
+
+    dut._log.info("delivered %d of %d", len(sink.rx), n)
+    assert len(sink.rx) < n, (
+        f"expected drops at a sustained mismatch, delivered {len(sink.rx)}/{n}")
+    assert len(sink.rx) >= 4, (
+        f"the FIFOs should absorb at least a few bytes, got {len(sink.rx)}")

@@ -1,0 +1,84 @@
+# Made-up protocol tests
+
+> 2026-12-13. Three invented protocols, co-simulated cycle-for-cycle against
+> `tools/golden.py` and then used for end-to-end translation through the real
+> bridge. The point is to show the reference model is not tuned to UART / SPI
+> / I2C: it agrees with the RTL for protocols it has never seen.
+
+## The protocols
+
+| Name | Class | Shape | Assists exercised |
+|---|---|---|---|
+| **S5** | synchronous | 5-bit frames, MSB first, CS on AUX, engine-generated clock | `CODEC_CFG` auto-clock + MSB, `SHIFT_IO`, AUX side-sets, `TIMER_EXPIRED`, `POP_TX`/`PUSH_RX` |
+| **A82** | asynchronous | 8 data bits LSB first, **two** stop bits, idle high, no clock | `SET_PINS`, `POP_TX`, `SHIFT_OUT`, per-bit side-sets, `REBASE`, `WAIT_COND DATA_FALL`, `TIMER_EXPIRED`, `PUSH_RX` |
+| **E5** | externally clocked | the far end owns the clock and runs at 6 cycles/bit while the program's `BIT_PERIOD` is 16 | `WAIT_COND CLK_RISE` on `CIN`, `SHIFT_IN ., 1` as a single-bit sample |
+
+Programs: `programs/madeup_sync5.asm`, `programs/madeup_async8n2_tx.asm`,
+`programs/madeup_async8n2_rx.asm`, `programs/madeup_extclk_rx.asm` (all in
+`tools/w1_build.sh`).
+
+## Engine-level co-simulation (`verif/engine/test_madeup.py`)
+
+Every test does both: (a) the RTL and the golden model must agree on every
+drive bit, FIFO count, PC, state, ISR/OSR, CRC and sticky flag, and (b) a
+behavioural peer that trusts neither implementation decodes the wire.
+
+| Test | Check | Result |
+|---|---|---|
+| `test_madeup_sync5_cosim` | two S5 frames each way; peer sees the 5 MOSI bits, engine queues the 5 MISO bits | PASS |
+| `test_madeup_async8n2_tx_cosim` | A82 frames decoded from the pin, both stop bits high | PASS |
+| `test_madeup_async8n2_rx_cosim` | two A82 frames driven on the input pin, both stop bits checked | PASS (BP=16) |
+| `test_madeup_extclk_capture_cosim` | 6 cycles/bit external clock vs `BIT_PERIOD` 16, 8 bits captured | PASS |
+
+Suite: **14/14** (`test_engine`, `test_usb`, `test_madeup`).
+
+## Translation through the bridge (`verif/top/test_translate.py`)
+
+Two engines, invented protocols on both sides, host used only as the loader:
+
+| Test | Path | Result |
+|---|---|---|
+| `test_translate_sync_to_async` | S5 received by engine 0 → bridge → A82 sent by engine 1 | PASS: engine 0 received `0x16`, engine 1 transmitted `0x16` |
+| `test_translate_async_to_async` | A82 received by engine 1 → bridge → A82 sent by engine 0 | PASS: `0x5A` through both hops |
+| `test_translate_sync_to_sync_matched_burst` | S5 @ 6 cycles/bit → S5 @ 16 cycles/bit, one frame | PASS: 1 CS frame, 5 SCLK rises delivered |
+| `test_translate_sync_to_sync_rate_mismatch_drops` | the same, 40 words | PASS: **8 of 40 delivered**, the rest dropped |
+
+Suite: **9/9** (`test_top` + `test_translate`).
+
+## Findings
+
+- **F57 — the reference model generalises.** `golden.py` matches the RTL on
+  all four invented protocols with no model change: the codec, side-set,
+  timed-delay, edge-wait and FIFO paths are exercised in combinations the
+  original UART/SPI/I2C suites never produced.
+- **F58 — `ISR` has no clear instruction.** An MSB-first frame shorter than
+  8 bits leaves the previous frame in the upper bits: the second 5-bit S5
+  frame is pushed as `(frame1 << 5) | frame2` (masked to 8 bits). The RTL and
+  the model both do this, so it is architectural, not a bug; a program must
+  use whole-byte frames or mask in software.
+- **F59 — the bit-banged asynchronous receiver has a floor.** The A82
+  receiver samples correctly at `BIT_PERIOD = 16`; at `BIT_PERIOD = 8` the
+  start-edge walk (half bit + full bit) plus the synchroniser latency puts
+  the first sample one whole bit late and the byte is shifted
+  (`0x27` read as `0x93`). The same program is the reason `uart_rx` is
+  validated at 16 and at 521 cycles, never at 8. Minimum usable
+  `BIT_PERIOD` for this style of receiver is about 12–16 cycles in RTL
+  simulation.
+- **F60 — the bridge is buffer-then-drop, quantified.** With S5 at
+  6 cycles/bit feeding S5 at 16 cycles/bit, the two 16-deep bench FIFOs
+  absorb 8 frames and the remaining 32 are lost; there is no back-pressure.
+  This is exactly the Stage-0 problem in `docs/FLOW_CONTROL_STAGES.md`, now
+  measured with invented protocols rather than argued.
+- **F61 — translation must be bridge- or host-mediated.** A single engine
+  has one pin group and no `ISR`→`OSR` move, so a program can receive or
+  transmit, but cannot hand a received byte to its own transmitter. The
+  working translations above all use the bridge.
+
+## Reproduce
+
+```bash
+# engine co-sim (needs tools/w1_build.sh to have assembled the programs)
+cd ttihp-verilog-template/verif/engine && make -B SIM=icarus
+# chip-top translation
+cd ttihp-verilog-template/verif/top && make -B SIM=icarus
+```
