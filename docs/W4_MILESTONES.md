@@ -45,7 +45,8 @@
 | 18 | First Vivado build used the wrong board's pin file (A7-Lite); switched to the **Z7-Lite** map from the vendor manual (`N18` clock, `P15`/`U12` LEDs, JP1 header) and built a 3-pin self-test bitstream: **3,512 LUTs (19.95 %), 1,715 FFs (4.87 %), WNS +8.945 ns, WHS +0.023 ns** at 50 MHz (F49) | `223b5e6` |
 | 19 | Header build closes after fixing the output-delay constraint (5 ns → 2 ns) and false-pathing the asynchronous inputs: **3,431 LUTs (19.49 %), 1,589 FFs (4.51 %), 27 IOB, WNS +1.276 ns**; self-test bitstream flashed over JTAG (F50) | this commit |
 | 20 | Recorded the cross-engine translation route table (`ROUTE0=0x81`, `ROUTE1=0x80`, `BRIDGE_EN=0x03`) and its catch: buffer-then-drop with `sticky_rxovr`, need for flow control (F51), plus the FIFO-depth trade-off (F52) | `9a72f9b` |
-| 21 | Recorded rate matching: UART 115200 is 11.5 kB/s vs SPI 1 MHz 125 kB/s, so a mismatch drops bytes regardless of depth; remedies are flow control, pacing, ≤depth chunking (F53) | this commit |
+| 21 | Recorded rate matching: UART 115200 is 11.5 kB/s vs SPI 1 MHz 125 kB/s, so a mismatch drops bytes regardless of depth; remedies are flow control, pacing, ≤depth chunking (F53) | `b21488f` |
+| 22 | Recorded the intended UART(A) → SPI(B) translation with the shipped `uart_rx` + `spi_master` and `ROUTE0=0x81`/`BRIDGE_EN=0x01`: works one way, needs no flow control (consumer ~90× faster), but B must be the SPI slave and the reverse direction needs a duplex program (F54) | this commit |
 
 ## Numbers worth quoting
 
@@ -96,6 +97,7 @@
 | F51 | Cross-engine A↔B translation works; the catch is buffer-then-drop with `sticky_rxovr`, not wire backpressure |
 | F52 | FIFO depth is burst tolerance, not throughput; 8 is the ASIC fit, 32 is nearly free on the FPGA |
 | F53 | Sustained byte-rate mismatch loses bytes at any depth; UART 115200 = 11.5 kB/s vs SPI 1 MHz = 125 kB/s; pace, handshake or chunk |
+| F54 | UART(A) → SPI(B) works with shipped `uart_rx` + `spi_master` (`ROUTE0=0x81`); no flow control needed that way, B must be the SPI slave, reverse needs a duplex program |
 
 ## Still open / deliberately not done
 

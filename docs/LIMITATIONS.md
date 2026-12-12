@@ -206,6 +206,55 @@ Detection: `sticky_rxovr` in the engine status is the hard signal. A direct
 host TX push into a full host FIFO is dropped **without** a sticky flag —
 that is one of the documented silent gaps in the host path.
 
+### Worked scenario: UART device A → SPI device B
+
+This is the intended shape of a translation, and it works with the programs
+that already exist:
+
+```text
+device A --UART--> E0 pins --uart_rx--> E0.RX FIFO
+                                          |
+                                    bridge (ROUTE0 = 0x81)
+                                          v
+device B <--SPI--- E1 pins <--spi_master-- E1.TX FIFO
+```
+
+| Register | Value | Meaning |
+|---|---|---|
+| `0x08` ROUTE0 | `0x81` | E0.RX → E1.TX |
+| `0x07` BRIDGE_EN | `0x01` | enable that route |
+| E0 block `0x10+` | `uart_rx` cfg | IN_MAP/BIT_PERIOD/OUT_MAP for the UART pins |
+| E1 block `0x20+` | `spi_master` cfg | MOSI/SCLK/CS/MISO vpins |
+
+`programs/spi_master.asm` is the consumer half: `POP_TX` takes the byte the
+bridge pushed, `SHIFT_IO` clocks 8 bits with auto-clock, `PUSH_RX` saves the
+MISO byte, CS is driven on the AUX slot. One SPI frame is emitted per UART
+byte that arrives, byte-for-byte transparent.
+
+**This direction needs no flow control**: the consumer is ~90× faster.
+
+| Side | Rate |
+|---|---|
+| UART 115200 8N1 | 11.5 kB/s |
+| SPI master, `BIT_PERIOD = 6` at 50 MHz | ~1 MB/s |
+
+The SPI TX FIFO is usually empty and `POP_TX` simply waits, so frames appear
+only when data arrives and CS is deasserted between them. Gaps are correct.
+
+Constraints and the reverse case:
+
+- **Device B must be the SPI slave.** The shipped program is an SPI *master*
+  (it drives SCLK/CS). If B must be the master clocking bytes out of us,
+  an `spi_slave` program is required and does not exist; the engine is a
+  sequencer, so a slave at a few MHz is realistic and 10–25 MHz is not.
+- **B → A is the hard direction.** `ROUTE1 = 0x80` (E1.RX → E0.TX) works, but
+  E0 must run a duplex `uart` program (the shipped `uart_rx` only receives),
+  and SPI outruns UART ~90×, so this path *does* need flow control or
+  ≤8-byte chunking.
+- **Engine 2 is not part of this**, and a route destination of `2` silently
+  eats the source bytes.
+
+
 
 ### Instruction memory
 

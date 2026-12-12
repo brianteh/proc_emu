@@ -407,6 +407,21 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   signal for a drop; a direct host TX push into a full host FIFO is dropped
   with no flag at all. **Criticality: PROTOCOL INTEGRATION, recorded** —
   rate matching or a handshake is a program requirement, not an RTL one.
+- **F54 — the intended UART(A) → SPI(B) translation works with the shipped
+  programs, one way, and needs no flow control.** Wiring is
+  `ROUTE0 = 0x81` (E0.RX → E1.TX) + `BRIDGE_EN = 0x01`, with `uart_rx` on
+  engine 0 and `spi_master` on engine 1 (6 instructions: `POP_TX`,
+  `SHIFT_IO`, `PUSH_RX`, CS on the AUX slot). One SPI frame is emitted per
+  UART byte, byte-transparent. No flow control is needed *in this
+  direction* because the consumer runs ~90× faster (11.5 kB/s UART vs
+  ~1 MB/s SPI at `BIT_PERIOD = 6`), so E1's TX FIFO stays empty and
+  `POP_TX` waits; CS is deasserted between frames, which is legal. The two
+  real constraints: **device B must be the SPI slave** (the shipped program
+  is an SPI master; an `spi_slave` program does not exist, and the
+  sequencer limits a slave to a few MHz), and the **reverse direction**
+  (`ROUTE1 = 0x80`) needs a duplex `uart` program plus flow control because
+  SPI outruns UART ~90×. Engine 2 is not involved. **Criticality: USAGE
+  GUIDANCE, recorded.**
 
 ## Deferred (no board)
 
