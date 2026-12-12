@@ -9,24 +9,26 @@
 ## Decision revised with measurements: flop store vs SRAM
 
 Week 1 chose the IHP `RM_IHPSG13_1P_256x32` SRAM macro per engine because
-the flop store was estimated at 9,819 cells/engine and the tile budget was
-assumed to be ~32 K cells. Week 4 measured the actual 8×4 core from the
-Week-1 harden (`runs/wokwi_smoke_w1/final/metrics.json`):
+the flop store was estimated at 9,819 cells/engine. Week 4 first tried the
+flop arm on the strength of the yosys probe (819,194 µm² = 68% of the
+1,208,170 µm² core), but the **TT flow synthesis is 50% larger**:
 
-| Quantity | Value |
-|---|---|
-| Die | 1724.16 × 710.64 µm = 1,225,262 µm² |
-| Core | 1,208,170 µm² |
-| Three-engine top with flop stores | 819,194 µm² = **67.8% of core** |
-| Three-engine top core-only (SRAM path) | ~275,000 µm² |
+| Measurement | Area | vs 1,208,170 µm² core |
+|---|---|---|
+| yosys probe, 64-word flop top | 819,194 µm² | 67.8% |
+| TT-flow synthesis, 64-word flop top | **1,226,966 µm²** | **101.556%** |
+| Estimate, 40-word flop top | ~1,059,000 µm² | ~87.7% |
+| Estimate, SRAM core + 3 macros | ~500,000 µm² | ~41% |
 
-The flop store therefore **does fit** the 8×4 core at ~68% utilization,
-contrary to the Week-1 estimate. It also preserves the verified packet
-chaining, whose successor prefetch reads `prog[pc+1]` combinationally; a
-synchronous SRAM would force a fetch pipeline and a chain-prefetch
-redesign. **The harden of record uses the flop arm.** The SRAM arm remains
-the area-margin option if placement/timing fails, and the F27 note in
-`docs/W3_PROGRESS.md` records what it would require.
+The 64-word harden failed at Stage 28 (Global Placement, `GPL-0301`):
+the standard cells are 18,796 µm² larger than the core. **64 words cannot
+fit the 8×4 tile.** The retry uses a **40-word flop store**: every actual
+program is ≤35 words (I²C is the largest at 35), which preserves the
+three-engine architecture, packet chaining, and the verified RTL. The top
+loader now writes the actual `.bin` word count (the `.hex` pads I²C to
+48 words). The SRAM arm remains the fallback if 40 words still fails
+placement/routing; F27 in `docs/W3_PROGRESS.md` records the fetch/chain
+redesign it would need.
 
 ## What landed
 
@@ -35,7 +37,7 @@ the area-margin option if placement/timing fails, and the F27 note in
   pin resolver).
 - `info.yaml`: top module `tt_um_protoemu`, 8×4 tiles, 60 MHz, all five
   RTL sources.
-- `src/config.json`: `CLOCK_PERIOD` 16.667 ns, `PL_TARGET_DENSITY_PCT` 70.
+- `src/config.json`: `CLOCK_PERIOD` 16.667 ns, `PL_TARGET_DENSITY_PCT` 80.
 - `run_harden.sh`: regenerates `src/user_config.json`, then hardens through
   the cached `ghcr.io/librelane/librelane:3.1.0.dev8` Docker image (the
   local venv lacks `pyosys`, so the non-Docker path stops at
@@ -51,7 +53,7 @@ the area-margin option if placement/timing fails, and the F27 note in
 - `sync_wsl.sh`: preserves the generated `src/user_config.json` and
   `src/config_merged.json` across `--delete`.
 
-## Harden of record (running)
+## Harden of record — 40-word retry
 
 The harden is the LibreLane classic flow at 60 MHz on the 8×4 tile:
 synthesis → floorplan/macro placement (none) → placement → CTS → routing →
@@ -99,6 +101,21 @@ completes:
   0.71 has no `-y`. The supported path is the cached LibreLane Docker
   image. **Criticality: MEDIUM environment** — recorded so the flow is
   run with Docker, not silently downgraded.
+- **F35 — the yosys probe under-counted the flow area by 50%.**
+  The standalone probe mapped the 64-word top at 819,194 µm² (68% of
+  core), but the TT flow's synthesis produced 1,226,966 µm² (101.556%)
+  and global placement failed with `GPL-0301`. The probe is fine for
+  relative deltas, not for fit decisions. **Criticality: HIGH for
+  signoff** — the harden, not the probe, decides whether the design
+  fits. The response is the 40-word flop store (~87.7%) and, if that
+  still fails, the SRAM arm.
+- **F36 — `.hex` padding vs the store depth.** The assembler pads the
+  `$readmemh` image to a 16-word boundary, so the 35-word I²C program
+  becomes 48 words; a 40-word store loaded from `.hex` would write out
+  of range. The top loader now reads the `.bin` actual word count. The
+  engine unit bench keeps the padded `.hex` because its store is 64
+  words. **Criticality: MEDIUM tooling** — the host loader contract is
+  "actual words", not "padded image".
 
 ## Deferred (no board)
 

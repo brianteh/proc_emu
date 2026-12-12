@@ -23,8 +23,11 @@ BUILD = ROOT / "build"
 
 
 def load_program(stem):
-    words = [int(line, 16) for line in
-             (BUILD / f"{stem}.hex").read_text().split()]
+    # The .bin holds exactly the assembled words; the .hex is padded to a
+    # 16-word boundary for $readmemh and must not be written past PROG_DEPTH.
+    blob = (BUILD / f"{stem}.bin").read_bytes()
+    words = [int.from_bytes(blob[i:i + 4], "big")
+             for i in range(0, len(blob), 4)]
     cfg = json.loads((BUILD / f"{stem}.cfg.json").read_text())
     return words, cfg
 
