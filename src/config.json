@@ -84,5 +84,9 @@
   "ERROR_ON_PDN_VIOLATIONS": 0,
   "RUN_MAGIC_DRC": 0,
   "ERROR_ON_ILLEGAL_OVERLAPS": 0,
-  "//lint": "Verilator needs the SRAM macro's Verilog model, which is a PDK file; the RTL itself is linted on main. Disabled for this variant."
+  "//lint": "Verilator needs the SRAM macro's Verilog model, which is a PDK file; the RTL itself is linted on main. Disabled for this variant.",
+  "EXTRA_EXCLUDED_CELLS": [
+    "sg13cmos5l_IOPad*",
+    "sg13cmos5l_IOPadIn*"
+  ]
 }
