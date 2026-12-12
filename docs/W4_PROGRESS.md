@@ -1,10 +1,13 @@
 # Week-4 Progress — ASIC harden of record (no FPGA board)
 
 > 2026-12-12. There is no FPGA board yet, so Week 4 takes the ASIC path:
-> put the verified three-engine top behind the Tiny Tapeout wrapper, target
-> 60 MHz on the 8×4 tile, run the harden of record, gate-level simulation
-> and the local precheck. The bench witnesses are deferred until hardware
+> put the verified top behind the Tiny Tapeout wrapper, target 60 MHz on
+> the 8×4 tile, run the harden of record, gate-level simulation and the
+> local precheck. The bench witnesses are deferred until hardware
 > arrives; nothing here depends on them.
+>
+> **Supported envelope of the current 2-engine / 64-word flop / FIFO-8
+> configuration:** see `docs/LIMITATIONS.md`.
 
 ## Decision revised with measurements: flop store vs SRAM
 
@@ -146,7 +149,8 @@ completes:
   FIFO 8** (~58% estimate), which keeps the ISA capacity and all programs
   and drops one slice. Restoring the third engine requires the SRAM arm.
   **Criticality: HIGH architecture** — the Week-1 3-engine decision is
-  superseded for the flop harden of record.
+  superseded for the flop harden of record. The full supported envelope
+  and future-protocol limits are in `docs/LIMITATIONS.md`.
 
 ## Deferred (no board)
 

@@ -1,0 +1,150 @@
+# Limitations — 2 engines, 64-word flop store, FIFO depth 8
+
+> 2026-12-12. This is the **current ASIC harden candidate** (commit
+> `a52f9b6` and later): two engine slices, 64 × 32-bit **flop** program
+> stores, 8-byte engine/host FIFOs, 60 MHz, 8×4 tile. The third engine and
+> the SRAM program store are intentionally not in this configuration; they
+> are the long-term path (see `docs/W4_PROGRESS.md`, F27/F39).
+
+This document records what the configuration can and cannot do so the
+limitations are not discovered by a future protocol program.
+
+## Current configuration
+
+| Item | Value |
+|---|---|
+| Engines | 2 (`u_e0`, `u_e1`); `u_e2` removed, its port wires tied 0 |
+| Instruction memory | 64 × 32 per engine, **flops** (`reg [31:0] prog[64]`) |
+| Program load | host SPI `PROG_ADDR`/`PROG_DATA`, auto-increment; actual `.bin` word count |
+| Engine FIFOs | TX/RX depth **8** |
+| Host FIFOs | HOST_TX / HOST_RX depth **8** |
+| Bridge | 4-entry route table; live sources 0/1/3, live dests 0/1/3 |
+| Host SPI | Mode 0, 5-byte transactions (`{R/W, addr}` + 4 data bytes) |
+| Clock / tile | 60 MHz target, 8×4 |
+| Area estimate | ~58% of the 1.208 mm² core (2-engine 64-word + FIFO 8) |
+| Top suite | 5/5 on Icarus and Verilator |
+
+## Supported
+
+- **Reprogramming both engines** through the host SPI: halt, load up to 64
+  words, write config/OUT_MAP, start. Engines are symmetric; the same
+  engine can run UART, SPI, I²C, USB-style, etc.
+- **Host SPI ↔ UART, both directions, concurrently**: engine 0 as UART TX,
+  engine 1 as UART RX; `ROUTE3` (host TX → engine 0 TX) and `ROUTE1`
+  (engine 1 RX → host RX). This is the zero-host demo.
+- **Protocol swapping**: reprogram/reconfigure an engine and/or rewrite
+  the bridge route registers at runtime.
+- **One engine-to-engine route per source** (and one producer per
+  destination), within the route table.
+- **UART/SPI/I²C/USB-style programs up to 64 words** (largest current
+  program: I²C, 35 words).
+
+## Not supported / constrained
+
+### Engines and toolchain
+
+- **No third engine.** Engine 2's register addresses still decode (0x30
+  block), but reads return 0 and writes go nowhere. Its RX/TX counts are 0,
+  so a route touching engine 2 can silently drop bytes.
+- **`tools/sysgen.py` does not yet know `N_ENG=2`.** It still accepts
+  `.engine 2` and bridge endpoints 2. There is no toolchain refusal for the
+  dead slice yet; do not use them.
+- **No simultaneous three-way bridge.** With 2 engines, host TX can feed
+  only one destination at a time, and host RX can have only one producer.
+  Host↔UART and host↔SPI cannot both be active simultaneously; switch the
+  route at runtime.
+
+### Full duplex
+
+- **Host SPI ↔ UART** is full duplex at the byte level (two independent
+  routes; the host SPI transactions themselves are half duplex).
+- **SPI-engine ↔ UART-engine is not full duplex with the current
+  programs.** `uart_tx` and `uart_rx` are separate unidirectional
+  programs. A true bidirectional engine-to-engine bridge needs either a
+  full-duplex UART program or a third engine (SPI + UART TX + UART RX).
+- A single engine is a single sequencer; it cannot run two independent
+  line protocols at once.
+
+### FIFO depth 8
+
+FIFO depth is burst/latency tolerance, not protocol semantics. At 115200
+8N1 a byte is ~87 µs, so 8 bytes ≈ 0.7 ms of buffering. The host SPI
+5-byte transaction is 40 SCLK cycles (e.g. 40 µs at 1 MHz), so the host can
+keep up with 115200; it cannot keep up with multi-Mbps streams.
+
+Overflow/underflow behaviour:
+
+| Event | Behaviour |
+|---|---|
+| Engine RX full | `PUSH_RX` drops the byte and sets `sticky_rxovr` |
+| Engine TX full | bridge waits; a **direct host push to `+0x9` is silently ignored** (no sticky flag yet) |
+| Host RX full | bridge stops; the source engine RX FIFO backs up and can overflow |
+| Host TX empty | UART TX underruns; the line goes idle between bytes |
+| Host TX full | host push is dropped (no engine-visible flag) |
+
+Future protocols:
+
+- **Flow-controlled** protocols can pause the engine when a FIFO is full;
+  depth 8 is workable but tight.
+- **Streaming / high-rate** protocols need either a deeper FIFO, a faster
+  host interface (streaming/DMA instead of 5-byte transactions), or
+  protocol-level flow control.
+- Depth is a parameter. With 2 engines the area margin could allow 16
+  (~+9% core, ~67%) or 32 (~+18%, ~76%), but the top currently hard-codes
+  `5'd8` in the bridge/status comparisons; changing it requires
+  parameterising those comparisons.
+
+### Bridge
+
+- **One subscriber per source, one producer per destination.** No fanout,
+  no multicast, no byte duplication to a monitor and a destination.
+- The route table is writable at runtime; the hardware only prevents two
+  routes from taking the same destination in the same cycle. The toolchain
+  validates static `.sys` files, not arbitrary host writes.
+- Engine 2 routes are dead (source count 0; destination has no engine).
+
+### Instruction memory
+
+- **64 words is the flop capacity.** Complex future framing (full USB,
+  CAN, Ethernet, or a long protocol state machine) may exceed 64
+  instructions per engine.
+- The store is **flops, not SRAM**. The three-engine 64-word flop top does
+  not fit the 8×4 core (1,226,966 µm² vs 1,208,170 µm²); 3-engine flop
+  variants failed placement/post-CTS. The SRAM arm (256 × 32 per engine)
+  and the third engine are the future path (F27/F39 in
+  `docs/W4_PROGRESS.md`); that path needs a synchronous fetch/prefetch and
+  a chain-prefetch redesign.
+
+### Host interface
+
+- **5-byte transactions, no streaming/DMA.** Host throughput is bounded by
+  the SPI clock and transaction framing; this is often the real limit for
+  high-rate protocols, not the FIFO.
+- The host must poll status/FIFOs; there is no descriptor engine or
+  interrupt-per-byte.
+- Engine 2's registers are visible but dead.
+
+## Workarounds / next levers
+
+1. **Stay within supported use:** host SPI ↔ UART bridge, two engines,
+   ≤64-word programs, protocols with flow control, FIFO ≤8 buffering.
+2. **Parameterise `FIFO_DEPTH`/`HOST_DEPTH`** and restore 16 if the
+   2-engine harden area allows (~67%); 32 is marginal (~76%).
+3. **Add `N_ENG=2` to `sysgen`** and refuse engine 2/routes 2.
+4. **Add a sticky host-TX-overflow flag** (and make direct host pushes
+   respect the full condition).
+5. **Full-duplex engine-to-engine translation:** write a combined
+   full-duplex UART program, or use a third engine.
+6. **Third engine + 256-word SRAM** for future capacity: the SRAM arm
+   from `docs/W3_PROGRESS.md` F27, with the fetch/prefetch and chain
+   redesign and the TT SRAM PDN recipe.
+
+## Verification status
+
+- Top suite: **5/5 on Icarus and Verilator** with the 2-engine/64-word/
+  FIFO-8 RTL.
+- Harden of record: the 2-engine 64-word + FIFO-8 configuration is the
+  current candidate; placement/routing/timing/DRC/LVS results are in
+  `docs/W4_PROGRESS.md` as they complete.
+- 3-engine flop variants are recorded there as failed density/CTS/
+  post-CTS experiments; they are not the supported configuration.
