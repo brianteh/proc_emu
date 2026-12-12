@@ -18,12 +18,16 @@ didn't exist at tape-out — are firmware, not silicon.
 | `docs/W1_SYNTH.md` | Synthesis probe results; program-store and engine-count decisions |
 | `docs/W2_PROGRESS.md` | Week-2 record: auto-clock/MSB/stretch/LINE_SPEC/FLAG_SYNC + codec/stuffer/DPLL/CRC, findings F9-F22, mutants, synth budget |
 | `docs/W3_PROGRESS.md` | Week-3 record: host SPI + register file + loader, three-engine top, 4×4 bridge + toolchain, zero-host SPI↔UART demo, USB packet chaining, findings F23-F31 |
-| `docs/MANUAL_TESTING.md` | Step-by-step manual verification for Week 1–3, including GTKWave |
+| `docs/W4_PROGRESS.md` | Week-4 record: TT wrapper, 60 MHz harden of record, flop-vs-SRAM measurement, GL/precheck, findings F32-F34 |
+| `docs/MANUAL_TESTING.md` | Step-by-step manual verification for Week 1–4, including GTKWave |
 
 Reproduce the whole Week-1/Week-2 state with one command:
 `bash tools/verify_w1w2.sh`. Reproduce Week 3 (both suites, both
 simulators, all mutants, both synthesis probes) with
-`bash tools/w3_build.sh`. Capture a waveform and open it in GTKWave with
+`bash tools/w3_build.sh`. Week 4 is the ASIC record: `bash run_rtl_test.sh`,
+then `bash run_harden.sh`, `bash run_gl_test.sh` and `bash run_precheck.sh`
+(Docker Desktop with the cached LibreLane image is required for the harden).
+Capture a waveform and open it in GTKWave with
 `bash tools/wave.sh <case>`; validate the save files with
 `python3 tools/wave_check.py`. The full manual procedure, expected outputs
 and per-signal waveform checks are in `docs/MANUAL_TESTING.md`.
