@@ -27,9 +27,10 @@
 | Magic SPICE extraction / Netgen LVS | **LVS passed** (0 device/net/pin differences) |
 | Antenna | **0 violating nets/pins** |
 | Final views (`runs/wokwi/final`) | written: GDS 45.5 MB, DEF, LEF, SPEF, SDF, SPICE, metrics |
-| Sign-off DRC (KLayout SG13CMOS5L) | **precheck running now** (~83 min) |
-| Gate-level sim (`run_gl_test.sh`) | running on the hardened netlist |
-| Push of W4 commits to `mine` | pending |
+| Sign-off DRC (KLayout SG13CMOS5L) | **PASS** — precheck ✅, 0 DRC items, deck runtime 61 min |
+| Precheck (`run_precheck.sh`) | **PASS** — 10/10 checks (DRC, zero-area, pins, boundary, layers, cell names, analog pins, Verilog) |
+| Gate-level sim (`run_gl_test.sh`) | **PASS 5/5** on the hardened netlist |
+| Push of W4 commits to `mine` | done in this session |
 
 Two failures earlier in the day were environmental, not design:
 
@@ -125,6 +126,7 @@ completes:
 | LVS (Netgen) | **passed**: 0 device / 0 net / 0 property / 0 unmatched differences, 51,372 devices each side |
 | GDS | `runs/wokwi/final/gds/tt_um_protoemu.gds`, 45.5 MB |
 | Sign-off DRC | KLayout SG13CMOS5L via precheck — see F44 |
+| Precheck | **passed 10/10**: KLayout SG13CMOS5L DRC (0 items), pin-label overlap, zero-area (0), pin, boundary, layer, cell-name, analog-pin, Verilog syntax |
 | Post-route utilisation | 68.07% of core (822,404 µm² std cells + 385,769 µm² fill) |
 | Power | 28.8 mW total; IR drop worst 0.275 mV (0.02%) |
 | Warnings carried | 175 max-slew and 198 max-cap checker warnings; no setup/hold violations |
@@ -298,6 +300,17 @@ from LibreLane.
   `write_pdk_json` (`PDK ihp-sg13cmos5l`, source `IHP-Open-PDK`, version
   `e73adb4…`). **Criticality: MEDIUM tooling** — the harden is only
   packageable when those side files exist.
+- **F47 — the precheck passed on the first run with the correct PDK.**
+  `run_precheck.sh` packed `tt_submission/tt_um_protoemu.{gds,lef,v}` and
+  all ten checks came back green: KLayout SG13CMOS5L DRC with **0 items**
+  (deck runtime 3656.72 s ≈ 61 min, single-threaded, 4.42 M polygons over
+  1,225,257 µm²), zero-area (0), pin-label overlap, pin, boundary, layer,
+  cell-name, analog-pin and Verilog syntax. The DRC report
+  (`tt/precheck/reports/drc_sg13cmos5l.xml`) has an empty item list.
+  Together with Netgen LVS (0 differences) and gate-level simulation
+  (5/5), that closes the Week-4 gates the competition asks for: "a clean
+  run through the Tiny Tapeout flow and precheck", plus the recommended
+  gate-level sim. **Criticality: SIGN-OFF CLOSED.**
 
 ## Deferred (no board)
 
