@@ -1,0 +1,28 @@
+signal,pin,iostandard,jp1_pin,role
+ui_in[0],N17,LVCMOS33,1,host CS
+ui_in[1],P18,LVCMOS33,2,host SCLK
+ui_in[2],R16,LVCMOS33,3,host MOSI
+ui_in[3],R17,LVCMOS33,4,
+ui_in[4],T16,LVCMOS33,5,
+ui_in[5],U17,LVCMOS33,6,
+ui_in[6],W18,LVCMOS33,7,UART RX in the demo programs
+ui_in[7],W19,LVCMOS33,8,
+uo_out[0],Y18,LVCMOS33,9,host MISO
+uo_out[1],Y19,LVCMOS33,10,
+uo_out[2],Y16,LVCMOS33,13,
+uo_out[3],Y17,LVCMOS33,14,
+uo_out[4],V17,LVCMOS33,15,
+uo_out[5],V18,LVCMOS33,16,
+uo_out[6],W14,LVCMOS33,17,
+uo_out[7],Y14,LVCMOS33,18,
+uio[0],V16,LVCMOS33,19,
+uio[1],W16,LVCMOS33,20,
+uio[2],T17,LVCMOS33,21,
+uio[3],R18,LVCMOS33,22,UART TX in the demo programs
+uio[4],V12,LVCMOS33,23,
+uio[5],W13,LVCMOS33,24,
+uio[6],T14,LVCMOS33,25,
+uio[7],T15,LVCMOS33,26,
+clk50,N18,LVCMOS33,-,PL_CLK_50M (clock-capable)
+rst_btn_n,P16,LVCMOS33,-,PL_KEY1 (active low)
+led_heartbeat,P15,LVCMOS33,-,PL_LED1 (active low)

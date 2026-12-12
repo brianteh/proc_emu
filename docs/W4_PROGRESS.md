@@ -336,6 +336,21 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   corner selectable) and is explicitly labelled as not-evidence.
   **Criticality: DESIGN DECISION, recorded** — GLS is the netlist proof,
   STA is the timing proof, precheck is the DRC proof.
+- **F49 — the FPGA pin data in `fpga_board/7010` is the wrong board.** That
+  folder is A7-Lite material (`A7_lite.xdc`, `A7_LITE_GPIO.xlsx`), whose
+  GPIO1 sits on banks 15/16 and uses `AA1`/`W21`; the actual board is a
+  **MicroPhase Z7-Lite (XC7Z010-1CLG400C)**, whose reference manual gives
+  `PL_CLK_50M = N18`, `PL_LED1 = P15`, `PL_LED2 = U12` (both active low),
+  `PL_KEY1 = P16` and the JP1/JP2 tables on banks 34/35. The first build
+  failed exactly as that mismatch predicts: `'AA1' is not a valid site or
+  package pin name`, then `Place 30-574` (the A7-Lite clock ball `J19` is
+  not clock-capable on the 7010). All 28 Z7-Lite pins now used were checked
+  with `get_package_pins` on `xc7z010clg400-1` (all general-purpose; `N18`
+  clock-capable). Response: real Z7-Lite XDCs and `fpga/pins_7010.csv`, a
+  3-pin self-test build (`N18`/`P15`/`U12`) that drives the design's host
+  SPI on-chip and lights LED2 when ID, `IN_MAP` and `BIT_PERIOD` all match,
+  and a 24-pin header map on JP1. **Criticality: MEDIUM bench** — sign-off
+  is unaffected; the FPGA is a witness, not a gate.
 
 ## Deferred (no board)
 

@@ -1,85 +1,86 @@
-# A7-Lite (XC7Z010-CLG400) constraints for the protocol-emulator bench.
+# Z7-Lite (XC7Z010-1CLG400C) full header bench.
 #
-# Pin map comes from fpga_board/7010/A7_LITE_GPIO.xlsx (GPIO1 header) and
-# A7_lite.xdc (clock / keys / LEDs). Header positions 11-12 (5 V, GND) and
-# 29-30 (3.3 V, GND) are power and are skipped; every signal below is a
-# single-ended LVCMOS33 use of a GPIO1 pin. Set the VCCIO_A jumper (header
-# pin 41) to 3.3 V.
+# Pin data: MicroPhase Z7-Lite reference manual (JP1 header, positions 1-26).
+#   PL_CLK_50M = N18 (clock-capable), PL_KEY1 = P16 (active low),
+#   PL_LED1 = P15 (active low).
+# JP1 position 11/12 are 5 V and GND, so GPIO1_5P/5N sit at positions 13/14.
 #
-#   TT signal      board pin   header signal
-#   ui_in[0]       F13         GPIO1_0P    host CS
-#   ui_in[1]       F14         GPIO1_0N    host SCLK
-#   ui_in[2]       E13         GPIO1_1P    host MOSI
-#   ui_in[3]       E14         GPIO1_1N
-#   ui_in[4]       D14         GPIO1_2P
-#   ui_in[5]       D15         GPIO1_2N
-#   ui_in[6]       E16         GPIO1_3P    UART RX in the demo programs
-#   ui_in[7]       D16         GPIO1_3N
-#   uo_out[0]      D17         GPIO1_4P    host MISO
-#   uo_out[1]      C17         GPIO1_4N
-#   uo_out[2]      C13         GPIO1_5P
-#   uo_out[3]      B13         GPIO1_5N
-#   uo_out[4]      A13         GPIO1_6P
-#   uo_out[5]      A14         GPIO1_6N
-#   uo_out[6]      C14         GPIO1_7P
-#   uo_out[7]      C15         GPIO1_7N
-#   uio[0]         A15         GPIO1_8P
-#   uio[1]         A16         GPIO1_8N
-#   uio[2]         B15         GPIO1_9P
-#   uio[3]         B16         GPIO1_9N    UART TX in the demo programs
-#   uio[4]         F16         GPIO1_10P
-#   uio[5]         E17         GPIO1_10N
-#   uio[6]         A18         GPIO1_11P
-#   uio[7]         A19         GPIO1_11N
+#   TT signal     ball  JP1 pin   role
+#   ui_in[0]      N17   1         host CS
+#   ui_in[1]      P18   2         host SCLK
+#   ui_in[2]      R16   3         host MOSI
+#   ui_in[3]      R17   4
+#   ui_in[4]      T16   5
+#   ui_in[5]      U17   6
+#   ui_in[6]      W18   7         UART RX in the demo programs
+#   ui_in[7]      W19   8
+#   uo_out[0]     Y18   9         host MISO
+#   uo_out[1]     Y19   10
+#   uo_out[2]     Y16   13
+#   uo_out[3]     Y17   14
+#   uo_out[4]     V17   15
+#   uo_out[5]     V18   16
+#   uo_out[6]     W14   17
+#   uo_out[7]     Y14   18
+#   uio[0]        V16   19
+#   uio[1]        W16   20
+#   uio[2]        T17   21
+#   uio[3]        R18   22        UART TX in the demo programs
+#   uio[4]        V12   23
+#   uio[5]        W13   24
+#   uio[6]        T14   25
+#   uio[7]        T15   26
+#
+# GPIO1_17P/T12 and GPIO1_17N/U12 are the board's PL_KEY2 and PL_LED2, and
+# P15 is PL_LED1, so this map stops at pair 11 and leaves those alone.
 
-# ---------------------------------------------------------------- device
 set_property CFGBVS VCCO [current_design]
 set_property CONFIG_VOLTAGE 3.3 [current_design]
 
 # ---------------------------------------------------------------- clock
-set_property PACKAGE_PIN J19 [get_ports clk50]
+set_property PACKAGE_PIN N18 [get_ports clk50]
 set_property IOSTANDARD LVCMOS33 [get_ports clk50]
 create_clock -period 20.000 -name clk50 [get_ports clk50]
 
 # ---------------------------------------------------------------- reset
-set_property PACKAGE_PIN AA1 [get_ports rst_btn_n]
+set_property PACKAGE_PIN P16 [get_ports rst_btn_n]
 set_property IOSTANDARD LVCMOS33 [get_ports rst_btn_n]
 set_property PULLUP true [get_ports rst_btn_n]
 
-# ---------------------------------------------------------------- leds
-set_property PACKAGE_PIN M18 [get_ports led_heartbeat]
+# ---------------------------------------------------------------- led
+set_property PACKAGE_PIN P15 [get_ports led_heartbeat]
 set_property IOSTANDARD LVCMOS33 [get_ports led_heartbeat]
 set_property DRIVE 8 [get_ports led_heartbeat]
 
 # -------------------------------------------------------------- ui_in
-set_property PACKAGE_PIN F13 [get_ports {ui_in[0]}]
-set_property PACKAGE_PIN F14 [get_ports {ui_in[1]}]
-set_property PACKAGE_PIN E13 [get_ports {ui_in[2]}]
-set_property PACKAGE_PIN E14 [get_ports {ui_in[3]}]
-set_property PACKAGE_PIN D14 [get_ports {ui_in[4]}]
-set_property PACKAGE_PIN D15 [get_ports {ui_in[5]}]
-set_property PACKAGE_PIN E16 [get_ports {ui_in[6]}]
-set_property PACKAGE_PIN D16 [get_ports {ui_in[7]}]
+set_property PACKAGE_PIN N17 [get_ports {ui_in[0]}]
+set_property PACKAGE_PIN P18 [get_ports {ui_in[1]}]
+set_property PACKAGE_PIN R16 [get_ports {ui_in[2]}]
+set_property PACKAGE_PIN R17 [get_ports {ui_in[3]}]
+set_property PACKAGE_PIN T16 [get_ports {ui_in[4]}]
+set_property PACKAGE_PIN U17 [get_ports {ui_in[5]}]
+set_property PACKAGE_PIN W18 [get_ports {ui_in[6]}]
+set_property PACKAGE_PIN W19 [get_ports {ui_in[7]}]
 
 # -------------------------------------------------------------- uo_out
-set_property PACKAGE_PIN D17 [get_ports {uo_out[0]}]
-set_property PACKAGE_PIN C17 [get_ports {uo_out[1]}]
-set_property PACKAGE_PIN C13 [get_ports {uo_out[2]}]
-set_property PACKAGE_PIN B13 [get_ports {uo_out[3]}]
-set_property PACKAGE_PIN A13 [get_ports {uo_out[4]}]
-set_property PACKAGE_PIN A14 [get_ports {uo_out[5]}]
-set_property PACKAGE_PIN C14 [get_ports {uo_out[6]}]
-set_property PACKAGE_PIN C15 [get_ports {uo_out[7]}]
+set_property PACKAGE_PIN Y18 [get_ports {uo_out[0]}]
+set_property PACKAGE_PIN Y19 [get_ports {uo_out[1]}]
+set_property PACKAGE_PIN Y16 [get_ports {uo_out[2]}]
+set_property PACKAGE_PIN Y17 [get_ports {uo_out[3]}]
+set_property PACKAGE_PIN V17 [get_ports {uo_out[4]}]
+set_property PACKAGE_PIN V18 [get_ports {uo_out[5]}]
+set_property PACKAGE_PIN W14 [get_ports {uo_out[6]}]
+set_property PACKAGE_PIN Y14 [get_ports {uo_out[7]}]
 
 # ------------------------------------------------------------------ uio
-set_property PACKAGE_PIN A15 [get_ports {uio[0]}]
-set_property PACKAGE_PIN A16 [get_ports {uio[1]}]
-set_property PACKAGE_PIN B15 [get_ports {uio[2]}]
-set_property PACKAGE_PIN B16 [get_ports {uio[3]}]
-set_property PACKAGE_PIN F16 [get_ports {uio[4]}]
-set_property PACKAGE_PIN E17 [get_ports {uio[5]}]
-set_property PACKAGE_PIN A18 [get_ports {uio[6]}]
-set_property PACKAGE_PIN A19 [get_ports {uio[7]}]
+set_property PACKAGE_PIN V16 [get_ports {uio[0]}]
+set_property PACKAGE_PIN W16 [get_ports {uio[1]}]
+set_property PACKAGE_PIN T17 [get_ports {uio[2]}]
+set_property PACKAGE_PIN R18 [get_ports {uio[3]}]
+set_property PACKAGE_PIN V12 [get_ports {uio[4]}]
+set_property PACKAGE_PIN W13 [get_ports {uio[5]}]
+set_property PACKAGE_PIN T14 [get_ports {uio[6]}]
+set_property PACKAGE_PIN T15 [get_ports {uio[7]}]
 
 # ------------------------------------------------------------------ io
 set_property IOSTANDARD LVCMOS33 [get_ports {ui_in[*]}]
@@ -88,10 +89,9 @@ set_property IOSTANDARD LVCMOS33 [get_ports {uio[*]}]
 set_property DRIVE 8 [get_ports {uo_out[*]}]
 set_property DRIVE 8 [get_ports {uio[*]}]
 
-# The host SPI and the engine pins are asynchronous to clk50 by design: the
-# host SPI slave resynchronises CS/SCLK/MOSI with 3 flops and the engines
-# sample line state with 2-flop synchronisers. Constrain the interface
-# loosely (10 ns = half a 50 MHz period) so nothing is left unconstrained.
+# Host SPI and engine pins are asynchronous to clk50 by design (3-flop and
+# 2-flop synchronisers inside). Keep a loose interface constraint so nothing
+# is left unconstrained, without pretending the external host is synchronous.
 set_input_delay  -clock clk50 10.000 [get_ports {ui_in[*]}]
 set_input_delay  -clock clk50 10.000 [get_ports {uio[*]}]
 set_output_delay -clock clk50 10.000 [get_ports {uo_out[*]}]

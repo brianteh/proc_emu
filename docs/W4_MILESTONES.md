@@ -41,7 +41,8 @@
 | 14 | DRC deck named correctly (`ihp-sg13cmos5l.drc`) and `tt/` provenance recorded | `6be4df3` |
 | 15 | **Precheck passes 10/10**, DRC 0 items (F47) — Week-4 sign-off gates closed | `9cd39bb` |
 | 16 | Post-layout SDF simulation measured and **descoped** with reasons (F48) | `398614e` |
-| 17 | FPGA bench port for the MicroPhase A7-Lite (XC7Z010): top, real pin XDC, Vivado batch build, host-SPI loader | this commit |
+| 17 | FPGA bench port for the MicroPhase A7-Lite (XC7Z010): top, real pin XDC, Vivado batch build, host-SPI loader | `b0b8f47` |
+| 18 | First Vivado build used the wrong board's pin file (A7-Lite); replaced with the **Z7-Lite** map from the vendor manual (`N18` clock, `P15`/`U12` LEDs, JP1 header) and a 3-pin self-test build that drives host SPI on-chip (F49) | this commit |
 
 ## Numbers worth quoting
 
@@ -87,6 +88,7 @@
 | F46 | A resumed run must recreate `pdk.json` / `commit_id.json` |
 | F47 | Precheck passed 10/10 on the first correct-PDK attempt |
 | F48 | Post-layout SDF sim measured, descoped, and why |
+| F49 | The A7-Lite 7010 pin table is the 7020 map; self-test build (3 pins) added, header bench waits on the 7010 schematic |
 
 ## Still open / deliberately not done
 

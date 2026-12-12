@@ -1,18 +1,19 @@
 /*
- * a7lite_top.v — MicroPhase A7-Lite (XC7Z010) bench top for tt_um_protoemu.
+ * a7lite_top.v — MicroPhase A7-Lite (XC7Z010-CLG400) header bench top.
  *
- * The ASIC has 24 digital pins (8 in, 8 out, 8 bidirectional) plus clk and
- * reset; this top brings all 24 to the GPIO1 header so an external SPI master
- * can act as the host. The design itself is unchanged: it is the same
- * tt_um_protoemu that was signed off, run at the board's 50 MHz oscillator.
+ * The 24 TT pins come from the GPIO header exactly as on the chip, for an
+ * external SPI master (FT232H / Raspberry Pi) acting as the host.
  *
- * Clock: the design is signed off at 60 MHz with +1.25 ns setup margin, so
- * 50 MHz only adds margin. Nothing in the RTL is frequency-dependent, but the
- * host must scale the program's BIT_PERIOD (60 MHz cycles in the .cfg.json)
- * by clk_hz/60e6 — fpga/host_spi.py does that.
+ * PREREQUISITE: fpga/pins_7010.csv must be filled in from the board's own
+ * 7010 schematic. The vendor table in fpga_board/7010 describes the
+ * 7020-CLG484 variant (GPIO1 on banks 15/16); a 7010-CLG400 exposes only
+ * banks 34/35, and Vivado confirms AA1/D17/... do not exist there.
  *
- * Reset: KEY1 (AA1) is active-low; a 2-flop synchronizer plus an 8-bit
- * power-on counter holds the design in reset for ~5 us after configuration.
+ * For a build that works today with no header wiring, use the self-test:
+ * fpga/a7lite_selftest_top.v (see fpga/README.md).
+ *
+ * Clock: 50 MHz on J19, which is a valid I/O but not clock-capable on the
+ * 7010; build.tcl demotes that routing rule to a warning.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -23,10 +24,10 @@ module a7lite_top #(
     parameter integer CLK_HZ = 50_000_000
 ) (
     input  wire       clk50,       // J19, 50 MHz oscillator
-    input  wire       rst_btn_n,   // KEY1 / AA1, pressed = 0
-    input  wire [7:0] ui_in,       // GPIO1 header: TT dedicated inputs
-    output wire [7:0] uo_out,      // GPIO1 header: TT dedicated outputs
-    inout  wire [7:0] uio,         // GPIO1 header: TT bidirectional pins
+    input  wire       rst_btn_n,   // board reset, active low
+    input  wire [7:0] ui_in,       // GPIO header: TT dedicated inputs
+    output wire [7:0] uo_out,      // GPIO header: TT dedicated outputs
+    inout  wire [7:0] uio,         // GPIO header: TT bidirectional pins
     output wire       led_heartbeat
 );
 
@@ -73,8 +74,6 @@ module a7lite_top #(
   );
 
   // ---------------------------------------------------------- heartbeat
-  // LED1 at ~1 Hz: the cheapest proof that the bitstream is configured and
-  // the oscillator is real. Independent of the design's reset.
   localparam integer HB_HALF = CLK_HZ / 2;
 
   reg [($clog2(HB_HALF) - 1):0] hb_cnt;
@@ -92,7 +91,8 @@ module a7lite_top #(
     end
   end
 
-  assign led_heartbeat = hb;
+  // The Z7-Lite LEDs are active low (pin low = lit).
+  assign led_heartbeat = ~hb;
 
 endmodule
 

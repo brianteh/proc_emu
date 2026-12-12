@@ -1,142 +1,139 @@
-# FPGA bench — MicroPhase A7-Lite (XC7Z010)
+# FPGA bench — MicroPhase Z7-Lite (XC7Z010-1CLG400C)
 
-The ASIC entry is unchanged; this directory is a **bench vehicle** so the
-design can be exercised with real pins before silicon arrives. It runs the
-same `tt_um_protoemu` that passed precheck, at the board's 50 MHz oscillator.
+The ASIC entry is unchanged; this directory is a **bench vehicle**. Two builds:
+
+| Build | Pins | What it proves |
+|---|---|---|
+| **self-test** | `N18` clock, `P15` LED1, `U12` LED2 | the hardened netlist runs in a real bitstream: ID read, `IN_MAP` and `BIT_PERIOD` write/read-back |
+| **full header bench** | 24 TT pins on JP1 + `N18` + `P16` | external SPI master, live UART pins |
 
 ```
 fpga/
-  a7lite_top.v      board top: reset synchroniser, tri-state uio, heartbeat
-  a7lite_7010.xdc   real pins from fpga_board/7010/A7_LITE_GPIO.xlsx
-  build.tcl         vivado -mode batch -source fpga/build.tcl
-  host_spi.py       PC-side host SPI driver (load/start/status)
+  a7lite_selftest_top.v  3-pin build: on-chip host SPI, LEDs report the result
+  selftest_spi.v         SPI master + checker (ID, IN_MAP, BIT_PERIOD)
+  a7lite_selftest.xdc    N18 / P15 / U12
+  a7lite_top.v           header bench top (24 TT pins)
+  a7lite_7010.xdc        full JP1 map, real balls
+  pins_7010.csv          signal -> ball -> JP1 position
+  build.tcl              vivado -mode batch -source fpga/build.tcl [-tclargs full]
+  host_spi.py            PC-side host SPI driver (load/start/status)
+  tb_selftest.v          iverilog check of the self-test build
 ```
 
-## Board facts this port relies on
+The file names still say `a7lite_*` for continuity with the earlier commit; the
+pin data and this document are for the **Z7-Lite**.
 
-| Item | Value | Source |
-|---|---|---|
-| Clock | 50 MHz on `J19`, LVCMOS33 | `A7_lite.xdc` |
-| Reset key | `KEY1` = `AA1`, active-low | `A7_lite.xdc` |
-| LED | `LED1` = `M18` | `A7_lite.xdc` |
-| I/O headers | GPIO1/GPIO2, bank voltage via `VCCIO_A` (pin 41) | `A7_LITE_GPIO.xlsx` |
-| Device | `xc7z010clg400-1` | A7-Lite product page |
+## Board facts (MicroPhase Z7-Lite manual)
 
-**Set the `VCCIO_A` jumper to 3.3 V** before wiring anything to GPIO1.
+| Item | Value |
+|---|---|
+| Device | XC7Z010-1CLG400C (7010 version) |
+| PL clock | `PL_CLK_50M` = **N18**, clock-capable ✔ |
+| PL LEDs | `PL_LED1` = **P15**, `PL_LED2` = **U12** — **active low** |
+| PL keys | `PL_KEY1` = **P16** (reset), `PL_KEY2` = `T12` (= GPIO1_17P) |
+| Headers | JP1/JP2, 2×20 each, 3.3 V, 72 user I/O |
+| PS UART | `PS_MIO15`/`PS_MIO14` (C8/C5) — not used by this design |
 
-## Pin map (GPIO1 header)
+### Correction to the earlier attempt
 
-| TT signal | Pin | Header | Role in the demo |
+`fpga_board/7010/` contains **A7-Lite** material (`A7_lite.xdc`,
+`A7_LITE_GPIO.xlsx`), whose GPIO1 sits on banks 15/16 and uses `AA1`/`W21`.
+A 7010-CLG400 has only banks 34/35, so Vivado rejected that map and placement
+failed (`'AA1' is not a valid site or package pin name`, `Place 30-574`).
+Every pin below was checked with `get_package_pins` on `xc7z010clg400-1`
+(all 28 are general-purpose; `N18` is the only clock-capable one used).
+
+## JP1 pin map used by the full build
+
+| TT signal | Ball | JP1 | Role |
 |---|---|---|---|
-| `ui_in[0]` | F13 | GPIO1_0P | host CS |
-| `ui_in[1]` | F14 | GPIO1_0N | host SCLK |
-| `ui_in[2]` | E13 | GPIO1_1P | host MOSI |
-| `ui_in[3]` | E14 | GPIO1_1N | |
-| `ui_in[4]` | D14 | GPIO1_2P | |
-| `ui_in[5]` | D15 | GPIO1_2N | |
-| `ui_in[6]` | E16 | GPIO1_3P | UART RX (vpin 3 in the demos) |
-| `ui_in[7]` | D16 | GPIO1_3N | |
-| `uo_out[0]` | D17 | GPIO1_4P | host MISO |
-| `uo_out[1]` | C17 | GPIO1_4N | |
-| `uo_out[2]` | C13 | GPIO1_5P | |
-| `uo_out[3]` | B13 | GPIO1_5N | |
-| `uo_out[4]` | A13 | GPIO1_6P | |
-| `uo_out[5]` | A14 | GPIO1_6N | |
-| `uo_out[6]` | C14 | GPIO1_7P | |
-| `uo_out[7]` | C15 | GPIO1_7N | |
-| `uio[0]` | A15 | GPIO1_8P | |
-| `uio[1]` | A16 | GPIO1_8N | |
-| `uio[2]` | B15 | GPIO1_9P | |
-| `uio[3]` | B16 | GPIO1_9N | UART TX (vpin 8 in the demos) |
-| `uio[4]` | F16 | GPIO1_10P | |
-| `uio[5]` | E17 | GPIO1_10N | |
-| `uio[6]` | A18 | GPIO1_11P | |
-| `uio[7]` | A19 | GPIO1_11N | |
+| `ui_in[0]` | N17 | 1 | host CS |
+| `ui_in[1]` | P18 | 2 | host SCLK |
+| `ui_in[2]` | R16 | 3 | host MOSI |
+| `ui_in[3]` | R17 | 4 | |
+| `ui_in[4]` | T16 | 5 | |
+| `ui_in[5]` | U17 | 6 | |
+| `ui_in[6]` | W18 | 7 | UART RX (demos) |
+| `ui_in[7]` | W19 | 8 | |
+| `uo_out[0]` | Y18 | 9 | host MISO |
+| `uo_out[1]` | Y19 | 10 | |
+| `uo_out[2]` | Y16 | 13 | |
+| `uo_out[3]` | Y17 | 14 | |
+| `uo_out[4]` | V17 | 15 | |
+| `uo_out[5]` | V18 | 16 | |
+| `uo_out[6]` | W14 | 17 | |
+| `uo_out[7]` | Y14 | 18 | |
+| `uio[0]` | V16 | 19 | |
+| `uio[1]` | W16 | 20 | |
+| `uio[2]` | T17 | 21 | |
+| `uio[3]` | R18 | 22 | UART TX (demos) |
+| `uio[4]` | V12 | 23 | |
+| `uio[5]` | W13 | 24 | |
+| `uio[6]` | T14 | 25 | |
+| `uio[7]` | T15 | 26 | |
 
-Header positions 11–12 (5 V, GND) and 29–30 (3.3 V, GND) are power and are
-skipped. `GND` must be common between the board and whatever drives host SPI.
+JP1 positions 11–12 are 5 V and GND, hence the jump from 10 to 13. Pair 17
+(`T12`/`U12`) and `P15` are the board's key/LED, so the map stops at pair 11.
 
 ## Build
 
 ```bash
-vivado -mode batch -source fpga/build.tcl
-# fpga/build/a7lite_top.bit, utilization.rpt, timing.rpt
+vivado -mode batch -source fpga/build.tcl                 # self-test, 3 pins
+vivado -mode batch -source fpga/build.tcl -tclargs full   # 24-pin header bench
 ```
 
-Program the device with Vivado Hardware Manager (or `program_hw_devices`).
-`LED1` blinks at 1 Hz when the bitstream is running — that is your clock
-sanity check before any wiring.
+Reports and the bitstream land in `fpga/build/`.
 
-Expected utilisation on the 7010 (from the synthesised cell histogram:
-18,902 two-input gates, 6,139 muxes, 5,931 flops):
+### Self-test result on the board
 
-| Resource | Estimate | XC7Z010 | Notes |
-|---|---|---|---|
-| LUTs | 11–15 k | 17,600 | 63–85%; `build.tcl` prints the real number |
-| FFs | 5.9 k (1.8 k if stores infer as LUTRAM) | 35,200 | |
-| BRAM | 0 | 60 | program stores are distributed RAM |
+- **LED1** (`P15`) blinks at 1 Hz → clock and configuration alive.
+- **LED2** (`U12`) steady on → ID `0x50450001`, engine-0 `IN_MAP` written and
+  read back `0x00002CA5`, `BIT_PERIOD` written and read back `434`
+  (115200 baud at 50 MHz). **LED2 blinking** → failure; the failing stage is
+  `u_selftest.stage`.
 
-If Vivado reports >85% LUTs, the ranked levers are: let the stores infer as
-LUTRAM (automatic), drop to one engine, shorten the store to 40 words, or move
-a store to BRAM (needs the W3 F27 registered-fetch change).
-
-## Host SPI
-
-The chip's host interface is SPI mode 0, 5 bytes per transaction:
-`{R/W | A[6:0]}` then four big-endian data bytes; a read returns the value on
-the four trailing bytes.
+Reproduce without hardware:
 
 ```bash
-python fpga/host_spi.py --transport dry id            # print the bytes only
-python fpga/host_spi.py --transport ft232h id         # expect 0x50450001
+iverilog -g2012 -o /tmp/st.vvp src/project.v src/pe_top.v src/pe_engine.v \
+    src/pe_sync.v src/spi_slave.v fpga/selftest_spi.v \
+    fpga/a7lite_selftest_top.v fpga/tb_selftest.v
+vvp /tmp/st.vvp          # SELFTEST PASS
+```
+
+This is a real design check: the host SPI, register file, engine write/read
+path, clock and reset all have to work.
+
+## Host SPI over the header
+
+| Signal | JP1 | Ball |
+|---|---|---|
+| CS | 1 | N17 |
+| SCLK | 2 | P18 |
+| MOSI | 3 | R16 |
+| MISO | 9 | Y18 |
+| GND | 12 or 30 | — |
+
+```bash
+python fpga/host_spi.py --transport ft232h id        # expect 0x50450001
 python fpga/host_spi.py --transport ft232h load 0 uart_tx
 python fpga/host_spi.py --transport ft232h start 0
-python fpga/host_spi.py --transport ft232h status
 ```
 
-`ft232h` needs `pip install pyftdi`; `spidev` is for a Raspberry Pi as the
-host. Keep `--speed-hz` at or below ~6 MHz: the slave resynchronises SCLK with
-3 flops at 50 MHz, so 1 MHz (the default) is comfortable.
+`host_spi.py` rescales the program's `BIT_PERIOD` (stored in 60 MHz cycles) to
+the board clock: `bp_fpga = round(bp_60 * clk_hz / 60e6)`, so 521 → 434 at
+50 MHz. Keep host SCLK ≤ ~6 MHz (three-flop SCLK synchroniser inside).
 
-### Clock and `BIT_PERIOD`
+## Fit
 
-The programs in `build/` carry `bit_period` in **60 MHz cycles** because that
-is the ASIC target. The FPGA runs at 50 MHz, and a UART bit must stay the same
-wall-clock time, so the loader rescales the value:
-
-```text
-bit_period_fpga = round(bit_period_60 * clk_hz / 60e6)
-```
-
-`host_spi.py` does this automatically (`--clk-hz`, default 50 MHz). Program
-timers that are expressed as `IMM × BIT_PERIOD` scale with it, so relative
-protocol timing is preserved unchanged.
-
-### Wiring host SPI
-
-| Signal | Board pin | FT232H / Pi |
-|---|---|---|
-| CS | F13 | CS0 / CE0 |
-| SCLK | F14 | SCK |
-| MOSI | E13 | MOSI |
-| MISO | D17 | MISO |
-| GND | any GND | GND |
-
-Do not power the board from the FT232H; the A7-Lite has its own supply.
-
-## First bring-up order
-
-1. Program the bitstream, confirm the 1 Hz heartbeat on `LED1`.
-2. `host_spi.py id` → `0x50450001`. Nothing else works until this passes; it
-   proves CS/SCLK/MOSI and MISO are wired correctly.
-3. `load 0 uart_tx`, then `start 0`, and watch `uio[3]` (B16) for the UART
-   frame at the program's baud.
-4. Loop `uio[3]` back to `ui_in[6]` (E16) and load `uart_rx` on engine 1 with
-   `ROUTE` registers if you want the on-chip bridge witness.
+The design synthesises to 18,902 two-input gates, 6,139 muxes and 5,931 flops,
+with both 64×32 program stores inferred as distributed RAM (66 × RAM64M,
+12 × RAM32X1D, 6 × RAM32M in the first Vivado run). `fpga/build/utilization.rpt`
+carries the real LUT/FF counts on the XC7Z010 (17,600 LUTs / 35,200 FFs).
 
 ## What this is not
 
-It is not extra sign-off. The ASIC evidence chain remains RTL 5/5 on Icarus
-and Verilator, the harden with routing and three-corner STA clean, Netgen LVS,
-gate-level sim 5/5 and precheck 10/10. This board only supplies the bench
-witnesses that were listed as deferred while no hardware existed.
+Not extra sign-off. The ASIC evidence chain remains RTL 5/5 on Icarus and
+Verilator, the harden with routing and three-corner STA clean, LVS, gate-level
+sim 5/5 and precheck 10/10. This board supplies the bench witnesses that were
+deferred while no hardware existed.
