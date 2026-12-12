@@ -12,6 +12,9 @@ module tb_engine ();
 
   reg clk = 1'b0;
   reg rst_n = 1'b0;
+  // Single clock driver for the whole bench. Tests must not start a second
+  // cocotb Clock(): two drivers race and occasionally skip an edge, which
+  // desynchronises the golden model from the RTL.
   always #5 clk = ~clk;
 
   // raw virtual pins (driven each cycle by the test driver)

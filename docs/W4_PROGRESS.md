@@ -422,21 +422,30 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   (`ROUTE1 = 0x80`) needs a duplex `uart` program plus flow control because
   SPI outruns UART ~90×. Engine 2 is not involved. **Criticality: USAGE
   GUIDANCE, recorded.**
-- **F55 — Stage-0 flow control has a template but no green gate yet.**
+- **F55 — Stage-0 flow control passes its co-sim gate.**
   `programs/spi_master_paced.asm` implements producer pacing
   (`WAIT_COND ., 0, RX_NOT_FULL` before each transaction), assembles in
-  7 words, and is part of the `w1_build.sh` set; the engine suite stays
-  9/9 green. Its co-sim test diverges from the golden model at the
-  FIFO-full boundary (cycle ~556, `clk` drive): the instruction issued
-  right after the `PUSH_RX` that fills the FIFO stalls in RTL while the
-  model proceeds. That is a model-ordering gap of the F9 class, so the
-  test was withdrawn rather than weakening the reference; fixing
-  `golden.py`'s push/wait ordering is the prerequisite for a green gate.
-  The full alternatives ladder (stage 0 program control, stage 1 depth
+  7 words, and is part of the `w1_build.sh` set. Its engine-level test
+  fills the 16-deep bench RX FIFO, offers a 17th byte, and proves there is
+  no 17th transaction and no `sticky_rxovr` — with RTL and golden agreeing
+  on every drive bit, FIFO count, PC, state, ISR/OSR, CRC and flag. The
+  full alternatives ladder (stage 0 program control, stage 1 depth
   parameter + sticky host-TX overrun, stage 2 FIFO 16 ≈ 68 %, stage 3 SRAM
   ≈ 41 % with the F27 fetch redesign, stage 4 third-engine shim) is in
   `docs/FLOW_CONTROL_STAGES.md`. **Criticality: TOOLING/DESIGN OPTIONS,
   recorded.**
+- **F56 — the "golden divergence" at the FIFO boundary was a bench
+  clocking bug.** The engine bench had two clocks (the tb `always #5`
+  generator and a cocotb `Clock` started by every test) and sampled with
+  `await ReadOnly()`, which on Icarus can fire a whole timestep late. One
+  loop iteration then spanned 20 ns instead of 10 (`t=7675 → t=7695`), so
+  the RTL advanced an extra clock while the golden model did not, and the
+  two drifted apart exactly one cycle at the shift exit. The bench now has
+  one clock driver and the harness advances on absolute `Timer`s parked
+  1 ps after each edge; a missed edge is impossible. `golden.py` was not
+  changed. Suite: 10/10 green (`uart_tx`, `uart_rx`, `spi_master`,
+  `spi_master_paced`, `i2c_master`, 5 USB). **Criticality: TESTBENCH
+  CORRECTNESS, fixed.**
 
 ## Deferred (no board)
 

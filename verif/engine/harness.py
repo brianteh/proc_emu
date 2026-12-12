@@ -22,7 +22,7 @@ import os
 from pathlib import Path
 
 from cocotb.clock import Clock
-from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge
+from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge, Timer
 
 from golden import EngineModel
 
@@ -126,6 +126,9 @@ def read_rtl(dut):
         # internal state, compared to catch flow divergence early
         "pc": _rd(dut.dut.pc, "pc"),
         "state": _rd(dut.dut.state, "state"),
+        "bit_dly": _rd(dut.dut.bit_dly, "bit_dly"),
+        "bit_cnt": _rd(dut.dut.bit_cnt, "bit_cnt"),
+        "second_half": _rd(dut.dut.second_half, "second_half"),
         "isr": _rd(dut.dut.isr, "isr") & 0xFFFFFFFF,
         "osr": _rd(dut.dut.osr, "osr") & 0xFFFFFFFF,
         # 2b state
@@ -248,16 +251,31 @@ class CoSim:
         self.model = model
         self.cycle = 0
         self.tx_pin_log = []      # (cycle, level) on the DATA vpin
+        self._aligned = False
 
     async def step(self, ext=0, tx_push=False, tx_byte=0, rx_pop=False):
         d = self.dut
         w = self.world
 
-        await FallingEdge(d.clk)
+        if not self._aligned:
+            # Park 1 ps after a falling edge. From here the loop advances in
+            # absolute time, so a clock edge can never be missed (cocotb edge
+            # triggers occasionally register late on Icarus and skip a cycle,
+            # which desynchronised the golden model from the RTL).
+            await FallingEdge(d.clk)
+            await Timer(1, unit="ps")
+            self._aligned = True
+        else:
+            # 1 ps after the rise -> 1 ps after the next fall (drives settle
+            # 5 ns before the rising edge that consumes them).
+            await Timer(5, unit="ns")
         if self.cycle < int(os.environ.get("PE_DEBUG", "0")):
-            print(f"[dbg c{self.cycle} pre ] run={int(d.dut.running.value)} "
-                  f"runq={int(d.dut.running_q.value)} state={int(d.dut.state.value)} "
-                  f"cfgwr={int(d.cfg_wr.value)}")
+            import cocotb.utils as _cu
+            print(f"[dbg c{self.cycle} pre t={_cu.get_sim_time('ns')}] "
+                  f"run={int(d.dut.running.value)} "
+                  f"state={int(d.dut.state.value)} pc={int(d.dut.pc.value)} "
+                  f"dly={int(d.dut.bit_dly.value)} cnt={int(d.dut.bit_cnt.value)} "
+                  f"2h={int(d.dut.second_half.value)}")
         w.ext = ext
         raw = w.compute_raw()
         d.raw.value = raw
@@ -270,10 +288,7 @@ class CoSim:
                         host_tx_push=tx_push, host_tx_byte=tx_byte,
                         host_rx_pop=rx_pop)
 
-        await RisingEdge(d.clk)
-        # reads in the rising-edge context see PRE-update values on
-        # Icarus+VPI; ReadOnly() waits for the NBA settle.
-        await ReadOnly()
+        await Timer(5, unit="ns")     # 1 ps after the next rising edge
 
         w.cur_drv = {
             "data": (int(d.drv_data_lvl.value), int(d.drv_data_oe.value)),
@@ -283,10 +298,17 @@ class CoSim:
         rtl = read_rtl(d)
         if self.cycle < int(os.environ.get("PE_DEBUG", "0")):
             gout = self.model.outputs()
-            print(f"[dbg c{self.cycle}] rtl_state={int(d.dut.state.value)} "
-                  f"rtl_pc={int(d.dut.pc.value)} rtl_run={int(d.dut.running.value)} "
-                  f"rtl={rtl['data']} g_state={self.model.state} "
-                  f"g_pc={self.model.pc} g={gout['data']}")
+            import cocotb.utils as _cu2
+            print(f"[dbg c{self.cycle} t={_cu2.get_sim_time('ns')}] "
+                  f"rtl_state={int(d.dut.state.value)} "
+                  f"rtl_pc={int(d.dut.pc.value)} "
+                  f"rtl_dly={rtl.get('bit_dly')} rtl_cnt={rtl.get('bit_cnt')} "
+                  f"rtl_2h={rtl.get('second_half')} "
+                  f"g_state={self.model.state} g_pc={self.model.pc} "
+                  f"g_dly={getattr(self.model,'bit_dly',None)} "
+                  f"g_cnt={getattr(self.model,'bit_cnt',None)} "
+                  f"g_2h={getattr(self.model,'second_half',None)} "
+                  f"rtl={rtl['data']} g={gout['data']}")
         compare(rtl, self.model, self.cycle)
 
         vp = w.maps["DATA"]

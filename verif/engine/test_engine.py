@@ -24,8 +24,7 @@ from harness import (CoSim, WireWorld, cfg_write, decode_uart_from_log,
 async def test_uart_tx_matches_golden(dut):
     """TX program: 3 bytes, wire decode + cycle-exact RTL/golden co-sim."""
     dut._log.info("uart_tx co-sim start")
-    clock = Clock(dut.clk, 10, unit="ns")
-    cocotb.start_soon(clock.start())
+    # clock: tb_engine.v is the single driver (see its comment)
 
     BP = 16  # scaled bit period keeps the sim short; timing is relative
     words, cfg, model = await load_and_start(dut, "uart_tx", BP)
@@ -65,8 +64,7 @@ async def test_uart_tx_matches_golden(dut):
 async def test_uart_rx_matches_golden(dut):
     """RX program: scripted UART waveform on the input vpin + co-sim."""
     dut._log.info("uart_rx co-sim start")
-    clock = Clock(dut.clk, 10, unit="ns")
-    cocotb.start_soon(clock.start())
+    # clock: tb_engine.v is the single driver (see its comment)
 
     BP = 16
     words, cfg, model = await load_and_start(dut, "uart_rx", BP)
@@ -169,8 +167,7 @@ async def test_spi_master_matches_golden(dut):
     """SPI mode 0: 2 bytes exchanged against a behavioural responder,
     plus the cycle-exact RTL/golden co-sim."""
     dut._log.info("spi_master co-sim start")
-    clock = Clock(dut.clk, 10, unit="ns")
-    cocotb.start_soon(clock.start())
+    # clock: tb_engine.v is the single driver (see its comment)
 
     BP = 6  # bit period: 6 cycles per bit at the scaled clock
     words, cfg, model = await load_and_start(dut, "spi_master", BP)
@@ -206,6 +203,65 @@ async def test_spi_master_matches_golden(dut):
         f"engine received {[hex(b) for b in model.rx_log]}, "
         f"expected [c3, 3c]"
     )
+    assert int(dut.sticky_config.value) == 0
+
+
+@cocotb.test()
+async def test_spi_master_paced_stops_at_rx_full(dut):
+    """Stage-0 flow control: the paced SPI master refuses to start a
+    transaction while its RX FIFO (the producing buffer) is full.
+
+    The bench instantiates pe_engine with FIFO_DEPTH=16 and the golden model
+    is constructed with the same depth, so 16 received bytes fill the RX FIFO.
+    """
+    dut._log.info("spi_master_paced co-sim start")
+    # clock: tb_engine.v is the single driver (see its comment)
+
+    DEPTH = 16                       # tb_engine.v: FIFO_DEPTH(16)
+    BP = 8
+    words, cfg, model = await load_and_start(dut, "spi_master_paced", BP)
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+
+    din_vp = cfg["map"]["DIN"]
+    responder = SpiResponder([0x10 + i for i in range(DEPTH + 1)])
+
+    for i in range(DEPTH):
+        await host_tx_push(dut, model, 0xA0 + i)
+    await engine_start(dut, model)
+
+    sim = CoSim(dut, world, model)
+    world.pull_ups |= 1 << cfg["map"]["AUX"]
+
+    async def tick_world():
+        wire_raw = world.compute_raw()
+        wire = (
+            (wire_raw >> cfg["map"]["DATA"]) & 1,
+            (wire_raw >> cfg["map"]["CLK"]) & 1,
+            (wire_raw >> cfg["map"]["AUX"]) & 1,
+        )
+        responder.tick(wire)
+        ext = (responder.miso_bit << din_vp) if din_vp < 19 else 0
+        await sim.step(ext=ext)
+
+    guard = 12 * DEPTH * BP + 400
+    while len(model.rx) < DEPTH and sim.cycle < guard:
+        await tick_world()
+    assert len(model.rx) == DEPTH, (
+        f"only {len(model.rx)} of {DEPTH} transactions completed")
+    assert len(responder.rx) == DEPTH
+
+    # RX FIFO is now full. Offer one more byte and watch the bus: the
+    # producer must stall on WAIT_COND RX_NOT_FULL instead of shifting.
+    await host_tx_push(dut, model, 0xD9)
+    before = len(responder.rx)
+    for _ in range(6 * 12 * BP + 200):
+        await tick_world()
+
+    assert len(responder.rx) == before, (
+        "paced master started a transaction while its RX FIFO was full")
+    assert int(dut.sticky_rxovr.value) == 0
+    assert len(model.rx) == DEPTH
     assert int(dut.sticky_config.value) == 0
 
 
@@ -331,8 +387,7 @@ async def test_i2c_master_matches_golden(dut):
     """I2C: full write-then-read transaction against a behavioural target,
     including one clock-stretch event, plus the cycle-exact co-sim."""
     dut._log.info("i2c_master co-sim start")
-    clock = Clock(dut.clk, 10, unit="ns")
-    cocotb.start_soon(clock.start())
+    # clock: tb_engine.v is the single driver (see its comment)
 
     BP = 24
     words, cfg, model = await load_and_start(dut, "i2c_master", BP)

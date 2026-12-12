@@ -25,5 +25,5 @@ IDLE:   WAIT_COND ., 0, RX_NOT_FULL
         NOP_DLY  ., 2, TIMER_EXPIRED, [AUX=LOW]  ; select, one bit of setup
         SHIFT_IO ., 8                            ; MOSI out, MISO in, SCLK auto
         PUSH_RX  .                               ; save the received byte
-        NOP_DLY  ., 2, TIMER_EXPIRED, [AUX=HIGH] ; deselect
+        NOP_DLY  ., 2, TIMER_EXPIRED, [AUX=HIGH, CLK=LOW] ; deselect, park SCLK low
         NOP_DLY  IDLE, 0, ALWAYS

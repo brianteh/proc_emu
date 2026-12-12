@@ -14,7 +14,7 @@
 
 | Stage | What | RTL change | Cost | Risk | Status |
 |---|---|---|---|---|---|
-| **0** | Flow control in the **programs**: pace the producer, honour a ready pin, or XON/XOFF | none | program work | peer must cooperate; no silicon change | template `programs/spi_master_paced.asm` assembled; co-sim gate **blocked** (see below) |
+| **0** | Flow control in the **programs**: pace the producer, honour a ready pin, or XON/XOFF | none | program work | peer must cooperate; no silicon change | template `programs/spi_master_paced.asm` assembles; co-sim gate **green** |
 | **1** | Parameterise `FIFO_DEPTH`/`HOST_DEPTH`, add sticky host-TX-overflow flag | small, bench-only for the depth | days | low; ASIC config unchanged | not started |
 | **2** | ASIC FIFO **16** | config/parameter | one re-harden | moderate: ~68 % of core, placer handled 68 % before | not started |
 | **3** | **SRAM** program store per engine (256×32) | large: fetch pipeline + chain-prefetch redesign (W3 F27) | weeks | high: macro PDN, new DRC/LVS/precheck | not started |
@@ -44,13 +44,19 @@ SCLK ≈ 92 kHz or pacing.
 
 **Status of the artefact:** `programs/spi_master_paced.asm` assembles
 (7 words) and is part of the `w1_build.sh` program set. Its engine-level
-co-sim test currently **diverges from the golden model at the FIFO-full
-boundary** (cycle ~556, `clk` drive: `WAIT_COND RX_NOT_FULL` issued right
-after the `PUSH_RX` that fills the FIFO; RTL stalls, the model proceeds).
-That is a model-ordering gap of the same class as the F9 discipline, so the
-test was removed rather than weakening the co-sim reference. Fixing the
-golden model's push/wait ordering is the prerequisite for a green gate; the
-program itself is the Stage-0 template.
+co-sim test **passes**: 16 transactions fill the bench RX FIFO
+(`FIFO_DEPTH=16`), and with a 17th byte offered the program stalls on
+`WAIT_COND RX_NOT_FULL` — no 17th transaction, `sticky_rxovr` clear — while
+the RTL and the golden model agree cycle for cycle.
+
+The earlier divergence at the FIFO boundary turned out **not** to be a
+golden-model ordering bug: the bench had two clock drivers (the
+`always #5` generator plus a cocotb `Clock`) and `await ReadOnly()` could
+fire a whole timestep late, so one loop iteration occasionally spanned
+20 ns instead of 10 and the RTL advanced an extra clock without the model.
+The bench now has a single clock driver and the harness advances on
+absolute timers aligned 1 ps after each edge, so an edge cannot be missed.
+`golden.py` needed no change (F56).
 
 ## Stage 1 — depth parameter + overflow visibility (bench-first)
 

@@ -145,8 +145,7 @@ async def test_usb_tx_matches_golden(dut):
     """NRZI TX + USB stuffing + CRC append; the wire is decoded by an
     independent Python model and checked against binascii.crc_hqx."""
     dut._log.info("usb_tx co-sim start")
-    clock = Clock(dut.clk, 10, unit="ns")
-    cocotb.start_soon(clock.start())
+    # clock: tb_engine.v is the single driver (see its comment)
 
     BP = 8
     PID, PAYLOAD = 0x03, 0xFF   # 0xFF forces stuff inserts mid-packet
@@ -243,8 +242,7 @@ async def _run_usb_rx(dut, pid, payload, corrupt_crc=False,
 async def test_usb_rx_good_packet(dut):
     """NRZI RX + destuff + DPLL lock + CRC verify on a good packet."""
     dut._log.info("usb_rx good co-sim start")
-    clock = Clock(dut.clk, 10, unit="ns")
-    cocotb.start_soon(clock.start())
+    # clock: tb_engine.v is the single driver (see its comment)
 
     PID, PAYLOAD = 0x03, 0xFF
     model = await _run_usb_rx(dut, PID, PAYLOAD, corrupt_crc=False)
@@ -266,8 +264,7 @@ async def test_usb_tx_chain_no_stretch(dut):
     stream. This is the F19 proof (the old gap decoder tolerated the
     stretch; this check does not)."""
     dut._log.info("usb_tx chained (no-stretch) test")
-    clock = Clock(dut.clk, 10, unit="ns")
-    cocotb.start_soon(clock.start())
+    # clock: tb_engine.v is the single driver (see its comment)
 
     BP = 8
     PID, PAYLOAD = 0x03, 0xFF
@@ -321,8 +318,7 @@ async def test_usb_rx_chain_no_dpll(dut):
     hand-over at the completion tick keeps the sample grid, so this fails
     if chaining does not hold."""
     dut._log.info("usb_rx chained (no DPLL) test")
-    clock = Clock(dut.clk, 10, unit="ns")
-    cocotb.start_soon(clock.start())
+    # clock: tb_engine.v is the single driver (see its comment)
 
     PID, PAYLOAD = 0x03, 0xFF
     model = await _run_usb_rx(dut, PID, PAYLOAD, corrupt_crc=False,
@@ -341,8 +337,7 @@ async def test_usb_rx_corrupt_packet(dut):
     """A single flipped CRC bit must fail verify: sticky_crcerr set,
     engine halts on the bad path."""
     dut._log.info("usb_rx corrupt co-sim start")
-    clock = Clock(dut.clk, 10, unit="ns")
-    cocotb.start_soon(clock.start())
+    # clock: tb_engine.v is the single driver (see its comment)
 
     PID, PAYLOAD = 0x03, 0x5A
     model = await _run_usb_rx(dut, PID, PAYLOAD, corrupt_crc=True)
