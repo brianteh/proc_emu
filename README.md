@@ -18,8 +18,10 @@ didn't exist at tape-out — are firmware, not silicon.
 | `docs/W1_SYNTH.md` | Synthesis probe results; program-store and engine-count decisions |
 | `docs/W2_PROGRESS.md` | Week-2 record: auto-clock/MSB/stretch/LINE_SPEC/FLAG_SYNC + codec/stuffer/DPLL/CRC, findings F9-F22, mutants, synth budget |
 | `docs/W3_PROGRESS.md` | Week-3 record: host SPI + register file + loader, three-engine top, 4×4 bridge + toolchain, zero-host SPI↔UART demo, USB packet chaining, findings F23-F31 |
-| `docs/W4_PROGRESS.md` | Week-4 record: TT wrapper, 60 MHz harden of record, flop-vs-SRAM measurement, GL/precheck, findings F32-F39 |
+| `docs/W4_PROGRESS.md` | Week-4 record: TT wrapper, 60 MHz harden of record, flop-vs-SRAM measurement, GL/precheck, findings F32-F48 |
+| `docs/W4_MILESTONES.md` | Week-4 one-page timeline, gate summary, numbers, F32-F48 index |
 | `docs/LIMITATIONS.md` | Supported envelope and limits of the 2-engine / 64-word flop / FIFO-8 harden, and the SRAM/third-engine path |
+| `fpga/README.md` | A7-Lite (XC7Z010) bench port: real GPIO1 pin map, Vivado batch build, host-SPI loader |
 | `docs/MANUAL_TESTING.md` | Step-by-step manual verification for Week 1–4, including GTKWave |
 
 Reproduce the whole Week-1/Week-2 state with one command:
