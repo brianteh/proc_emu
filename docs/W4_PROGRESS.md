@@ -393,6 +393,20 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   free (the entire design uses 300 LUTs of LUTRAM), so a bench-only depth
   32 parameter is the right place to spend it. **Criticality: ARCHITECTURE
   TRADE-OFF, recorded** — depth does not replace flow control.
+- **F53 — a sustained byte-rate mismatch loses bytes regardless of FIFO
+  depth.** The deciding quantity is bytes per second: UART 115200 8N1 is
+  11.5 kB/s (86.8 µs/byte) while SPI at 1 MHz is 125 kB/s (8 µs/byte), so a
+  1 MHz SPI engine feeding a 115200 UART is ~11× too fast, fills the 8-byte
+  FIFO in ~64 µs and then drops ~90 % of the bytes; matching the UART needs
+  SCLK ≈ 92 kHz or program-level pacing. A mismatch does not break the link,
+  it shortens the stream: with a CRC or length check the transfer fails,
+  without one it looks like plausible garbage, and the faster-consumer
+  direction just idles the line. Depth only helps bursts and host/USB
+  jitter. The order of remedies is flow control (ready/XOFF vpin) →
+  program pacing → ≤depth chunking → depth. `sticky_rxovr` is the hard
+  signal for a drop; a direct host TX push into a full host FIFO is dropped
+  with no flag at all. **Criticality: PROTOCOL INTEGRATION, recorded** —
+  rate matching or a handshake is a program requirement, not an RTL one.
 
 ## Deferred (no board)
 

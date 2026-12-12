@@ -166,6 +166,47 @@ On the FPGA it is nearly free (LUTRAM): the whole design uses 300 LUTs of
 distributed RAM for both program stores and all FIFOs, so depth 32 is a
 bench-only parameter, not an ASIC change.
 
+### Rate matching (why a mismatch loses bytes)
+
+Byte rate, not bit rate, decides whether a bridged pair works:
+
+| Link | Byte time | Byte rate |
+|---|---|---|
+| UART 115200 8N1 | 10 bits / 115200 = 86.8 µs | **11.5 kB/s** |
+| SPI at 1 MHz | 8 SCLK per byte = 8 µs | 125 kB/s |
+| SPI at 500 kHz | 16 µs | 62.5 kB/s |
+| SPI at ~92 kHz | 87 µs | 11.5 kB/s (matches UART) |
+| Host SPI frame (5 bytes) at 1 MHz | 40 µs | 25 kB/s |
+
+So a 1 MHz SPI engine feeding a 115200 UART is ~**11× too fast**: it fills
+the 8-byte FIFO in ~64 µs and then drops ~90 % of the bytes.
+
+| Regime | Result |
+|---|---|
+| Sustained rates match, bursts ≤ depth | works; the FIFO absorbs jitter |
+| Rates match on average, burst > depth | works only if the burst pauses long enough to drain |
+| Producer sustained rate > consumer | FIFO fills, `sticky_rxovr` set, bytes **dropped** |
+
+A mismatch does not kill the link — it silently shortens the stream. With a
+CRC or length check the transfer fails; without one it looks like plausible
+garbage. On the other side (consumer faster than producer) the line simply
+idles between bytes, which UART tolerates.
+
+Survivable options, in order of strength:
+
+1. **Flow control**: the consumer asserts a ready/XOFF vpin; the producer's
+   program honours it. The bridge has no backpressure of its own.
+2. **Pace the fast side**: insert delays in the program so its average byte
+   rate matches (timer states, `BIT_PERIOD`-relative counts scale cleanly).
+3. **Chunk at ≤ depth**: send at most 8 bytes, then wait longer than the
+   drain time (8 × consumer byte time).
+4. **Depth** only helps bursts/jitter, never a sustained mismatch.
+
+Detection: `sticky_rxovr` in the engine status is the hard signal. A direct
+host TX push into a full host FIFO is dropped **without** a sticky flag —
+that is one of the documented silent gaps in the host path.
+
+
 ### Instruction memory
 
 - **64 words is the flop capacity.** Complex future framing (full USB,
