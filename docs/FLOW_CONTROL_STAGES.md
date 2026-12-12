@@ -58,6 +58,54 @@ The bench now has a single clock driver and the harness advances on
 absolute timers aligned 1 ps after each edge, so an edge cannot be missed.
 `golden.py` needed no change (F56).
 
+### Worked case: sync → sync at a mismatched rate (S5 6 → S5 16)
+
+The made-up-protocol suite (`docs/MADEUP_PROTOCOLS.md`) runs an S5 master at
+6 cycles/bit into an S5 master at 16 cycles/bit through the bridge. The
+qualitative result is the documented one: fixed FIFOs cannot absorb a
+sustained 2.7× mismatch and there is no back-pressure to the producer.
+
+**The measured count is not yet a clean number.** The current test pushes
+all N words into the source's 16-deep host TX FIFO before starting it
+(silent drop, F53), and the sink program also pushes its own unused RX
+FIFO. Three loss mechanisms are mixed: host-push overflow, the sink's RX
+overflow, and the bridge. A corrected baseline needs:
+
+1. feed the source on demand — read `TX_STATUS` (base+0xB) and push only
+   while `[5]` (full) is clear;
+2. a transmit-only S5 sink with no `PUSH_RX` and no `DIN`;
+3. assert the **source's** `sticky_rxovr`, not "no flags anywhere".
+
+**The flow-control ladder for this case**, cheapest first:
+
+| Option | Mechanism | Cost | Effect |
+|---|---|---|---|
+| **A. Match the rates** | source `BIT_PERIOD` = sink `BIT_PERIOD` | none | zero loss, throughput = slow side |
+| **B. Producer pacing** | `WAIT_COND ., 0, RX_NOT_FULL` before each frame | program only | drops become stalls; all bytes delivered; latency ≤ (RX + dest TX) frames |
+| **C. Shared-vpin ready line** | sink drives a vpin high while it can consume; source `WAIT_COND` on `DIN`/`AIN` | one pin, two program states | direct visibility; no 2×depth blind spot; suits multiple producers |
+| **D. In-band credit** | S5 full duplex: reserve a returned bit/code as credit | protocol change + a vpin loopback | no extra pin, but the peer must cooperate |
+| **E. More depth** | Stage 1/2 | bench free; ASIC re-harden | burst tolerance only (2×depth bytes) |
+| **F. Third-engine shim** | Stage 4 | needs Stage 3 | not useful: no RX→RX path, 16 bytes |
+
+**Recommendation:** B, then A when throughput matters. B is `RX_NOT_FULL`
+pacing exactly as `spi_master_paced` already proves; the producer stops
+clacking and the peer sees a longer CS gap, which is legal for any
+CS-framed sync protocol (not for a protocol that requires a continuous
+clock — that needs C, i.e. clock stretching/ready).
+
+**Four-point verification matrix** (same 40-word workload, honest loading):
+
+| Case | Expectation |
+|---|---|
+| 6→16 unpaced | delivered < 40, source `sticky_rxovr` set |
+| 6→16 paced | **40/40**, no sticky, longer wall time |
+| 16→16 unpaced | 40/40, fastest (control) |
+| 16→16 paced | 40/40 (pacing is free when matched) |
+
+Plus an engine-level golden-exact co-sim of `madeup_sync5_paced` (fill RX,
+offer one more, prove the stall) before the top-level run, keeping the
+same discipline as `spi_master_paced`.
+
 ## Stage 1 — depth parameter + overflow visibility (bench-first)
 
 - Replace the hard-coded `5'd8` comparisons in `pe_top.v` (bridge `dst_ok`,

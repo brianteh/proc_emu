@@ -452,12 +452,29 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   with no model change, and six translation paths run through the real
   bridge. Engine suite 14/14, top suite 11/11 (sync→async, async→sync
   including a rate-mismatched pair, async→async, and sync→sync at a
-  the five findings (ISR has no clear; the bit-banged receiver needs
-  `BIT_PERIOD` ≈ 16; the bridge absorbed 8 of 40 at a sustained 6→16
-  mismatch; translation must be bridge/host mediated; the reference model
-  generalises) are in `docs/MADEUP_PROTOCOLS.md`; the RTL helpers are
+  mismatched rate). The five findings (ISR has no clear; the bit-banged
+  receiver needs `BIT_PERIOD` ≈ 16; the bridge drops under a sustained
+  6→16 mismatch; translation must be bridge/host mediated; the reference
+  model generalises) are in `docs/MADEUP_PROTOCOLS.md`; the RTL helpers are
   catalogued in `docs/ASSISTIVE_PRIMITIVES.md`. **Criticality: VERIFICATION
   COVERAGE AND USAGE GUIDANCE, recorded.**
+- **F62 — the sync→sync mismatch test conflates three loss mechanisms.**
+  `_s5_pair()` pushes all N words into the source's 16-deep host TX FIFO
+  before starting it, so N-16 are dropped silently by the FIFO (F53); the
+  sink's `PUSH_RX` also overflows its unused RX FIFO. The quoted "8 of 40"
+  is therefore not a clean measure of the bridge. A corrected baseline
+  requires on-demand feeding from `TX_STATUS`, a transmit-only S5 sink, and
+  assertions on the source's `sticky_rxovr` only.
+  **Criticality: MEASUREMENT CORRECTNESS, recorded and queued.**
+- **F63 — flow control for the sync→sync mismatch is a program problem.**
+  The bridge exposes no ready/valid to a program; the only visible symptom
+  of downstream congestion is the producer's own RX FIFO filling. Hence
+  `WAIT_COND RX_NOT_FULL` pacing (Stage 0) converts drops into stalls with
+  no RTL change; a shared-vpin ready line or an in-band S5 credit gives
+  direct consumer visibility; depth buys burst tolerance only; matching the
+  bit periods removes the problem by construction. Full ladder and the
+  four-point verification matrix are in `docs/FLOW_CONTROL_STAGES.md`.
+  **Criticality: DESIGN OPTIONS, recorded.**
 
 ## Deferred (no board)
 

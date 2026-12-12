@@ -43,7 +43,7 @@ Two engines, invented protocols on both sides, host used only as the loader:
 | `test_translate_async_to_sync` | A82 received by engine 0 (16 cycles/bit) → bridge → S5 sent by engine 1 (8 cycles/bit) | PASS: `0x5A` received, sink sent `0x0B`, 1 CS frame / 5 SCLK rises |
 | `test_translate_sync_to_async_rate_mismatch` | S5 at 6 cycles/bit → bridge → A82 at 16 cycles/bit, one frame | PASS: `0x1C` transmitted |
 | `test_translate_sync_to_sync_matched_burst` | S5 @ 6 cycles/bit → S5 @ 16 cycles/bit, one frame | PASS: 1 CS frame, 5 SCLK rises delivered |
-| `test_translate_sync_to_sync_rate_mismatch_drops` | the same, 40 words | PASS: **8 of 40 delivered**, the rest dropped |
+| `test_translate_sync_to_sync_rate_mismatch_drops` | the same, 40 words | PASS: drops occur (count provisional — see F62) |
 
 So all four class combinations are exercised: sync→async, async→sync,
 async→async, and sync→sync (with an identified rate mismatch), each with at
@@ -70,15 +70,42 @@ Suite: **11/11** (`test_top` + `test_translate`).
   validated at 16 and at 521 cycles, never at 8. Minimum usable
   `BIT_PERIOD` for this style of receiver is about 12–16 cycles in RTL
   simulation.
-- **F60 — the bridge is buffer-then-drop, quantified.** With S5 at
-  6 cycles/bit feeding S5 at 16 cycles/bit, the two 16-deep bench FIFOs
-  absorb 8 frames and the remaining 32 are lost; there is no back-pressure.
-  This is exactly the Stage-0 problem in `docs/FLOW_CONTROL_STAGES.md`, now
-  measured with invented protocols rather than argued.
+- **F60 — the bridge is buffer-then-drop.** With S5 at 6 cycles/bit feeding
+  S5 at 16 cycles/bit the run delivers only a fraction of the offered words
+  and there is no back-pressure. **The exact count in the table above is
+  provisional**: the test as written also overflows two *other* buffers,
+  so it does not isolate the bridge (F62 below). The qualitative result —
+  a sustained 2.7x mismatch cannot be absorbed by fixed FIFOs — stands.
 - **F61 — translation must be bridge- or host-mediated.** A single engine
   has one pin group and no `ISR`→`OSR` move, so a program can receive or
   transmit, but cannot hand a received byte to its own transmitter. The
   working translations above all use the bridge.
+- **F62 — the mismatch test conflates three loss mechanisms.** Before the
+  source is started, `_s5_pair()` pushes all N words into engine 0's host
+  TX FIFO, which is 16 deep; a direct push into a full FIFO is dropped
+  silently (F53), so N-16 words never enter the engine at all. The sink
+  runs `madeup_sync5`, which also executes `PUSH_RX` every frame with
+  nothing draining its RX FIFO, so it sets its own `sticky_rxovr` after 16
+  frames. And only then does the bridge/fIFO mismatch drop anything.
+  The "8 of 40" figure therefore mixes F53, the sink's unused RX, and the
+  real bridge behaviour. To attribute loss to the rate mismatch the test
+  must (a) feed the source on demand from `TX_STATUS` (base+0xB, only push
+  while `[5]` is clear), (b) use a transmit-only S5 sink without
+  `PUSH_RX`, and (c) assert the *source's* `sticky_rxovr`, not "no flags
+  anywhere". A corrected baseline is required before any flow-control
+  number is quoted.
+- **F63 — the only program-visible symptom of downstream congestion is the
+  producer's own RX FIFO.** The bridge exposes no ready/valid to a program;
+  it simply stops moving bytes. So the flow-control lever available without
+  RTL work is producer pacing on `RX_NOT_FULL`, which turns drops into
+  stalls (the same mechanism `spi_master_paced` already uses). Direct
+  visibility of the consumer's capacity needs a shared-vpin ready line
+  (engines share the raw bus, so the sink can drive a vpin the source reads
+  as `DIN`/`AIN`) or an in-band credit (S5 is full duplex). Depth only buys
+  burst tolerance, not sustained mismatch; rate matching removes the
+  problem by construction. `docs/FLOW_CONTROL_STAGES.md` carries the full
+  ladder and the four-point verification matrix.
+
 
 ## Reproduce
 
