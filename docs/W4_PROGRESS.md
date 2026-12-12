@@ -23,11 +23,12 @@
 | Detailed routing | **0 violations** (converged from 43k) |
 | RCX / post-PnR STA | pass: setup WNS **+1.2463 ns** (nom_slow_1p08V_125C), hold WNS **+0.0494 ns** (nom_fast_1p32V_m40C), 0 setup/0 hold violations |
 | GDS streamout (Magic/KLayout) | complete; IR drop 0.02% |
-| Signoff Magic DRC | **running now** with the correct IHP deck (stage 62) |
-| Magic SPICE extraction / Netgen LVS | queued behind DRC |
-| Final packaging + metrics | queued behind LVS |
-| Gate-level sim (`run_gl_test.sh`) | pending the final netlist |
-| Precheck (`run_precheck.sh`) | pending the packaged GDS |
+| Magic DRC (flow step) | **skipped** — not an IHP sign-off gate (F44) |
+| Magic SPICE extraction / Netgen LVS | **LVS passed** (0 device/net/pin differences) |
+| Antenna | **0 violating nets/pins** |
+| Final views (`runs/wokwi/final`) | written: GDS 45.5 MB, DEF, LEF, SPEF, SDF, SPICE, metrics |
+| Sign-off DRC (KLayout SG13CMOS5L) | **precheck running now** (~83 min) |
+| Gate-level sim (`run_gl_test.sh`) | running on the hardened netlist |
 | Push of W4 commits to `mine` | pending |
 
 Two failures earlier in the day were environmental, not design:
@@ -118,11 +119,20 @@ completes:
 |---|---|
 | Synthesis/area | 712,741 µm², 58.99% of core |
 | Global placement / CTS | pass |
-| Setup/hold at 16.667 ns | pass: WNS **+1.2463 ns** (nom_slow_1p08V_125C), hold **+0.0494 ns** (nom_fast_1p32V_m40C), 0 violations |
+| Setup/hold at 16.667 ns | pass: WNS **+1.2463 ns** (nom_slow_1p08V_125C), hold **+0.0494 ns** (nom_fast_1p32V_m40C), 0 violations at every corner |
 | Detailed routing | **0 DRC violations** after convergence (43k → 0) |
-| Signoff DRC (Magic) | in progress with the correct IHP deck; see F41 |
-| LVS | TBD |
-| GDS | streamed (57/58); final packaging TBD |
+| Antenna | 0 violating nets, 0 violating pins |
+| LVS (Netgen) | **passed**: 0 device / 0 net / 0 property / 0 unmatched differences, 51,372 devices each side |
+| GDS | `runs/wokwi/final/gds/tt_um_protoemu.gds`, 45.5 MB |
+| Sign-off DRC | KLayout SG13CMOS5L via precheck — see F44 |
+| Post-route utilisation | 68.07% of core (822,404 µm² std cells + 385,769 µm² fill) |
+| Power | 28.8 mW total; IR drop worst 0.275 mV (0.02%) |
+| Warnings carried | 175 max-slew and 198 max-cap checker warnings; no setup/hold violations |
+
+The flow reported `DRC N/A` because both in-flow DRC steps were disabled:
+`RUN_KLAYOUT_DRC: 0` is the TT default and Magic DRC was skipped as a
+non-sign-off gate. The DRC verdict therefore comes from the precheck, not
+from LibreLane.
 
 ## Gate-level and precheck (after the harden)
 
@@ -254,6 +264,39 @@ completes:
   file is rewritten on every start. **Criticality: MEDIUM process** —
   resume turned a 4-hour retry loop into a 1-minute restart while the
   DRC/LVS issues were being fixed.
+- **F44 — for IHP, the sign-off DRC is KLayout, not Magic.** The TT
+  precheck gates each check by technology
+  (`tt/precheck/precheck.py`): `Magic DRC` runs only for `sky130A`, while
+  `ihp-sg13cmos5l` gets `KLayout SG13CMOS5L DRC` (`sg13cmos5l_mr.drc`)
+  plus the pin-label, boundary, power-pin, layer, zero-area and Verilog
+  checks. The competition FAQ says the same: "the precheck and shuttle
+  sign-off use KLayout DRC, not Magic". LVS is **not** in the precheck; it
+  is the flow's `Netgen.LVS` + `Checker.LVS`. Consequence: the ~1 h Magic
+  DRC pass at stage 62 was not a sign-off gate, so the harden was resumed
+  at `Magic.SpiceExtraction` and finished in 2.5 min with LVS passed. The
+  `RUN_KLAYOUT_DRC: 0` in `src/config.json` is the TT default ("save some
+  time"); the KLayout pass happens in the precheck. **Criticality: HIGH
+  signoff-mapping** — the gate that matters for IHP is
+  `run_precheck.sh`, and it must not be confused with the flow's Magic
+  DRC.
+- **F45 — the Docker Desktop VM died a third time, at the end of Magic
+  DRC.** At 19:52:30 the CLI reported `unexpected EOF` with the container
+  listed as `Up` one second earlier. Host free RAM had fallen to 3.3 GB
+  during the flat DRC (15.7 GB host, 7.6 GB Docker VM, 4 GB kali VM) and
+  recovered to 7.3 GB once the VMs were released. Skipping Magic DRC
+  removes the heaviest step; the remaining levers are closing
+  memory-heavy Windows apps and watching `docker stats` during a run.
+  **Criticality: MEDIUM environment** — three EOFs in one day, all on the
+  same step class, none reproduced by the design.
+- **F46 — a resumed harden must recreate `pdk.json` and
+  `commit_id.json`.** `tt_tool --harden` writes both after LibreLane
+  returns, and `create-tt-submission` copies `runs/wokwi/pdk.json`, so the
+  first precheck after a resumed run failed with
+  `FileNotFoundError: runs/wokwi/pdk.json`. `run_harden.sh`'s resume path
+  now rebuilds them from `resolved.json` with tt-support-tools'
+  `write_pdk_json` (`PDK ihp-sg13cmos5l`, source `IHP-Open-PDK`, version
+  `e73adb4…`). **Criticality: MEDIUM tooling** — the harden is only
+  packageable when those side files exist.
 
 ## Deferred (no board)
 

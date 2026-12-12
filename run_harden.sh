@@ -38,6 +38,37 @@ if [ "${HARDEN_RESUME:-0}" = "1" ]; then
     --pdk-root "$PDK_ROOT" --pdk "$PDK" \
     --run-tag wokwi --force-run-dir runs/wokwi \
     --from "$from_step" src/config_merged.json 2>&1 | tee ~/harden.log | tail -40
+
+  # tt_tool writes these two side files after LibreLane and the precheck
+  # packaging needs them; a resumed run has to reproduce them itself.
+  python - <<'PY'
+import json, os, subprocess, sys
+sys.path.insert(0, "tt")
+from tech import tech_map
+from librelane_utils import write_pdk_json
+
+run_dir = "runs/wokwi"
+resolved = json.load(open(os.path.join(run_dir, "resolved.json")))
+write_pdk_json(tech_map[resolved["PDK"]], resolved, os.path.join(run_dir, "pdk.json"))
+
+def git(*args):
+    try:
+        return subprocess.check_output(["git", *args], text=True).strip()
+    except Exception:
+        return ""
+
+os.makedirs(os.path.join(run_dir, "final"), exist_ok=True)
+with open(os.path.join(run_dir, "final", "commit_id.json"), "w") as f:
+    json.dump({
+        "app": "Tiny Tapeout",
+        "repo": git("config", "--get", "remote.origin.url"),
+        "commit": git("rev-parse", "HEAD"),
+        "workflow_url": "",
+    }, f, indent=2)
+    f.write("\n")
+print("resume: wrote pdk.json and final/commit_id.json")
+PY
+
   echo HARDEN_DONE
   exit 0
 fi
