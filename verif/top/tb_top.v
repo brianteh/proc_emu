@@ -31,10 +31,21 @@ module tb_top ();
       .rst_n   (rst_n)
   );
 
+  // Wave dumping is for the zero-delay runs; on the SDF-annotated netlist it
+  // dumps every one of the ~51 k cells and dominates runtime.
+`ifndef SDF_ANNOTATE
   initial begin
     $dumpfile("tb_top.fst");
     $dumpvars(0, tb_top);
   end
+`endif
+
+  // Post-layout timing simulation: run_pls_test.sh writes sdf_annotate.vh
+  // for the chosen corner and compiles with -DSDF_ANNOTATE -gspecify. The
+  // default GATES run leaves this out (zero-delay gate-level sim).
+`ifdef SDF_ANNOTATE
+`include "sdf_annotate.vh"
+`endif
 
 endmodule
 

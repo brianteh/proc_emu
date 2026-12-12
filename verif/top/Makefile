@@ -7,6 +7,10 @@ SIM ?= icarus
 FST ?= -fst
 TOPLEVEL_LANG ?= verilog
 GATES ?= no
+# SDF_ANNOTATE=yes: post-layout timing simulation. run_pls_test.sh writes
+# sdf_annotate.vh (the $sdf_annotate call for one corner); the cell models
+# carry specify blocks, so iverilog needs -gspecify to honour them.
+SDF_ANNOTATE ?= no
 
 SRC_DIR = $(PWD)/../../src
 TB = $(PWD)/tb_top.v
@@ -14,6 +18,10 @@ TB = $(PWD)/tb_top.v
 ifeq ($(GATES),yes)
 SIM_BUILD = sim_build/gl
 COMPILE_ARGS += -DGL_TEST
+ifeq ($(SDF_ANNOTATE),yes)
+SIM_BUILD = sim_build/pls
+COMPILE_ARGS += -DSDF_ANNOTATE -gspecify
+endif
 PDK ?= ihp-sg13cmos5l
 PDK_CELL_PREFIX = $(patsubst ihp-%,%,$(PDK))
 PDK_LIBS_REF = $(PDK_ROOT)/$(PDK)/libs.ref

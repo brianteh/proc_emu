@@ -140,10 +140,18 @@ from LibreLane.
 
 1. `bash run_gl_test.sh` — the same five top tests (SPI ID/register,
    loader+UART TX, HOST_TX→UART bridge, UART RX→HOST_RX, zero-host
-   SPI↔UART loopback) on the hardened netlist.
+   SPI↔UART loopback) on the hardened netlist. **Passed 5/5.**
 2. `bash run_precheck.sh` — Tiny Tapeout submission packaging + the full
-   KLayout DRC/precheck (~83 min for the DRC).
+   KLayout DRC/precheck. **Passed 10/10**; the DRC deck itself ran 61 min.
 3. Record the reports and the gate-level result in this document.
+4. Post-layout SDF simulation is **not** run: see F48. `run_pls_test.sh`
+   exists as optional plumbing but no test has completed, and it adds
+   nothing over STA for this design.
+
+Note that `run_gl_test.sh` simulates the post-PnR netlist with the PDK's
+functional cell models and **no SDF**, i.e. zero-delay gate-level
+simulation. It proves the hardened netlist is functionally identical to
+RTL; it does not prove timing. Timing is the three-corner STA above.
 
 ## What the process found (continuing the numbering)
 
@@ -311,6 +319,23 @@ from LibreLane.
   (5/5), that closes the Week-4 gates the competition asks for: "a clean
   run through the Tiny Tapeout flow and precheck", plus the recommended
   gate-level sim. **Criticality: SIGN-OFF CLOSED.**
+- **F48 — post-layout SDF simulation is descoped, deliberately.** The
+  competition asks for a clean flow + precheck and recommends gate-level
+  sim; neither needs SDF. STA already covers every path at three corners
+  (setup +1.2463 / +6.9079 / +9.6142 ns, hold +0.6221 / +0.2902 /
+  +0.0494 ns, zero violations), and this design has one clock, one
+  asynchronous reset and synchronised CDC, so the classic SDF-sim
+  targets (unconstrained async paths, generated clocks, false/multicycle
+  paths you do not trust) do not apply. The cost was measured before
+  descoping: `-gspecify` builds an 118 MB `sim.vvp` for the 51 k-cell
+  netlist, and one 16.7 µs test (register ID) had not finished after 18
+  minutes, SDF annotation of the 25 MB slow-corner file dominating. An SDF
+  run would also only cover the vectors it executes, so it cannot
+  strengthen a sign-off that STA makes exhaustively.
+  `run_pls_test.sh` stays in the tree as optional plumbing (waves off,
+  corner selectable) and is explicitly labelled as not-evidence.
+  **Criticality: DESIGN DECISION, recorded** — GLS is the netlist proof,
+  STA is the timing proof, precheck is the DRC proof.
 
 ## Deferred (no board)
 
