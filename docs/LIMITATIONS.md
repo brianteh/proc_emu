@@ -21,7 +21,7 @@ limitations are not discovered by a future protocol program.
 | Bridge | 4-entry route table; live sources 0/1/3, live dests 0/1/3 |
 | Host SPI | Mode 0, 5-byte transactions (`{R/W, addr}` + 4 data bytes) |
 | Clock / tile | 60 MHz target, 8×4 |
-| Area estimate | ~58% of the 1.208 mm² core (2-engine 64-word + FIFO 8) |
+| Area | **712,741 µm² = 58.99%** of the 1.208 mm² core (TT-flow synthesis) |
 | Top suite | 5/5 on Icarus and Verilator |
 
 ## Supported

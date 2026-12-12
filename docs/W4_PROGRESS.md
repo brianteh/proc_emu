@@ -22,7 +22,7 @@ flop arm on the strength of the yosys probe (819,194 µm² = 68% of the
 | TT-flow synthesis, 64-word flop top | **1,226,966 µm²** | **101.556%** |
 | TT-flow synthesis, 40-word flop top | **984,226 µm²** | **81.46%** |
 | Estimate, 40-word + FIFO 8 | ~877,000 µm² | ~72.6% |
-| Estimate, 2-engine 64-word + FIFO 8 | ~0.70 mm² | ~58% |
+| TT-flow synthesis, 2-engine 64-word + FIFO 8 | **712,741 µm²** | **58.99%** |
 | Estimate, SRAM core + 3 macros (3 engines) | ~500,000 µm² | ~41% |
 
 The 64-word three-engine harden failed at Stage 28 (Global Placement,
@@ -73,9 +73,10 @@ completes:
 
 | Gate | Result |
 |---|---|
-| Synthesis/area | TBD |
-| Setup/hold at 16.667 ns | TBD |
-| Detailed routing / DRC | TBD |
+| Synthesis/area | 712,741 µm², 58.99% of core |
+| Global placement / CTS | pass |
+| Setup/hold at 16.667 ns | TBD (after routing) |
+| Detailed routing / DRC | DRT started; container EOF at 43k→30k violations; rerun in progress |
 | LVS | TBD |
 | GDS | TBD |
 
@@ -151,6 +152,16 @@ completes:
   **Criticality: HIGH architecture** — the Week-1 3-engine decision is
   superseded for the flop harden of record. The full supported envelope
   and future-protocol limits are in `docs/LIMITATIONS.md`.
+- **F40 — the 2-engine harden container died in detailed routing.**
+  The 2-engine/64-word/FIFO-8 top passes global placement and CTS at
+  **712,741 µm² = 58.99%** of core. Eleven minutes into detailed routing
+  Docker returned `error waiting for container: unexpected EOF`; the
+  router was still at 43k violations (1st optimization, down to 30k after
+  5 min). Docker has 7.6 GiB/12 CPUs and the peak was ~3 GB, so this is
+  not a classic OOM; the container was restarted externally. A rerun is in
+  progress. **Criticality: OPEN** — the 43k initial DRT violations are the
+  remaining routing risk; if they do not converge, the 2-engine 40-word/
+  FIFO-8 variant (~45.7%) is the next density step.
 
 ## Deferred (no board)
 
