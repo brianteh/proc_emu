@@ -388,3 +388,110 @@ async def test_flow_paced_matched_consumer_ok(dut):
     r = await _flow_run(dut, paced=True, drain=20, idle_cycles=0)
     assert r["sticky"] == 0 and r["sticky_end"] == 0
     assert r["pops"] >= 100, f"consumer drained only {r['pops']} bytes"
+
+# --------------------------------------------------------------------------
+# Flow-control variant 2: the ready line
+#
+# Consumer (madeup_sync5_tx_rdy) raises AUX before the stalling POP_TX and
+# drops it on the instruction that claims the byte. Producer
+# (madeup_sync5_gen_rdy) waits on its AIN slot before each frame. No RTL.
+# --------------------------------------------------------------------------
+
+class S5ClockPeer:
+    """CS-less S5 far end: five SCLK rises make one 5-bit word."""
+
+    def __init__(self):
+        self.sh = 0
+        self.n = 0
+        self.words = []
+        self.prev_clk = 0
+
+    def tick(self, mosi, clk):
+        if self.prev_clk == 0 and clk == 1:
+            self.sh = (self.sh << 1) | mosi
+            self.n += 1
+            if self.n == 5:
+                self.words.append(self.sh & 0x1F)
+                self.sh = 0
+                self.n = 0
+        self.prev_clk = clk
+
+
+@cocotb.test()
+async def test_madeup_sync5_tx_rdy_handshake(dut):
+    """READY is high while the TX FIFO is empty, low while a frame is
+    clocked out, and high again afterwards."""
+    dut._log.info("madeup S5 ready-line consumer")
+    BP = 8
+    words, cfg, model = await load_and_start(dut, "madeup_sync5_tx_rdy", BP)
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+
+    peer = S5ClockPeer()
+    await engine_start(dut, model)
+    sim = CoSim(dut, world, model)
+
+    def tick_world():
+        return sim.step()
+
+    # Empty FIFO: the program must be parked with READY high.
+    for _ in range(40):
+        mosi = int(dut.drv_data_lvl.value) if int(dut.drv_data_oe.value) else 0
+        clk = int(dut.drv_clk_lvl.value)
+        peer.tick(mosi, clk)
+        await sim.step()
+    assert int(dut.drv_aux_lvl.value) == 1 and int(dut.drv_aux_oe.value) == 1, (
+        "READY not asserted while the TX FIFO is empty")
+    assert peer.words == []
+
+    # Offer a byte through the modelled host path (a mid-run host_tx_push()
+    # would step the clock without the golden model). READY must drop during
+    # the frame and come back afterwards.
+    low = False
+    pushed = False
+    for _ in range(14 * BP + 80):
+        mosi = int(dut.drv_data_lvl.value) if int(dut.drv_data_oe.value) else 0
+        clk = int(dut.drv_clk_lvl.value)
+        peer.tick(mosi, clk)
+        if int(dut.drv_aux_lvl.value) == 0:
+            low = True
+        if not pushed:
+            await sim.step(tx_push=True, tx_byte=0xA5)
+            pushed = True
+        else:
+            await sim.step()
+
+    assert low, "READY never dropped while the frame was being sent"
+    assert peer.words == [0xA5 >> 3], (
+        f"peer decoded {[hex(v) for v in peer.words]}")
+    assert int(dut.drv_aux_lvl.value) == 1, "READY not re-asserted"
+
+
+@cocotb.test()
+async def test_madeup_sync5_gen_rdy_waits(dut):
+    """The producer sends nothing while READY is low and resumes when it is
+    high again."""
+    dut._log.info("madeup S5 ready-line producer")
+    BP = 8
+    words, cfg, model = await load_and_start(dut, "madeup_sync5_gen_rdy", BP)
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+
+    din = cfg["map"]["DIN"]
+    ain = cfg["map"]["AIN"]
+    idle_din = (1 << din) if din < 19 else 0
+
+    await engine_start(dut, model)
+    sim = CoSim(dut, world, model)
+
+    # READY low: no frame may start.
+    for _ in range(400):
+        await sim.step(ext=idle_din)
+    assert len(model.rx) == 0 and int(dut.rx_count.value) == 0, (
+        "producer clocked a frame while READY was low")
+
+    # READY high: frames start.
+    for _ in range(400):
+        await sim.step(ext=idle_din | (1 << ain))
+    assert len(model.rx) >= 2, (
+        f"producer did not resume: {len(model.rx)} frames after READY")

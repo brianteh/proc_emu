@@ -103,7 +103,7 @@ mismatch is paid in time, not bytes, with no RTL, pin or config change.
 |---|---|---|---|
 | **A. Match the rates** | source `BIT_PERIOD` = sink `BIT_PERIOD` | none | zero loss, throughput = slow side |
 | **B. Producer pacing** | `WAIT_COND ., 0, RX_NOT_FULL` before each frame | program only | drops become stalls; measured, see table |
-| **C. Shared-vpin ready line** | sink drives a vpin high while it can consume; source `WAIT_COND` on `DIN`/`AIN` | one pin, two program states | direct visibility; no 2×depth blind spot; suits multiple producers |
+| **C. Shared-vpin ready line** | sink drives a vpin high while it can consume; source `WAIT_COND` on its third input slot | one pin, two program states | direct visibility; no 2×depth blind spot; stop-and-wait; **implemented and tested** |
 | **D. In-band credit** | S5 full duplex: reserve a returned bit/code as credit | protocol change + a vpin loopback | no extra pin, but the peer must cooperate |
 | **E. More depth** | Stage 1/2 | bench free; ASIC re-harden | burst tolerance only (2×depth bytes) |
 | **F. Third-engine shim** | Stage 4 | needs Stage 3 | not useful: no RX→RX path, 16 bytes |
@@ -112,7 +112,42 @@ mismatch is paid in time, not bytes, with no RTL, pin or config change.
 pacing exactly as `spi_master_paced` already proves; the producer stops
 clocking and the peer sees a longer CS gap, which is legal for any
 CS-framed sync protocol (not for a protocol that requires a continuous
-clock — that needs C, i.e. clock stretching/ready).
+clock — that needs the ready line below).
+
+### Variant 2 — the ready line (implemented, no RTL)
+
+Direct consumer visibility, for when the producer cannot observe its own RX
+FIFO or the FIFOs must stay empty:
+
+- **Consumer** (`programs/madeup_sync5_tx_rdy.asm`) drives `AUX` as READY,
+  high before the stalling `POP_TX` and low on the instruction that claims
+  the byte. The ordering matters: the program is parked *inside* `POP_TX`
+  when the FIFO is empty, so a pin change after it could never run.
+- **Producer** (`programs/madeup_sync5_gen_rdy.asm`) waits on its third
+  input slot before each frame. Note the COND name follows the **input
+  slot**, not the map name: a pin mapped through `AIN` is read with
+  `AUX_IN_1` (the maps are `DIN→DATA`, `CIN→CLK`, `AIN→AUX`).
+- **Slot budget:** the consumer needs a free drive slot. A UART transmitter
+  has two spare; an SPI master uses all three (`DATA`/`CLK`/`AUX`), so its
+  S5 variant drops CS and uses `AUX` for READY.
+- **Trade-off:** one ready bit is stop-and-wait — one byte in flight,
+  throughput = the round trip (producer frame + consumer frame + ~4 cycles
+  of `pe_sync`/`WAIT_COND` latency). RX pacing keeps 16 in flight for free.
+  A credit of K needs more pins or a time-encoded protocol.
+
+Measured: engine suite `test_madeup_sync5_tx_rdy_handshake` (READY high when
+empty, low during the frame, high after) and
+`test_madeup_sync5_gen_rdy_waits` (no frame while READY is low, resumes
+when high), both cycle-exact against `golden.py`; top-level
+`test_translate_ready_line_handshake` runs producer → bridge → consumer with
+the handshake on a shared vpin and delivers **88 words** in one run.
+
+| | Ready line | RX pacing |
+|---|---|---|
+| Pins | 1 free drive slot | 0 |
+| In flight | 1 (stop-and-wait) | 16 |
+| Latency | low (FIFOs stay empty) | up to 16 byte times |
+| Works without the bridge | yes | no |
 
 **F64 is fixed, so this is now end to end.** The bridge's combinational
 block was not sensitive to the destination `tx_count` (read only inside

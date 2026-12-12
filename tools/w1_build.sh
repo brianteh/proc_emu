@@ -14,7 +14,7 @@ bash "$REPO/sync_wsl.sh" >/dev/null
 
 echo "=== assembling programs ==="
 mkdir -p build
-for p in uart_tx uart_rx spi_master spi_master_paced i2c_master usb_tx usb_rx usb_rx_chain madeup_sync5 madeup_sync5_paced madeup_sync5_tx madeup_sync5_gen madeup_sync5_gen_paced madeup_async8n2_tx madeup_async8n2_rx madeup_extclk_rx; do
+for p in uart_tx uart_rx spi_master spi_master_paced i2c_master usb_tx usb_rx usb_rx_chain madeup_sync5 madeup_sync5_paced madeup_sync5_tx madeup_sync5_tx_rdy madeup_sync5_gen madeup_sync5_gen_paced madeup_sync5_gen_rdy madeup_async8n2_tx madeup_async8n2_rx madeup_extclk_rx; do
   python tools/asm.py programs/$p.asm -o build/$p
 done
 

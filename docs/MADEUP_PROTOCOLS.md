@@ -30,7 +30,7 @@ behavioural peer that trusts neither implementation decodes the wire.
 | `test_madeup_async8n2_rx_cosim` | two A82 frames driven on the input pin, both stop bits checked | PASS (BP=16) |
 | `test_madeup_extclk_capture_cosim` | 6 cycles/bit external clock vs `BIT_PERIOD` 16, 8 bits captured | PASS |
 
-Suite: **20/20** (`test_engine`, `test_usb`, `test_madeup`).
+Suite: **22/22** (`test_engine`, `test_usb`, `test_madeup`).
 
 ## Translation through the bridge (`verif/top/test_translate.py`)
 
@@ -47,7 +47,7 @@ Two engines, invented protocols on both sides, host used only as the loader:
 So all four class combinations are exercised: sync→async, async→sync,
 async→async, and sync→sync, each with at least one rate-mismatched variant.
 
-Suite: **11/11** (`test_top` + `test_translate`).
+Suite: **12/12** (`test_top` + `test_translate`).
 
 ## Flow control for a sustained sync→sync mismatch
 
@@ -67,6 +67,16 @@ The end-to-end version through the chip's bridge is now measurable too:
 `test_bridge_keeps_moving_past_first_fill` (top level) sustains 110 frames
 through engine 0 → bridge → engine 1 after the bridge sensitivity fix
 (F64).
+
+Two flow-control mechanisms are implemented, both program-only:
+
+| | Producer pacing (`RX_NOT_FULL`) | Ready line (`AUX`/`AIN`) |
+|---|---|---|
+| Programs | `madeup_sync5_gen_paced`, `spi_master_paced` | `madeup_sync5_gen_rdy` + `madeup_sync5_tx_rdy` |
+| In flight | 16 bytes | 1 byte (stop-and-wait) |
+| Pins | none | one free drive slot on the consumer |
+| Latency | up to 16 consumer byte times | low (FIFOs stay empty) |
+| Works without the bridge | no | yes |
 
 ## Findings
 

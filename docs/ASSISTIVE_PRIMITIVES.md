@@ -33,7 +33,9 @@ without a second timer.
   (`DATA_*`, `CLK_*`, `AUX_*` on the mapped `DIN`/`CIN`/`AIN`), a FIFO flag,
   `CRC_OK`, `STUFF_ERR`, `TIMER_EXPIRED`. An optional watchdog (IMM, in
   half-bits) turns a wait into a timeout that can set `sticky_timeout` or
-  branch elsewhere.
+  branch elsewhere. **The condition name follows the input slot, not the pin
+  name**: the maps are `DIN→DATA`, `CIN→CLK`, `AIN→AUX`, so a ready line
+  mapped through `AIN` is read with `AUX_IN_1`.
 - **`NOP_DLY` with `TIMER_EXPIRED`** — the universal "wait IMM half-bits"
   used for start/stop bits, inter-frame gaps and sampling offsets.
 - **`BR_BIT`** — branch on any `OSR` or `ISR` bit: bit-banging a byte out of

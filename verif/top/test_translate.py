@@ -329,3 +329,69 @@ async def test_bridge_keeps_moving_past_first_fill(dut):
     assert len(sink.rx) >= 40, (
         f"bridge stalled after {len(sink.rx)} frames (F64 regression)")
     assert sink.frames == len(sink.rx)
+
+class S5ClockPeer:
+    """CS-less S5 far end: five SCLK rises make one 5-bit word."""
+
+    def __init__(self):
+        self.sh = 0
+        self.n = 0
+        self.words = []
+        self.prev_clk = 0
+
+    def tick(self, mosi, clk):
+        if self.prev_clk == 0 and clk == 1:
+            self.sh = (self.sh << 1) | mosi
+            self.n += 1
+            if self.n == 5:
+                self.words.append(self.sh & 0x1F)
+                self.sh = 0
+                self.n = 0
+        self.prev_clk = clk
+
+
+def attach_clock_s5(sim, data_vp, clk_vp):
+    peer = S5ClockPeer()
+    prev = {}
+
+    def tick(s):
+        i, j = data_vp - 5, clk_vp - 5
+        mosi = (s.uio_out >> i) & 1
+        clk = (s.uio_out >> j) & 1
+        if prev.get("clk") == 0 and clk == 1:
+            pass
+        prev["clk"] = clk
+        peer.tick(mosi, clk)
+
+    sim.on_step = tick
+    return peer
+
+
+@cocotb.test()
+async def test_translate_ready_line_handshake(dut):
+    """Flow-control variant 2 across two engines: the consumer raises READY
+    on AUX, the producer waits on its AIN slot, and the bridge carries the
+    bytes. No pacing and no RTL change."""
+    dut._log.info("translation with a ready line")
+    sim = await bring_up(dut)
+    idle = 1 << RX_VP
+
+    await load_engine(sim, 1, "madeup_sync5_tx_rdy", bp=16, ext_in=idle,
+                      maps={"DATA": 8, "CLK": 9, "AUX": 10, "DIN": 31,
+                            "CIN": 31, "AIN": 31})
+    await load_engine(sim, 0, "madeup_sync5_gen_rdy", bp=6, ext_in=idle,
+                      maps={"DATA": 31, "CLK": 5, "AUX": 31, "DIN": 3,
+                            "CIN": 31, "AIN": 10})
+    await spi_xfer(sim, 0x08, 0x81, ext_in=idle)     # ROUTE0 -> dest 1
+    await spi_xfer(sim, 0x07, 0x01, ext_in=idle)     # bridge source 0 on
+
+    peer = attach_clock_s5(sim, 8, 9)
+    await start_engine(sim, 0, ext_in=idle)
+    await start_engine(sim, 1, ext_in=idle)
+
+    for _ in range(40 * 200):
+        await sim.step(ext_in=idle)
+
+    dut._log.info("ready-line words=%d", len(peer.words))
+    assert len(peer.words) >= 20, (
+        f"ready-line handshake stalled at {len(peer.words)} words")

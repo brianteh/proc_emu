@@ -450,8 +450,8 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   synchronous 5-bit MSB-first, A82 asynchronous 8N2, E5 externally clocked
   at a mismatched rate) are co-simulated cycle-exact against `golden.py`
   with no model change, and six translation paths run through the real
-  bridge. Engine suite 20/20 (four of them the flow-control matrix), top
-  suite 11/11 (sync→async, async→sync
+  bridge. Engine suite 22/22 (four flow-matrix plus two ready-line tests),
+  top suite 12/12 (sync→async, async→sync
   including a rate-mismatched pair, async→async, and sync→sync at a
   mismatched rate). The five findings (ISR has no clear; the bit-banged
   receiver needs `BIT_PERIOD` ≈ 16; the bridge drops under a sustained
@@ -533,8 +533,22 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   with no framing, or a response timeout shorter than the stall). Those
   need a ready/stretch line the producer reads with `WAIT_COND`, or matched
   rates by construction. Recorded in `docs/LIMITATIONS.md` under
-  "Caveat on pacing".
-  **Criticality: USAGE CONSTRAINT, recorded.**
+  "Caveat on pacing". **Criticality: USAGE CONSTRAINT, recorded.**
+- **F69 — the ready line is implemented as the second flow-control
+  mechanism (no RTL).** `madeup_sync5_tx_rdy.asm` drives `AUX` high before
+  the stalling `POP_TX` and low on the instruction that claims the byte —
+  the ordering is mandatory, because the program is parked inside `POP_TX`
+  and cannot change a pin afterwards. `madeup_sync5_gen_rdy.asm` waits on
+  its third input slot before each frame; the COND name follows the input
+  slot, so a pin mapped through `AIN` is `AUX_IN_1`. A ready bit is
+  stop-and-wait (one byte in flight), so its throughput is the round trip,
+  but it needs no bridge visibility and keeps the FIFOs empty; RX pacing
+  keeps 16 in flight and needs no pin. Verified cycle-exact
+  (`test_madeup_sync5_tx_rdy_handshake`,
+  `test_madeup_sync5_gen_rdy_waits`) and end to end across two engines
+  (`test_translate_ready_line_handshake`, 88 words). Engine suite 22/22,
+  top suite 12/12. Also closes the "shared-vpin ready line" ladder row.
+  **Criticality: FLOW-CONTROL MECHANISM, verified.**
 
 ## Deferred (no board)
 
