@@ -48,11 +48,22 @@ store is 2,048 flops replaced by one macro.
 - PDN: `pdn_cfg.tcl` + `Project.ExtendPowerStripes` (the reference
   project's IHP-SRAM recipe), `PDN_MACRO_CONNECTIONS` set for all three.
 - **Current blocker:** `OpenROAD.GlobalPlacement` fails with
-  `[GRT-0010] Instance _32622_ is not placed`. The three 703 x 75 um macros
-  occupy three full-width rows, leaving the placer too little contiguous
-  row space at the default density. Next levers: move the macros to the
-  die edge and stack them, lower `PL_TARGET_DENSITY_PCT`, or use a smaller
-  macro (`64x16`, two per engine) so a row is not fully blocked.
+  `[GRT-0010] Instance _32622_ is not placed`, inside OpenROAD's
+  routability-driven Nesterov iteration (`GPL-0040`), with
+  `PL_TARGET_DENSITY_PCT` 40, 55 and 80. The three 702.83 x 74.87 um
+  macros at FS orientation occupy three full-width row bands (the macro is
+  exactly the core's width), so roughly a third of the core height is
+  unavailable to the placer.
+- **Rotating the macros does not work:** a 90-degree orientation (W) makes
+  the footprint 75 x 703 um and frees the rows, but the reference PDN
+  recipe's `Project.ExtendPowerStripes` assumes the macro's column
+  direction; the power-grid check then fails (`PSM-0069` on VPWR/VGND)
+  and the flow stops at GeneratePDN.
+- **Next levers:** use the narrower `RM_IHPSG13_1P_64x16_c2` macro (two
+  per engine, 40 words each bank) so a row band is not fully blocked;
+  or keep one 64x32 per engine and give the placer a real region/halo
+  (`PL_MACRO_HALO`, `MACRO_PLACEMENT`) so cells are never assigned to a
+  blocked row; or extend the PDN step to handle a rotated macro.
 
 No GDS yet: the branch is synthesis-clean and test-clean, PnR is the
 remaining work.
