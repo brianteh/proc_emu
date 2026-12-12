@@ -1,6 +1,6 @@
 {
   "//": "SRAM variant: three engines, each with an IHP RM_IHPSG13_2P_64x32_c2_bm_bist program store. PDN follows the reference project's ttihp-cmos5l-sram recipe: the stock pdn_cfg.tcl plus the Project.ExtendPowerStripes step that moves the Metal4 stripes onto the macro's power columns.",
-  "PL_TARGET_DENSITY_PCT": 80,
+  "PL_TARGET_DENSITY_PCT": 40,
   "CLOCK_PERIOD": 16.667,
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
@@ -52,22 +52,22 @@
       "instances": {
         "u_top.u_e0.u_store.u_macro": {
           "location": [
-            400.0,
-            120.0
+            20.0,
+            20.0
           ],
           "orientation": "FS"
         },
         "u_top.u_e1.u_store.u_macro": {
           "location": [
-            400.0,
-            250.0
+            20.0,
+            110.0
           ],
           "orientation": "FS"
         },
         "u_top.u_e2.u_store.u_macro": {
           "location": [
-            400.0,
-            380.0
+            20.0,
+            200.0
           ],
           "orientation": "FS"
         }
