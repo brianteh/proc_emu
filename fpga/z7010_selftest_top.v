@@ -1,5 +1,5 @@
 /*
- * a7lite_selftest_top.v — 3-pin FPGA build for the A7-Lite 7010.
+ * z7010_selftest_top.v — 3-pin FPGA build for the MicroPhase Z7-Lite (7010).
  *
  * Use this while the GPIO header map is unresolved: it needs only the 50 MHz
  * oscillator and the two LEDs. The design's host SPI is driven on-chip, so a
@@ -18,7 +18,7 @@
 
 `default_nettype none
 
-module a7lite_selftest_top #(
+module z7010_selftest_top #(
     parameter integer CLK_HZ = 50_000_000
 ) (
     input  wire clk50,          // J19, 50 MHz, not clock-capable: see build.tcl

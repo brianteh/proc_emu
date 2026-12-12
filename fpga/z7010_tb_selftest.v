@@ -1,9 +1,9 @@
-// tb_selftest.v — simulation check for the 3-pin FPGA self-test build.
+// z7010_tb_selftest.v — simulation check for the 3-pin FPGA self-test build.
 //
 //   iverilog -g2012 -o /tmp/st.vvp \
 //       src/project.v src/pe_top.v src/pe_engine.v src/pe_sync.v \
-//       src/spi_slave.v fpga/selftest_spi.v fpga/a7lite_selftest_top.v \
-//       fpga/tb_selftest.v
+//       src/spi_slave.v fpga/selftest_spi.v fpga/z7010_selftest_top.v \
+//       fpga/z7010_tb_selftest.v
 //   vvp /tmp/st.vvp          # prints SELFTEST PASS / SELFTEST FAIL
 //
 // The self-test drives the design's real host SPI port, so this is the same
@@ -19,7 +19,7 @@ module tb_selftest;
 
   wire led_hb, led_status;
 
-  a7lite_selftest_top #(.CLK_HZ(50_000_000)) dut (
+  z7010_selftest_top #(.CLK_HZ(50_000_000)) dut (
       .clk50        (clk),
       .led_heartbeat(led_hb),
       .led_status   (led_status)

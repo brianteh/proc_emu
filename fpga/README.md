@@ -9,19 +9,16 @@ The ASIC entry is unchanged; this directory is a **bench vehicle**. Two builds:
 
 ```
 fpga/
-  a7lite_selftest_top.v  3-pin build: on-chip host SPI, LEDs report the result
+  z7010_selftest_top.v   3-pin build: on-chip host SPI, LEDs report the result
   selftest_spi.v         SPI master + checker (ID, IN_MAP, BIT_PERIOD)
-  a7lite_selftest.xdc    N18 / P15 / U12
-  a7lite_top.v           header bench top (24 TT pins)
-  a7lite_7010.xdc        full JP1 map, real balls
-  pins_7010.csv          signal -> ball -> JP1 position
+  z7010_selftest.xdc     N18 / P15 / U12
+  z7010_top.v            header bench top (24 TT pins)
+  z7010_header.xdc       full JP1 map, real balls
+  z7010_pins.csv         signal -> ball -> JP1 position
   build.tcl              vivado -mode batch -source fpga/build.tcl [-tclargs full]
   host_spi.py            PC-side host SPI driver (load/start/status)
-  tb_selftest.v          iverilog check of the self-test build
+  z7010_tb_selftest.v    iverilog check of the self-test build
 ```
-
-The file names still say `a7lite_*` for continuity with the earlier commit; the
-pin data and this document are for the **Z7-Lite**.
 
 ## Board facts (MicroPhase Z7-Lite manual)
 
@@ -97,7 +94,7 @@ Reproduce without hardware:
 ```bash
 iverilog -g2012 -o /tmp/st.vvp src/project.v src/pe_top.v src/pe_engine.v \
     src/pe_sync.v src/spi_slave.v fpga/selftest_spi.v \
-    fpga/a7lite_selftest_top.v fpga/tb_selftest.v
+    fpga/z7010_selftest_top.v fpga/z7010_tb_selftest.v
 vvp /tmp/st.vvp          # SELFTEST PASS
 ```
 
@@ -141,7 +138,7 @@ stores became distributed RAM, so the 5,931 ASIC flops collapse to 1,715 on
 the FPGA. The 7010 is not tight at all — the earlier 11–15 k LUT estimate was
 far too pessimistic about LUT6 packing.
 
-Bitstream: `fpga/build/a7lite_selftest.bit`.
+Bitstream: `fpga/build/z7010_selftest.bit`.
 
 ## What this is not
 

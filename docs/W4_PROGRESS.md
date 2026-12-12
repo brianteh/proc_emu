@@ -346,7 +346,7 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   package pin name`, then `Place 30-574` (the A7-Lite clock ball `J19` is
   not clock-capable on the 7010). All 28 Z7-Lite pins now used were checked
   with `get_package_pins` on `xc7z010clg400-1` (all general-purpose; `N18`
-  clock-capable). Response: real Z7-Lite XDCs and `fpga/pins_7010.csv`, a
+  clock-capable). Response: real Z7-Lite XDCs and `fpga/z7010_pins.csv`, a
   3-pin self-test build (`N18`/`P15`/`U12`) that drives the design's host
   SPI on-chip and lights LED2 when ID, `IN_MAP` and `BIT_PERIOD` all match,
   and a 24-pin header map on JP1. Measured on the 7010: **3,512 LUTs

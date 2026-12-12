@@ -1,5 +1,5 @@
 /*
- * a7lite_top.v — MicroPhase A7-Lite (XC7Z010-CLG400) header bench top.
+ * z7010_top.v — MicroPhase Z7-Lite (XC7Z010-CLG400) header bench top.
  *
  * The 24 TT pins come from the GPIO header exactly as on the chip, for an
  * external SPI master (FT232H / Raspberry Pi) acting as the host.
@@ -10,7 +10,7 @@
  * banks 34/35, and Vivado confirms AA1/D17/... do not exist there.
  *
  * For a build that works today with no header wiring, use the self-test:
- * fpga/a7lite_selftest_top.v (see fpga/README.md).
+ * fpga/z7010_selftest_top.v (see fpga/README.md).
  *
  * Clock: 50 MHz on J19, which is a valid I/O but not clock-capable on the
  * 7010; build.tcl demotes that routing rule to a warning.
@@ -20,7 +20,7 @@
 
 `default_nettype none
 
-module a7lite_top #(
+module z7010_top #(
     parameter integer CLK_HZ = 50_000_000
 ) (
     input  wire       clk50,       // J19, 50 MHz oscillator

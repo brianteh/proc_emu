@@ -6,7 +6,7 @@
 # self-test (default) needs only J19/M18/N18 and drives the host SPI on-chip;
 # a steady LED2 means the hardened netlist works in the bitstream.
 #
-# full needs fpga/pins_7010.csv filled in from the board's own 7010 schematic
+# full needs fpga/z7010_pins.csv filled in from the board's own 7010 schematic
 # (the vendor table in fpga_board/7010 is the 7020-CLG484 map).
 #
 # Both runs write utilisation, timing and DRC reports into fpga/build/.
@@ -23,14 +23,14 @@ file mkdir $out
 set srcs [concat [glob [file join $root src *.v]] [glob [file join $here *.v]]]
 
 if {$mode eq "selftest"} {
-    set top  "a7lite_selftest_top"
-    set xdc  [file join $here a7lite_selftest.xdc]
-    set bit  [file join $out a7lite_selftest.bit]
+    set top  "z7010_selftest_top"
+    set xdc  [file join $here z7010_selftest.xdc]
+    set bit  [file join $out z7010_selftest.bit]
     puts "== mode: self-test (3 pins, on-chip host SPI)"
 } elseif {$mode eq "full"} {
-    set top  "a7lite_top"
-    set xdc  [file join $here a7lite_7010.xdc]
-    set bit  [file join $out a7lite_top.bit]
+    set top  "z7010_top"
+    set xdc  [file join $here z7010_header.xdc]
+    set bit  [file join $out z7010_top.bit]
     puts "== mode: full header bench"
 } else {
     error "unknown mode '$mode' (use selftest or full)"
