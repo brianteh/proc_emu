@@ -450,7 +450,8 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   synchronous 5-bit MSB-first, A82 asynchronous 8N2, E5 externally clocked
   at a mismatched rate) are co-simulated cycle-exact against `golden.py`
   with no model change, and six translation paths run through the real
-  bridge. Engine suite 14/14, top suite 11/11 (sync→async, async→sync
+  bridge. Engine suite 20/20 (four of them the flow-control matrix), top
+  suite 10/10 (sync→async, async→sync
   including a rate-mismatched pair, async→async, and sync→sync at a
   mismatched rate). The five findings (ISR has no clear; the bit-banged
   receiver needs `BIT_PERIOD` ≈ 16; the bridge drops under a sustained
@@ -458,23 +459,33 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   model generalises) are in `docs/MADEUP_PROTOCOLS.md`; the RTL helpers are
   catalogued in `docs/ASSISTIVE_PRIMITIVES.md`. **Criticality: VERIFICATION
   COVERAGE AND USAGE GUIDANCE, recorded.**
-- **F62 — the sync→sync mismatch test conflates three loss mechanisms.**
-  `_s5_pair()` pushes all N words into the source's 16-deep host TX FIFO
-  before starting it, so N-16 are dropped silently by the FIFO (F53); the
-  sink's `PUSH_RX` also overflows its unused RX FIFO. The quoted "8 of 40"
-  is therefore not a clean measure of the bridge. A corrected baseline
-  requires on-demand feeding from `TX_STATUS`, a transmit-only S5 sink, and
-  assertions on the source's `sticky_rxovr` only.
-  **Criticality: MEASUREMENT CORRECTNESS, recorded and queued.**
-- **F63 — flow control for the sync→sync mismatch is a program problem.**
-  The bridge exposes no ready/valid to a program; the only visible symptom
-  of downstream congestion is the producer's own RX FIFO filling. Hence
-  `WAIT_COND RX_NOT_FULL` pacing (Stage 0) converts drops into stalls with
-  no RTL change; a shared-vpin ready line or an in-band S5 credit gives
-  direct consumer visibility; depth buys burst tolerance only; matching the
-  bit periods removes the problem by construction. Full ladder and the
-  four-point verification matrix are in `docs/FLOW_CONTROL_STAGES.md`.
-  **Criticality: DESIGN OPTIONS, recorded.**
+- **F62 — the original mismatch test was measuring three things at once.**
+  It pushed all N words into the source's host TX FIFO before starting it
+  (silent drop, F53; the top FIFO is 8 deep), and the sink's `PUSH_RX` also
+  overflowed its unused RX FIFO. The "8 of 40" figure was withdrawn. The
+  corrected test feeds the source from `TX_STATUS`, uses a transmit-only S5
+  sink and observes the source's own flags.
+  **Criticality: MEASUREMENT CORRECTNESS, fixed.**
+- **F63 — pacing converts drops into stalls, measured.** Engine-level,
+  golden-exact: `madeup_sync5_gen` (free-running `SHIFT_IN 5` + `PUSH_RX`
+  at 6 cycles/bit) into a consumer that drains every 120 cycles. Unpaced,
+  the 16-deep RX FIFO fills and sets `sticky_rxovr`; with
+  `WAIT_COND ., 0, RX_NOT_FULL` in front of the frame the flag stays clear
+  for the whole run and the program resumes on every pop. With the consumer
+  keeping up (drain every 20), both variants run clean. Four-point matrix in
+  `docs/FLOW_CONTROL_STAGES.md`.
+  **Criticality: FLOW-CONTROL MECHANISM, verified.**
+- **F64 — the chip-top bridge freezes after one destination-FIFO fill.**
+  Delivering engine 0 RX to engine 1 TX, the bridge stops after exactly 12
+  frames with the source RX full, the sink TX empty, `br_en = 1`,
+  `route0 = 0x81`, and every pop condition true, but `b_rx_pop0 = 0`: the
+  combinational bridge block is not re-evaluated when the destination
+  `tx_count` changes (that count is read only inside the `dst_ok` function).
+  Writing `BRIDGE_EN` off/on resumes delivery at the stall point (12 → 24).
+  Either an Icarus `always @*` sensitivity limitation or a real sensitivity
+  bug in `pe_top.v`; it needs a lint/synthesis check before sustained bridge
+  traffic is claimed, and it blocks any top-level pacing demonstration.
+  Not changed here (RTL out of scope). **Criticality: RTL/TOOLING, open.**
 
 ## Deferred (no board)
 

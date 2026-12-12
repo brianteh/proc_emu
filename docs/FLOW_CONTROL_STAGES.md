@@ -60,28 +60,49 @@ absolute timers aligned 1 ps after each edge, so an edge cannot be missed.
 
 ### Worked case: sync → sync at a mismatched rate (S5 6 → S5 16)
 
-The made-up-protocol suite (`docs/MADEUP_PROTOCOLS.md`) runs an S5 master at
-6 cycles/bit into an S5 master at 16 cycles/bit through the bridge. The
-qualitative result is the documented one: fixed FIFOs cannot absorb a
-sustained 2.7× mismatch and there is no back-pressure to the producer.
+Two attempts were made to measure this end to end; the first (a host-fed S5
+master into an S5 sink through the bridge) was withdrawn, the second
+produced a clean, golden-exact result at the engine level.
 
-**The measured count is not yet a clean number.** The current test pushes
-all N words into the source's 16-deep host TX FIFO before starting it
-(silent drop, F53), and the sink program also pushes its own unused RX
-FIFO. Three loss mechanisms are mixed: host-push overflow, the sink's RX
-overflow, and the bridge. A corrected baseline needs:
+**Why the original "8 of 40" is meaningless.** That test pushed all N words
+into the source's host TX FIFO before starting it, so `N-16` were dropped
+silently by the FIFO (F53, the top's `FIFO_DEPTH` is 8, so `N-8`), and the
+sink also pushed its unused RX FIFO. Three loss mechanisms were mixed.
 
-1. feed the source on demand — read `TX_STATUS` (base+0xB) and push only
-   while `[5]` (full) is clear;
-2. a transmit-only S5 sink with no `PUSH_RX` and no `DIN`;
-3. assert the **source's** `sticky_rxovr`, not "no flags anywhere".
+**The bridge stops after one FIFO fill (F64).** With the source fed
+honestly (on-demand from `TX_STATUS`) the bridge delivers exactly 12 frames
+and then freezes with the source RX full, the sink TX empty, `br_en = 1`,
+`route0 = 0x81` and every pop condition satisfied — yet `b_rx_pop0 = 0`.
+The combinational bridge block is not re-evaluated when the destination
+`tx_count` changes, because that count is only read inside the `dst_ok`
+function. Writing `BRIDGE_EN` off/on resumes delivery at exactly the stall
+point (12 → 24). That is either an Icarus `always @*` sensitivity
+limitation or a real sensitivity bug in `pe_top.v`; it needs a lint /
+synthesis check before any sustained bridge traffic is claimed. It is not
+fixed here (RTL change out of scope), and it does not affect the engine
+co-simulation.
+
+**The measured matrix (engine level, golden-exact).** Producer:
+`madeup_sync5_gen[_paced]` — a free-running S5 receiver (`SHIFT_IN 5` +
+`PUSH_RX`) at 6 cycles/bit. Consumer: the test pops the RX FIFO every
+`drain` cycles, which is the rate-mismatch knob. Bench FIFO depth 16.
+
+| Case | Drain | Result |
+|---|---|---|
+| unpaced, 3× slow consumer | 120 cycles | FIFO fills to 16, **`sticky_rxovr = 1`** (bytes lost) |
+| paced, 3× slow consumer | 120 cycles | FIFO fills to 16, **`sticky_rxovr = 0`** for the whole run; program parks and resumes on each pop |
+| unpaced, consumer keeps up | 20 cycles | no overflow (~300 pops in 6000 cycles) |
+| paced, consumer keeps up | 20 cycles | no overflow, no measurable cost |
+
+So `WAIT_COND ., 0, RX_NOT_FULL` before the frame is sufficient: the
+mismatch is paid in time, not bytes, with no RTL, pin or config change.
 
 **The flow-control ladder for this case**, cheapest first:
 
 | Option | Mechanism | Cost | Effect |
 |---|---|---|---|
 | **A. Match the rates** | source `BIT_PERIOD` = sink `BIT_PERIOD` | none | zero loss, throughput = slow side |
-| **B. Producer pacing** | `WAIT_COND ., 0, RX_NOT_FULL` before each frame | program only | drops become stalls; all bytes delivered; latency ≤ (RX + dest TX) frames |
+| **B. Producer pacing** | `WAIT_COND ., 0, RX_NOT_FULL` before each frame | program only | drops become stalls; measured, see table |
 | **C. Shared-vpin ready line** | sink drives a vpin high while it can consume; source `WAIT_COND` on `DIN`/`AIN` | one pin, two program states | direct visibility; no 2×depth blind spot; suits multiple producers |
 | **D. In-band credit** | S5 full duplex: reserve a returned bit/code as credit | protocol change + a vpin loopback | no extra pin, but the peer must cooperate |
 | **E. More depth** | Stage 1/2 | bench free; ASIC re-harden | burst tolerance only (2×depth bytes) |
@@ -89,22 +110,14 @@ overflow, and the bridge. A corrected baseline needs:
 
 **Recommendation:** B, then A when throughput matters. B is `RX_NOT_FULL`
 pacing exactly as `spi_master_paced` already proves; the producer stops
-clacking and the peer sees a longer CS gap, which is legal for any
+clocking and the peer sees a longer CS gap, which is legal for any
 CS-framed sync protocol (not for a protocol that requires a continuous
 clock — that needs C, i.e. clock stretching/ready).
 
-**Four-point verification matrix** (same 40-word workload, honest loading):
-
-| Case | Expectation |
-|---|---|
-| 6→16 unpaced | delivered < 40, source `sticky_rxovr` set |
-| 6→16 paced | **40/40**, no sticky, longer wall time |
-| 16→16 unpaced | 40/40, fastest (control) |
-| 16→16 paced | 40/40 (pacing is free when matched) |
-
-Plus an engine-level golden-exact co-sim of `madeup_sync5_paced` (fill RX,
-offer one more, prove the stall) before the top-level run, keeping the
-same discipline as `spi_master_paced`.
+**Before this can be claimed end to end through the chip**, F64 must be
+resolved (or the bench must kick `BRIDGE_EN` after every stall, which is a
+workaround, not a fix). The engine-level matrix above is the part that is
+cycle-exact verified today.
 
 ## Stage 1 — depth parameter + overflow visibility (bench-first)
 

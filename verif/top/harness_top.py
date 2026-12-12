@@ -54,6 +54,9 @@ class TopSim:
         self.uio_oe = 0
         # UART TX is vpin 8 = uio[3] for the demo programs
         self.uart_log = []
+        # Called after every step with the sim, so a wire peer can observe
+        # the pins even while a host SPI transfer is running.
+        self.on_step = None
 
     async def step(self, ext_in=0, ext_uio=0, loopback=False):
         d = self.dut
@@ -72,6 +75,8 @@ class TopSim:
         self.cycle += 1
         lvl = ((self.uio_out >> 3) & 1) if ((self.uio_oe >> 3) & 1) else 1
         self.uart_log.append((self.cycle, lvl))
+        if self.on_step is not None:
+            self.on_step(self)
 
 
 async def spi_xfer(sim, cmd, data=None, read=False,

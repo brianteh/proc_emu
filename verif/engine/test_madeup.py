@@ -57,6 +57,92 @@ class Sync5Peer:
         self.prev_cs = cs
 
 
+@cocotb.test()
+async def test_madeup_sync5_tx_cosim(dut):
+    """S5 transmit-only sink: no PUSH_RX, no data input, two frames out."""
+    dut._log.info("madeup S5 TX-only co-sim start")
+    # clock: tb_engine.v is the single driver (see its comment)
+
+    BP = 8
+    words, cfg, model = await load_and_start(dut, "madeup_sync5_tx", BP)
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+
+    peer = Sync5Peer([])
+    sent = [0xA5, 0x3C]
+    for w in sent:
+        await host_tx_push(dut, model, w)
+    await engine_start(dut, model)
+
+    sim = CoSim(dut, world, model)
+    world.pull_ups |= 1 << cfg["map"]["AUX"]
+
+    for _ in range(len(sent) * 12 * BP + 200):
+        raw = world.compute_raw()
+        wire = ((raw >> cfg["map"]["DATA"]) & 1,
+                (raw >> cfg["map"]["CLK"]) & 1,
+                (raw >> cfg["map"]["AUX"]) & 1)
+        peer.tick(wire)
+        await sim.step()
+
+    assert peer.rx == [w >> 3 for w in sent], (
+        f"peer received {[hex(v) for v in peer.rx]}")
+    assert int(dut.rx_count.value) == 0
+    assert int(dut.sticky_rxovr.value) == 0
+
+
+@cocotb.test()
+async def test_madeup_sync5_paced_stops_at_rx_full(dut):
+    """S5 paced producer: fill the bench RX FIFO, offer one more word, prove
+    the program parks on WAIT_COND RX_NOT_FULL — no frame, no overflow."""
+    dut._log.info("madeup S5 paced co-sim start")
+    # clock: tb_engine.v is the single driver (see its comment)
+
+    DEPTH = 16                       # tb_engine.v: FIFO_DEPTH(16)
+    BP = 8
+    words, cfg, model = await load_and_start(dut, "madeup_sync5_paced", BP)
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+
+    peer = Sync5Peer([0x40 + i for i in range(DEPTH + 1)])
+    for i in range(DEPTH):
+        await host_tx_push(dut, model, 0xA0 + i)
+    await engine_start(dut, model)
+
+    sim = CoSim(dut, world, model)
+    world.pull_ups |= 1 << cfg["map"]["AUX"]
+
+    async def tick_world():
+        raw = world.compute_raw()
+        wire = ((raw >> cfg["map"]["DATA"]) & 1,
+                (raw >> cfg["map"]["CLK"]) & 1,
+                (raw >> cfg["map"]["AUX"]) & 1)
+        peer.tick(wire)
+        din_vp = cfg["map"]["DIN"]
+        ext = (peer.miso_bit << din_vp) if din_vp < 19 else 0
+        await sim.step(ext=ext)
+
+    guard = 14 * DEPTH * BP + 400
+    while len(model.rx) < DEPTH and sim.cycle < guard:
+        await tick_world()
+    assert len(model.rx) == DEPTH, (
+        f"only {len(model.rx)} of {DEPTH} frames received")
+    assert int(dut.rx_count.value) == DEPTH
+
+    # The RX FIFO is full. Offer a 17th word and watch the bus.
+    await host_tx_push(dut, model, 0xD9)
+    before = len(peer.rx)
+    for _ in range(30 * BP):
+        await tick_world()
+
+    assert len(peer.rx) == before, (
+        "paced S5 started a frame while its RX FIFO was full")
+    assert int(dut.sticky_rxovr.value) == 0, (
+        "RX FIFO overflowed: pacing did not prevent the drop")
+    assert len(model.rx) == DEPTH
+    assert int(dut.sticky_config.value) == 0
+
+
 def decode_async8n2(log, bp):
     """Decode A82 (8 data LSB first, two stop bits) from a (cycle, level) log."""
     levels = [lvl for _, lvl in log]
@@ -223,3 +309,82 @@ async def test_madeup_extclk_capture_cosim(dut):
 
     assert list(model.rx) == values, (
         f"engine captured {[bin(v) for v in model.rx]}, sent {[bin(v) for v in values]}")
+
+
+# --------------------------------------------------------------------------
+# Flow-control matrix at the engine level
+#
+# The producer is the free-running S5 receiver (madeup_sync5_gen[_paced]):
+# SHIFT_IN 5 + PUSH_RX, one frame every ~5 bit periods, no host feeding.
+# The consumer is the test itself: it pops the RX FIFO every `drain` cycles,
+# which is exactly the rate-mismatch knob. Cycle-exact co-sim still runs on
+# every step, so the golden model proves the FIFO/flag behaviour too.
+# --------------------------------------------------------------------------
+
+DEPTH = 16                       # tb_engine.v: FIFO_DEPTH(16)
+
+
+async def _flow_run(dut, paced, drain, idle_cycles=1200, run_cycles=6000):
+    BP = 6
+    stem = "madeup_sync5_gen_paced" if paced else "madeup_sync5_gen"
+    words, cfg, model = await load_and_start(dut, stem, BP)
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+    din = cfg["map"]["DIN"]
+    ext = (1 << din) if din < 19 else 0        # MISO idles high
+
+    await engine_start(dut, model)
+    sim = CoSim(dut, world, model)
+
+    # Phase 1: no consumer at all. An unpaced producer overruns immediately;
+    # a paced one parks with a full FIFO and no overflow.
+    for _ in range(idle_cycles):
+        await sim.step(ext=ext)
+    full = int(dut.rx_count.value)
+    sticky = int(dut.sticky_rxovr.value)
+
+    # Phase 2: drain slowly. The paced program should resume on demand and
+    # keep sticky_rxovr clear for the whole run.
+    pops = 0
+    for i in range(run_cycles):
+        pop = (i % drain == 0) and int(dut.rx_count.value) > 0
+        await sim.step(ext=ext, rx_pop=pop)
+        pops += int(pop)
+    return dict(full=full, sticky=sticky, pops=pops,
+                sticky_end=int(dut.sticky_rxovr.value), model=model)
+
+
+@cocotb.test()
+async def test_flow_unpaced_slow_consumer_overflows(dut):
+    """Unpaced producer, 3x slower consumer: the RX FIFO overruns."""
+    r = await _flow_run(dut, paced=False, drain=120)
+    assert r["full"] == DEPTH, f"RX did not fill ({r['full']})"
+    assert r["sticky"] == 1, "expected sticky_rxovr without pacing"
+    assert r["sticky_end"] == 1
+
+
+@cocotb.test()
+async def test_flow_paced_slow_consumer_never_overflows(dut):
+    """Paced producer, 3x slower consumer: full FIFO, zero overflow, and the
+    program resumes as the consumer drains."""
+    r = await _flow_run(dut, paced=True, drain=120)
+    assert r["full"] == DEPTH, f"RX did not fill ({r['full']})"
+    assert r["sticky"] == 0, "paced program overflowed"
+    assert r["sticky_end"] == 0, "paced program overflowed while draining"
+    assert r["pops"] >= 20, f"consumer drained only {r['pops']} bytes"
+
+
+@cocotb.test()
+async def test_flow_unpaced_matched_consumer_ok(dut):
+    """Unpaced producer with a consumer that keeps up: no overflow."""
+    r = await _flow_run(dut, paced=False, drain=20, idle_cycles=0)
+    assert r["sticky"] == 0 and r["sticky_end"] == 0
+    assert r["pops"] >= 100, f"consumer drained only {r['pops']} bytes"
+
+
+@cocotb.test()
+async def test_flow_paced_matched_consumer_ok(dut):
+    """Paced producer with a consumer that keeps up: pacing is free."""
+    r = await _flow_run(dut, paced=True, drain=20, idle_cycles=0)
+    assert r["sticky"] == 0 and r["sticky_end"] == 0
+    assert r["pops"] >= 100, f"consumer drained only {r['pops']} bytes"

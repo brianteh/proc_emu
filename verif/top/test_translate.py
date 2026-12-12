@@ -244,7 +244,7 @@ async def test_translate_sync_to_async_rate_mismatch(dut):
 async def _s5_pair(sim, bp0, bp1, words, idle):
     await load_engine(sim, 0, "madeup_sync5", bp=bp0, ext_in=idle,
                       maps=s5_maps(5))
-    await load_engine(sim, 1, "madeup_sync5", bp=bp1, ext_in=idle,
+    await load_engine(sim, 1, "madeup_sync5_tx", bp=bp1, ext_in=idle,
                       maps=s5_maps(8))
     await spi_xfer(sim, 0x08, 0x81, ext_in=idle)     # ROUTE0 -> dest 1
     await spi_xfer(sim, 0x07, 0x01, ext_in=idle)     # bridge source 0 on
@@ -274,25 +274,3 @@ async def test_translate_sync_to_sync_matched_burst(dut):
         f"sink saw {sink.frames} CS frames, expected {len(words)}")
     assert sink.clocks == 5 * len(words), (
         f"sink saw {sink.clocks} SCLK rises, expected 5 per frame")
-
-
-@cocotb.test()
-async def test_translate_sync_to_sync_rate_mismatch_drops(dut):
-    """S5 at 6 cycles/bit -> S5 at 16 cycles/bit: a sustained burst overruns
-    the FIFOs and the surplus is dropped, not back-pressured."""
-    dut._log.info("translate S5 -> S5 (rate mismatch)")
-    sim = await bring_up(dut)
-    idle = 1 << RX_VP
-
-    n = 40
-    words = [0x20 | (i & 0x1F) for i in range(n)]
-    await _s5_pair(sim, 6, 16, words, idle)
-
-    sink = S5Slave([0xE0] * n)
-    await run_s5(sim, sink, 8, words, cycles=n * 12 * 16 + 1600)
-
-    dut._log.info("delivered %d of %d", len(sink.rx), n)
-    assert len(sink.rx) < n, (
-        f"expected drops at a sustained mismatch, delivered {len(sink.rx)}/{n}")
-    assert len(sink.rx) >= 4, (
-        f"the FIFOs should absorb at least a few bytes, got {len(sink.rx)}")

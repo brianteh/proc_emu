@@ -30,7 +30,7 @@ behavioural peer that trusts neither implementation decodes the wire.
 | `test_madeup_async8n2_rx_cosim` | two A82 frames driven on the input pin, both stop bits checked | PASS (BP=16) |
 | `test_madeup_extclk_capture_cosim` | 6 cycles/bit external clock vs `BIT_PERIOD` 16, 8 bits captured | PASS |
 
-Suite: **14/14** (`test_engine`, `test_usb`, `test_madeup`).
+Suite: **20/20** (`test_engine`, `test_usb`, `test_madeup`).
 
 ## Translation through the bridge (`verif/top/test_translate.py`)
 
@@ -43,13 +43,28 @@ Two engines, invented protocols on both sides, host used only as the loader:
 | `test_translate_async_to_sync` | A82 received by engine 0 (16 cycles/bit) → bridge → S5 sent by engine 1 (8 cycles/bit) | PASS: `0x5A` received, sink sent `0x0B`, 1 CS frame / 5 SCLK rises |
 | `test_translate_sync_to_async_rate_mismatch` | S5 at 6 cycles/bit → bridge → A82 at 16 cycles/bit, one frame | PASS: `0x1C` transmitted |
 | `test_translate_sync_to_sync_matched_burst` | S5 @ 6 cycles/bit → S5 @ 16 cycles/bit, one frame | PASS: 1 CS frame, 5 SCLK rises delivered |
-| `test_translate_sync_to_sync_rate_mismatch_drops` | the same, 40 words | PASS: drops occur (count provisional — see F62) |
 
 So all four class combinations are exercised: sync→async, async→sync,
-async→async, and sync→sync (with an identified rate mismatch), each with at
-least one rate-mismatched variant.
+async→async, and sync→sync, each with at least one rate-mismatched variant.
 
-Suite: **11/11** (`test_top` + `test_translate`).
+Suite: **10/10** (`test_top` + `test_translate`).
+
+## Flow control for a sustained sync→sync mismatch
+
+Measured at the engine level, golden-exact (`verif/engine/test_madeup.py`,
+`test_flow_*`). Producer: `madeup_sync5_gen[_paced]`, a free-running S5
+receiver at 6 cycles/bit. Consumer: the test pops the RX FIFO every `drain`
+cycles. Bench FIFO depth 16.
+
+| Test | Drain | Result |
+|---|---|---|
+| `test_flow_unpaced_slow_consumer_overflows` | 120 | FIFO fills, **`sticky_rxovr = 1`** |
+| `test_flow_paced_slow_consumer_never_overflows` | 120 | FIFO fills, **`sticky_rxovr = 0`**, parks and resumes per pop |
+| `test_flow_unpaced_matched_consumer_ok` | 20 | no overflow |
+| `test_flow_paced_matched_consumer_ok` | 20 | no overflow, pacing free |
+
+The end-to-end version through the chip's bridge could not be measured:
+the bridge freezes after its first destination-FIFO fill (F64 below).
 
 ## Findings
 
@@ -70,41 +85,38 @@ Suite: **11/11** (`test_top` + `test_translate`).
   validated at 16 and at 521 cycles, never at 8. Minimum usable
   `BIT_PERIOD` for this style of receiver is about 12–16 cycles in RTL
   simulation.
-- **F60 — the bridge is buffer-then-drop.** With S5 at 6 cycles/bit feeding
-  S5 at 16 cycles/bit the run delivers only a fraction of the offered words
-  and there is no back-pressure. **The exact count in the table above is
-  provisional**: the test as written also overflows two *other* buffers,
-  so it does not isolate the bridge (F62 below). The qualitative result —
-  a sustained 2.7x mismatch cannot be absorbed by fixed FIFOs — stands.
+- **F60 — fixed FIFOs cannot absorb a sustained mismatch.** A 2.7x rate
+  difference fills the two FIFOs and then loses frames; there is no
+  back-pressure to the producer. The measured, isolated numbers are in F62 /
+  the flow-control table above.
 - **F61 — translation must be bridge- or host-mediated.** A single engine
   has one pin group and no `ISR`→`OSR` move, so a program can receive or
   transmit, but cannot hand a received byte to its own transmitter. The
   working translations above all use the bridge.
-- **F62 — the mismatch test conflates three loss mechanisms.** Before the
-  source is started, `_s5_pair()` pushes all N words into engine 0's host
-  TX FIFO, which is 16 deep; a direct push into a full FIFO is dropped
-  silently (F53), so N-16 words never enter the engine at all. The sink
-  runs `madeup_sync5`, which also executes `PUSH_RX` every frame with
-  nothing draining its RX FIFO, so it sets its own `sticky_rxovr` after 16
-  frames. And only then does the bridge/fIFO mismatch drop anything.
-  The "8 of 40" figure therefore mixes F53, the sink's unused RX, and the
-  real bridge behaviour. To attribute loss to the rate mismatch the test
-  must (a) feed the source on demand from `TX_STATUS` (base+0xB, only push
-  while `[5]` is clear), (b) use a transmit-only S5 sink without
-  `PUSH_RX`, and (c) assert the *source's* `sticky_rxovr`, not "no flags
-  anywhere". A corrected baseline is required before any flow-control
-  number is quoted.
-- **F63 — the only program-visible symptom of downstream congestion is the
-  producer's own RX FIFO.** The bridge exposes no ready/valid to a program;
-  it simply stops moving bytes. So the flow-control lever available without
-  RTL work is producer pacing on `RX_NOT_FULL`, which turns drops into
-  stalls (the same mechanism `spi_master_paced` already uses). Direct
-  visibility of the consumer's capacity needs a shared-vpin ready line
-  (engines share the raw bus, so the sink can drive a vpin the source reads
-  as `DIN`/`AIN`) or an in-band credit (S5 is full duplex). Depth only buys
-  burst tolerance, not sustained mismatch; rate matching removes the
-  problem by construction. `docs/FLOW_CONTROL_STAGES.md` carries the full
-  ladder and the four-point verification matrix.
+- **F62 — the original mismatch test was measuring three things at once.**
+  It pushed all N words into the source's host TX FIFO before starting it
+  (silent drop, F53), and the sink's `PUSH_RX` overflowed its unused RX
+  FIFO, before the bridge lost anything. With on-demand feeding from
+  `TX_STATUS`, a transmit-only sink and a free-running producer, the
+  isolated result is the flow-control table above: unpaced loses frames
+  (`sticky_rxovr`), paced does not.
+- **F63 — pacing is the whole fix.** `WAIT_COND ., 0, RX_NOT_FULL` in front
+  of the frame keeps `sticky_rxovr` clear for the entire slow-consumer run
+  and resumes on every pop. Direct consumer visibility (shared-vpin ready
+  line, in-band credit) would remove the pipeline-depth blind spot, and
+  depth only buys burst tolerance; `docs/FLOW_CONTROL_STAGES.md` has the
+  ladder.
+- **F64 — the chip-top bridge freezes after one destination-FIFO fill.**
+  Delivering engine 0 RX to engine 1 TX, delivery stops after exactly 12
+  frames with the source RX full, the sink TX empty, `br_en = 1`,
+  `route0 = 0x81` and every pop condition true — but `b_rx_pop0 = 0`. The
+  combinational bridge block is not re-evaluated when the destination
+  `tx_count` changes, because that count is read only inside the `dst_ok`
+  function. Toggling `BRIDGE_EN` off/on resumes delivery at the stall point
+  (12 → 24). Either an Icarus `always @*` sensitivity limitation or a real
+  sensitivity bug in `pe_top.v`; it needs a lint/synthesis check before any
+  sustained bridge traffic is claimed, and it is why the end-to-end
+  flow-control matrix is not claimed here. Not fixed (RTL out of scope).
 
 
 ## Reproduce
