@@ -1,0 +1,54 @@
+[*]
+[*] GTKWave save file — I2C master (programs/i2c_master.asm, test_i2c_master_matches_golden)
+[*] Check: START (SDA falls while SCL high), address A0, ACK low, write 77,
+[*] repeated START, address A1, read 5A, STOP (SDA rises while SCL high);
+[*] one scripted clock stretch holds SCL low.
+[*]
+[dumpfile] "tb_engine.fst"
+[timestart] 0
+[treeopen] tb_engine.
+[treeopen] tb_engine.dut.
+[sst_expanded] 1
+@200
+-Clock and reset
+@28
+tb_engine.clk
+tb_engine.rst_n
+@200
+-I2C bus (open-drain: oe=0 is released/high)
+@22
+tb_engine.raw[18:0]
+@28
+tb_engine.drv_data_oe
+tb_engine.drv_data_lvl
+tb_engine.drv_clk_oe
+tb_engine.drv_clk_lvl
+@200
+-Engine control
+@22
+tb_engine.dut.state[3:0]
+tb_engine.dut.pc[7:0]
+tb_engine.dut.instr[31:0]
+@28
+tb_engine.running
+@200
+-Shift engine
+@22
+tb_engine.dut.osr[31:0]
+tb_engine.dut.isr[31:0]
+tb_engine.dut.bit_cnt[5:0]
+tb_engine.dut.bit_dly[15:0]
+tb_engine.dut.second_half
+tb_engine.dut.tx_cnt[5:0]
+@200
+-Configuration and FIFOs
+@22
+tb_engine.dut.codec_cfg[15:0]
+tb_engine.dut.bit_period[15:0]
+tb_engine.dut.tx_count[4:0]
+tb_engine.dut.rx_count[4:0]
+@28
+tb_engine.sticky_timeout
+tb_engine.sticky_config
+[pattern_trace] 1
+[pattern_trace] 0

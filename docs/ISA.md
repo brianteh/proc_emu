@@ -1,0 +1,203 @@
+# Protocol Emulator ISA — frozen v0 (Week 1)
+
+> Source: `idea_6.md` with the corrections from `docs/ARCH_REVIEW.md` applied.
+> This is the spec the assembler (`tools/asm.py`) and golden model
+> (`tools/golden.py`) implement, and the contract the RTL is held to.
+
+## Instruction word (32 bits)
+
+| Bits   | Field    | Width | Notes |
+|--------|----------|-------|-------|
+| 31:28  | OPCODE   | 4     | 16 opcodes |
+| 27:23  | COND     | 5     | 32 condition codes |
+| 22:15  | TARGET   | 8     | branch target within the engine's program slice |
+| 14:7   | IMM      | 8     | count / delay multiplier / literal / flag select |
+| 6:0    | SIDE_SET | 7     | pin actions + timer rebase, applied the cycle the instruction issues |
+
+**Execution model.** One instruction *issues* per cycle in steady state;
+implementation may pipeline fetch→execute (see ARCH_REVIEW #4). A WAIT/SHIFT
+instruction *occupies* its slot until its condition/bit-count completes. The
+absolute-timestamp rule: delays add to the engine's stored target `ts`, never
+to `now`; `REBASE` sets `ts := now`. This is what keeps long frames drift-free
+and makes asynchronous receive re-anchored (`idea_1` §4.1).
+
+## SIDE_SET field
+
+| Bits | Pin slot | Actions |
+|------|----------|---------|
+| 1:0  | DATA     | 00=Hold, 01=Drive Low, 10=Drive High, 11=Toggle |
+| 3:2  | CLK      | 00=Hold, 01=Drive Low, 10=Drive High, 11=Toggle |
+| 5:4  | AUX      | 00=Hold, 01=Drive Low, 10=Drive High, 11=Release (OE=0) |
+| 6    | REBASE   | 1 = snap `ts := now` on issue |
+
+Side-set executes **simultaneously** with the opcode's datapath action. "Drive
+High" on an open-drain class pin means *release* (the electrical guard masks
+it); the assembler warns but permits it, the hardware makes it safe.
+
+## Opcodes
+
+| Op  | Mnemonic   | Datapath action | PC behavior |
+|-----|------------|-----------------|-------------|
+| 0x0 | NOP_DLY    | Idle; apply side-set | If COND=TIMER_EXPIRED wait IMM×BIT_PERIOD, else wait IMM cycles; then TARGET if COND else PC+1 |
+| 0x1 | WAIT_COND  | Stall until COND; IMM×BIT_PERIOD watchdog (0 = infinite) | COND true → rebase, PC+1; timeout → TARGET (halt w/ TIMEOUT_ERR if TARGET==PC) |
+| 0x2 | SET_PINS  | Drive DATA/CLK/AUX/SEC from IMM[7:0] (values + oe) | Unconditional TARGET (write TARGET=PC+1 for sequential) |
+| 0x3 | SHIFT_OUT  | Shift CNT=IMM[4:0] (0⇒32) bits, OSR→codec→DATA; auto-pulse CLK if CODEC_CFG enables | First bit lands AT the issue cycle, bit k at issue+k·BIT_PERIOD, completion at issue+CNT·BIT_PERIOD; then TARGET if COND else PC+1 |
+| 0x4 | SHIFT_IN   | Sample CNT bits, DATA→(destuffer/DPLL)→ISR | same (first sample at issue) |
+| 0x5 | SHIFT_IO   | Full duplex: OSR out on one CLK phase, ISR in on the other | same |
+| 0x6 | SHIFT_IMM  | OSR ← IMM[7:0]; shift 8 bits out | PC+1 after |
+| 0x7 | POP_TX     | OSR ← TX FIFO byte | FIFO empty: IMM=0 → stall; IMM≠0 → branch TARGET |
+| 0x8 | PUSH_RX    | RX FIFO (or bridge) ← ISR byte; RX_OVR sticky if full | PC+1 (or TARGET if COND) |
+| 0x9 | CRC_OP     | IMM[1:0]: 0=reset, 1=append/shift-out, 2=verify, 3=pause/resume feed | Verify fail → TARGET, else PC+1 |
+| 0xA | LINE_SPEC  | Emit symbol IMM[3:0]: 0=I²C START, 1=I²C STOP, 2=USB SE0(2 bit-times+J), 3=NLP, 4=CAN dominant/recessive bit | PC+1 when symbol completes |
+| 0xB | LOAD_CNT   | LOOP_CNT ← IMM[7:0] | PC+1 |
+| 0xC | DEC_JNZ    | LOOP_CNT ← LOOP_CNT−1 | ≠0 → TARGET, else PC+1 |
+| 0xD | BR_BIT    | Test IMM-selected ISR/OSR bit vs IMM-selected expected level | Match → TARGET, else PC+1 |
+| 0xE | FLAG_SYNC  | IMM[2:0] selects flag 0..7; IMM[4:3]: 0=set, 1=clear, 2=wait-set, 3=wait-clear | Wait modes stall; then PC+1 |
+| 0xF | HALT_IRQ   | IMM=1 → halt (release pins per class); else assert host_irq and jump TARGET | as stated |
+
+**Week-1 RTL scope** (engine-0, no codec/CRC yet): NOP_DLY, WAIT_COND, SET_PINS,
+SHIFT_OUT (NRZ), SHIFT_IN (NRZ, with REBASE), SHIFT_IO, SHIFT_IMM, POP_TX,
+PUSH_RX, LOAD_CNT, DEC_JNZ, BR_BIT, HALT_IRQ. CRC_OP / LINE_SPEC / FLAG_SYNC
+land with the primitives in Week 2.
+
+## Condition codes
+
+| Code | Name | True when |
+|------|------|-----------|
+| 0x00 | ALWAYS | 1 |
+| 0x01 | NEVER | 0 |
+| 0x02/0x03 | DATA_IN_1 / DATA_IN_0 | primary data-in level |
+| 0x04/0x05 | DATA_RISE / DATA_FALL | edge on data-in (from synchronizer) |
+| 0x06/0x07 | CLK_IN_1 / CLK_IN_0 | clock-in level (I²C stretch detect) |
+| 0x08/0x09 | CLK_RISE / CLK_FALL | edge on clock-in |
+| 0x0A/0x0B | AUX_IN_1 / AUX_IN_0 | aux/CS level |
+| 0x0C/0x0D | AUX_RISE / AUX_FALL | edge on aux-in |
+| 0x0E | USB_SE0 | both differential pins low |
+| 0x0F/0x10 | TX_EMPTY / TX_NOT_EMPTY | TX FIFO state |
+| 0x11/0x12 | RX_FULL / RX_NOT_FULL | RX FIFO state |
+| 0x13/0x14 | CRC_OK / STUFF_ERR | hardware flags |
+| 0x15 | TIMER_EXPIRED | `now − ts >= IMM × BIT_PERIOD` |
+
+## Per-engine configuration registers
+
+| Offset | Name | Bits | Meaning |
+|--------|------|------|---------|
+| 0x1 | IN_MAP | 16 | [4:0] DIN, [9:5] CIN, [14:10] AIN input vpin ids |
+| 0x3 | BIT_PERIOD | 16 | bit period T in clock cycles |
+| 0x4 | CODEC_CFG | 16 | [1:0] line code (0 NRZ, 1 NRZI, 2 Manchester-TX); [3:2] bit-stuff (0 off, 1 USB 6×1, 2 CAN 5×); [4] MSB-first; [5] DPLL rebase; [7:6] auto-clock; [8] stretch-wait; [9] packet chain |
+| 0x5 | CRC_POLY | 16 | serial LFSR polynomial (width from CRC_CTRL) |
+| 0x6 | CRC_CTRL | 8 | [5:0] width (1..16), [6] init all-ones, [7] feed enable |
+| 0x7 | ENG_CTRL | 8 | [0] run, [1] halt, [2] clear FIFOs |
+| 0x8 | CRC_RESID | 16 | the residue CRC_OP verify compares against |
+
+**Receive convention (F11):** both funnel modes assemble the byte at
+`isr[7:0]`; they differ only in bit order. `PUSH_RX` pushes `isr[7:0]`
+by default; **IMM[1:0] selects the ISR byte lane** (0..3), so an
+MSB-mode multi-byte receive in one shift pushes lanes 3..1 in order.
+
+**NRZI decode is transition-based (F15):** a bit is 0 iff a line
+transition was observed since the previous sample; transitions are
+tracked continuously (across instruction gaps), so the decode survives
+mid-packet dispatch.
+
+**Shifts count LOGICAL bits (F16):** a discarded stuffed RX sample (or
+an owed TX stuff bit) does not decrement the counter — the shift
+auto-extends over the stuffed wire bit. The decrement is single-site,
+on consumed data bits only.
+
+**Packet framing (F17):** a receive packet's SYNC must be edge-first
+(0x01 MSB-first: transition on bit 0) so the WAIT edge and the first
+sample agree. The natural dispatch lands the next shift's first sample
+past the transition strobe; adding a half-bit walk overshoots.
+
+**Receive convention (fixed in W2 after F11):** both funnel modes assemble
+the received byte at `isr[7:0]`; they differ only in bit ORDER (LSB-first:
+first bit lands in `isr[0]`, MSB-first: first bit lands in `isr[7]`).
+`PUSH_RX` always pushes `isr[7:0]`. A k-bit receive in MSB mode occupies
+`isr[k-1:0]` (so BR_BIT on a 1-bit MSB-mode sample tests bit index 0); in
+LSB mode it occupies `isr[7:8-k]`.
+
+**Transmit convention:** `POP_TX`/`SHIFT_IMM` load the byte so the FIRST
+driven bit is the MSB in MSB mode (byte at the top of the OSR) or the LSB in
+LSB mode (byte at the bottom).
+
+**Auto-clock (CODEC_CFG[7:6] ≠ 0), mode-0 phasing:** data changes at the
+falling edge (bit start), the peer is sampled at the rising edge (bit mid,
++HALF). The clock idles low and returns low at the final start tick, which
+completes the shift at exactly issue+CNT·BIT_PERIOD. With stretch-wait
+(CODEC_CFG[8]) the mid tick defers its sample until the synced CIN reads
+high — a peer holding SCL low simply pauses the transaction.
+
+**Unconditional-target rule (fixed in W2 after F13):** every instruction
+completes through "TARGET if COND true else PC+1". The assembler therefore
+encodes TARGET=PC+1 for instructions that take no target operand
+(SHIFT_IMM) — never 0.
+
+FIFOs: 16-deep byte FIFOs per engine (TX, RX) — depth is a synthesis
+parameter (`FIFO_DEPTH`), confirmed by the W1 experiment.
+
+**Packet chaining (W3, CODEC_CFG[9]):** when a shift-like instruction
+(`SHIFT_OUT/IN/IO/IMM` or a `CRC_OP` append) completes and the next
+sequential instruction is also shift-like, the successor's first bit is
+driven/sampled at the completion tick. The bit grid does not stretch
+across the instruction boundary (the F19 fix). The successor is
+prefetched from the program store, so the chain works one instruction
+ahead. Admission rules (assembler, `.chain 1`): consecutive shift-like
+instructions must use `COND=ALWAYS` and `TARGET=PC+1` (their branch fields
+are bypassed), and a chained shift count must be >1.
+
+**SHIFT_IMM preserves the OSR (W3):** the literal is shifted from a
+dedicated `imm_sh` register. A payload preloaded into the OSR with
+`POP_TX` therefore survives the `SHIFT_IMM` SYNC/PID and is available for
+the following `SHIFT_OUT` — the construction `usb_tx.asm` uses.
+
+## Chip top and host bus (W3)
+
+The chip top (`src/pe_top.v`) instantiates three engines and one shared
+`pe_sync`. The host SPI slave is Mode 0, 5 bytes per transaction:
+`{R/W, A[6:0]}` then four big-endian data bytes. Pin map:
+
+| Pins | Use |
+|---|---|
+| `ui_in[2:0]` | host SPI CS_N, SCLK, MOSI |
+| `ui_in[7:3]` | engine vpins 0..4 |
+| `uio[7:0]` | engine vpins 5..12 |
+| `uo_out[0] / [1]` | host MISO / IRQ |
+| `uo_out[7:2]` | engine vpins 13..18 |
+
+Global registers: `0x00` ID, `0x01` STATUS, `0x02` IRQ_CLEAR,
+`0x03/0x04` host TX/RX data, `0x05/0x06` host FIFO status,
+`0x07` BRIDGE_EN, `0x08..0x0B` ROUTE0..3, `0x0C/0x0D` PIN_CLASS/conflict.
+Per-engine base `0x10 + 0x10*e`: `+0x1..+0x8` are the config registers
+above, `+0x9/+0xA` TX/RX data, `+0xB/+0xC` FIFO status, `+0xD/+0xE`
+program address/data (write auto-increments), `+0xF` OUT_MAP
+(DATA[4:0], CLK[9:5], AUX[14:10]).
+
+The 4×4 bridge has sources 0..2 = engine RX and 3 = host TX;
+destinations 0..2 = engine TX and 3 = host RX. There is one route per
+source, and the toolchain (`tools/sysgen.py`) refuses two sources on one
+destination and two engines on one output pin.
+
+## Assembler syntax
+
+```
+; comment
+LABEL:  MNEMONIC  TARGET_LABEL|., IMM, [COND], [DATA=0, CLK=1, AUX=Z, REBASE]
+```
+
+- `IMM` accepts dec/0x/0b literals; `.` means "next instruction".
+- Side-set keys: DATA/CLK actions LOW/HIGH/TOG; AUX LOW/HIGH/Z; REBASE flag.
+- COND defaults to ALWAYS (or the mnemonic's natural condition).
+- Directives: `.eng`, `.bit_period`, `.codec`, `.crc_poly`, `.crc_ctrl`,
+  `.crc_resid`, `.chain`, `.map`.
+- Output: `$readmemh` .hex for RTL sim, big-endian .bin for the RP2350 loader,
+  plus a listing with resolved addresses for review.
+
+## Timing admission control (toolchain rule, enforced from Week 2)
+
+The assembler/golden-model pair statically rejects, with the offending
+instruction named: (a) any WAIT/SHIFT loop whose worst-case duration cannot
+meet its own BIT_PERIOD-derived deadline; (b) any bridge configuration where
+two engines subscribe to one RX source (one subscriber per source — the mux
+has no arbitration, by design); (c) any pin-class assignment that puts an
+open-drain or tri-state signal on a push-pull-only vpin.

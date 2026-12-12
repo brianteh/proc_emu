@@ -1,0 +1,60 @@
+[*]
+[*] GTKWave save file — USB-style TX (programs/usb_tx.asm, test_usb_tx_matches_golden)
+[*] Check: NRZI (0=transition, 1=hold), a stuffed 0 after six 1s, CRC-16 append
+[*] shifting the LFSR MSB-first, final CRC = 0x56ac (matches crc_hqx).
+[*]
+[dumpfile] "tb_engine.fst"
+[timestart] 0
+[treeopen] tb_engine.
+[treeopen] tb_engine.dut.
+[sst_expanded] 1
+@200
+-Clock and reset
+@28
+tb_engine.clk
+tb_engine.rst_n
+@200
+-Engine control
+@22
+tb_engine.dut.state[3:0]
+tb_engine.dut.pc[7:0]
+tb_engine.dut.instr[31:0]
+@28
+tb_engine.running
+@200
+-Codec configuration
+@22
+tb_engine.dut.codec_cfg[15:0]
+tb_engine.dut.cd_codec[1:0]
+tb_engine.dut.cd_stuff[1:0]
+tb_engine.dut.stuff_thr[2:0]
+@28
+tb_engine.dut.cd_msb
+@200
+-TX stream and stuffer
+@22
+tb_engine.dut.osr[31:0]
+tb_engine.dut.tx_rle[2:0]
+@28
+tb_engine.dut.tx_last
+tb_engine.dut.tx_stuff_pend
+@200
+-Serial CRC
+@22
+tb_engine.dut.crc[15:0]
+tb_engine.dut.crc_poly[15:0]
+tb_engine.dut.crc_ctrl[15:0]
+@28
+tb_engine.dut.crc_app
+tb_engine.dut.crc_ok_q
+@200
+-Shift timing and NRZI wire
+@22
+tb_engine.dut.bit_cnt[5:0]
+tb_engine.dut.bit_dly[15:0]
+tb_engine.dut.tx_count[4:0]
+@28
+tb_engine.drv_data_oe
+tb_engine.drv_data_lvl
+[pattern_trace] 1
+[pattern_trace] 0

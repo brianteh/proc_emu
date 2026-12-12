@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Week-1 build + test: assemble the example programs, run the RTL-vs-golden
+# co-simulation with Icarus, and run the synthesis probe.
+# Usage (inside WSL, after env.sh):
+#   bash tools/w1_build.sh            # assemble + co-sim
+#   bash tools/w1_build.sh --synth    # + synthesis probe (yosys + CMOS5L)
+set -euo pipefail
+
+REPO=/mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template
+source "$REPO/env.sh"
+
+cd ~/asic/protoemu
+bash "$REPO/sync_wsl.sh" >/dev/null
+
+echo "=== assembling programs ==="
+mkdir -p build
+for p in uart_tx uart_rx spi_master i2c_master usb_tx usb_rx usb_rx_chain; do
+  python tools/asm.py programs/$p.asm -o build/$p
+done
+
+echo "=== RTL vs golden co-simulation (icarus) ==="
+cd verif/engine
+rm -rf sim_build results.xml
+make -B SIM=icarus 2>&1 | tail -30
+echo CO_SIM_OK
+
+if [ "${1:-}" = "--synth" ]; then
+  echo "=== synthesis probe (yosys, CMOS5L worst-corner liberty) ==="
+  cd ~/asic/protoemu
+  LIB="$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_slow_1p08V_125C.lib"
+  [ -f "$LIB" ] || LIB=$(find "$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib" -name '*slow*.lib' | head -1)
+  echo "lib: $LIB"
+
+  echo "--- variant A: engine with 64-word FLOP program store ---"
+  yosys -p "read_verilog src/pe_engine.v; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB; write_verilog -noattr build/engine_synth.v" \
+      > build/synth_engine.log 2>&1 || { tail -30 build/synth_engine.log; exit 1; }
+  grep -E "^\s+[0-9]+ cells|Chip area|sequential elements" build/synth_engine.log
+
+  echo "--- variant B: engine core only (PROG_DEPTH=4, store cost removed) ---"
+  yosys -p "read_verilog src/pe_engine.v; chparam -set PROG_DEPTH 4 pe_engine; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB" \
+      > build/synth_core.log 2>&1 || { tail -30 build/synth_core.log; exit 1; }
+  grep -E "^\s+[0-9]+ cells|Chip area|sequential elements" build/synth_core.log
+  echo SYNTH_PROBE_OK
+fi

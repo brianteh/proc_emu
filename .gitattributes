@@ -1,0 +1,11 @@
+# Keep the repository text-clean across the Windows/WSL boundary: Git
+# stores LF, and Windows checkouts may use CRLF without producing
+# whole-file diffs.
+* text=auto
+*.bin binary
+*.fst binary
+*.gds binary
+*.gds.gz binary
+*.png binary
+*.jpg binary
+*.pdf binary

@@ -1,0 +1,44 @@
+[*]
+[*] GTKWave save file — UART TX (programs/uart_tx.asm, test_uart_tx_matches_golden)
+[*] Check: start bit low, 8 data bits LSB-first, stop high, one frame per TX byte.
+[*]
+[dumpfile] "tb_engine.fst"
+[timestart] 0
+[treeopen] tb_engine.
+[treeopen] tb_engine.dut.
+[sst_expanded] 1
+@200
+-Clock and reset
+@28
+tb_engine.clk
+tb_engine.rst_n
+@200
+-Engine control
+@22
+tb_engine.dut.state[3:0]
+tb_engine.dut.pc[7:0]
+tb_engine.dut.instr[31:0]
+@28
+tb_engine.running
+@200
+-TX FIFO and shift datapath
+@22
+tb_engine.dut.tx_count[4:0]
+tb_engine.dut.tx_rd_ptr[3:0]
+tb_engine.dut.tx_wr_ptr[3:0]
+tb_engine.dut.osr[31:0]
+tb_engine.dut.bit_cnt[5:0]
+tb_engine.dut.bit_dly[15:0]
+@200
+-UART wire (DATA slot)
+@28
+tb_engine.drv_data_oe
+tb_engine.drv_data_lvl
+@200
+-Sticky flags / IRQ
+@28
+tb_engine.sticky_timeout
+tb_engine.sticky_config
+tb_engine.irq
+[pattern_trace] 1
+[pattern_trace] 0

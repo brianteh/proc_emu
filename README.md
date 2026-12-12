@@ -1,0 +1,74 @@
+![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
+
+# Protocol Emulator — Tiny Tapeout / Jane Street competition entry
+
+Open-source, general-purpose **protocol emulator ASIC** for the Tiny Tapeout
+IHP CMOS5L shuttle: isolated microcoded engines plus shared protocol-assist
+primitives (line codecs, bit-stuffer, DPLL edge-rebase, multi-poly CRC), so
+UART, SPI, I²C, JTAG, SWD, PS/2, CAN, low-speed USB — and protocols that
+didn't exist at tape-out — are firmware, not silicon.
+
+## Design records
+
+| Document | Contents |
+|---|---|
+| `docs/ARCH_REVIEW.md` | Review of the idea_*.md architecture documents; adopted build order |
+| `docs/ISA.md` | The frozen 32-bit microcode ISA (week-1 scope marked) |
+| `docs/W1_MILESTONES.md` | Week-1 milestone record: findings and their criticality to later weeks |
+| `docs/W1_SYNTH.md` | Synthesis probe results; program-store and engine-count decisions |
+| `docs/W2_PROGRESS.md` | Week-2 record: auto-clock/MSB/stretch/LINE_SPEC/FLAG_SYNC + codec/stuffer/DPLL/CRC, findings F9-F22, mutants, synth budget |
+| `docs/W3_PROGRESS.md` | Week-3 record: host SPI + register file + loader, three-engine top, 4×4 bridge + toolchain, zero-host SPI↔UART demo, USB packet chaining, findings F23-F31 |
+| `docs/MANUAL_TESTING.md` | Step-by-step manual verification for Week 1–3, including GTKWave |
+
+Reproduce the whole Week-1/Week-2 state with one command:
+`bash tools/verify_w1w2.sh`. Reproduce Week 3 (both suites, both
+simulators, all mutants, both synthesis probes) with
+`bash tools/w3_build.sh`. Capture a waveform and open it in GTKWave with
+`bash tools/wave.sh <case>`; validate the save files with
+`python3 tools/wave_check.py`. The full manual procedure, expected outputs
+and per-signal waveform checks are in `docs/MANUAL_TESTING.md`.
+
+---
+
+*(Template documentation follows.)*
+
+# Tiny Tapeout Verilog Project Template
+
+- [Read the documentation for project](docs/info.md)
+
+## What is Tiny Tapeout?
+
+Tiny Tapeout is an educational project that aims to make it easier and cheaper than ever to get your digital and analog designs manufactured on a real chip.
+
+To learn more and get started, visit https://tinytapeout.com.
+
+## Set up your Verilog project
+
+1. Add your Verilog files to the `src` folder.
+2. Edit the [info.yaml](info.yaml) and update information about your project, paying special attention to the `source_files` and `top_module` properties. If you are upgrading an existing Tiny Tapeout project, check out our [online info.yaml migration tool](https://tinytapeout.github.io/tt-yaml-upgrade-tool/).
+3. Edit [docs/info.md](docs/info.md) and add a description of your project.
+4. Adapt the testbench to your design. See [test/README.md](test/README.md) for more information.
+
+The GitHub action will automatically build the ASIC files using [LibreLane](https://www.zerotoasiccourse.com/terminology/librelane/).
+
+## Enable GitHub actions to build the results page
+
+- [Enabling GitHub Pages](https://tinytapeout.com/faq/#my-github-action-is-failing-on-the-pages-part)
+
+## Resources
+
+- [FAQ](https://tinytapeout.com/faq/)
+- [Digital design lessons](https://tinytapeout.com/digital_design/)
+- [Learn how semiconductors work](https://tinytapeout.com/siliwiz/)
+- [Join the community](https://tinytapeout.com/discord)
+- [Build your design locally](https://www.tinytapeout.com/guides/local-hardening/)
+
+## What next?
+
+- [Submit your design to the next shuttle](https://app.tinytapeout.com/).
+- Edit [this README](README.md) and explain your design, how it works, and how to test it.
+- Share your project on your social network of choice:
+  - LinkedIn [#tinytapeout](https://www.linkedin.com/search/results/content/?keywords=%23tinytapeout) [@TinyTapeout](https://www.linkedin.com/company/100708654/)
+  - Mastodon [#tinytapeout](https://chaos.social/tags/tinytapeout) [@matthewvenn](https://chaos.social/@matthewvenn)
+  - X (formerly Twitter) [#tinytapeout](https://twitter.com/hashtag/tinytapeout) [@tinytapeout](https://twitter.com/tinytapeout)
+  - Bluesky [@tinytapeout.com](https://bsky.app/profile/tinytapeout.com)

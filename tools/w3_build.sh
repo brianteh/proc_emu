@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# w3_build.sh — one-command Week-3 verification.
+#
+#   1. assemble every program (including usb_rx_chain)
+#   2. generate the SPI-UART bridge manifest and self-test the toolchain
+#   3. engine suite (9 tests) on Icarus and Verilator
+#   4. chip-top suite (5 tests) on Icarus and Verilator
+#   5. mutation checks: the four 2b engine mutants + four W3 mutants
+#   6. synthesis probes: engine core and the three-engine top
+#
+# Usage:
+#   bash tools/w3_build.sh
+#   bash tools/w3_build.sh --no-synth
+#   bash tools/w3_build.sh --no-mutants
+set -uo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+RUN_SYNTH=1
+RUN_MUTANTS=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-synth)   RUN_SYNTH=0 ;;
+    --no-mutants) RUN_MUTANTS=0 ;;
+    -h|--help)    sed -n '2,15p' "$0"; exit 0 ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+
+source "$REPO/env.sh" >/dev/null
+cd "$HOME/asic/protoemu" || exit 1
+bash "$REPO/sync_wsl.sh" >/dev/null || exit 1
+mkdir -p build/logs
+LOG=build/logs/verify_w3.log
+: > "$LOG"
+FAILED=0
+
+section() {
+  { echo ""
+    echo "=================================================================="
+    echo " $1"
+    echo "=================================================================="
+  } | tee -a "$LOG"
+  shift
+  "$@" 2>&1 | tee -a "$LOG"
+  local rc=${PIPESTATUS[0]}
+  if [ "$rc" -ne 0 ]; then
+    echo "!! section failed (rc=$rc)" | tee -a "$LOG"
+    FAILED=1
+  fi
+}
+
+assemble_all() {
+  cd "$HOME/asic/protoemu" || return 1
+  local p
+  for p in uart_tx uart_rx spi_master i2c_master usb_tx usb_rx usb_rx_chain; do
+    python3 tools/asm.py "programs/$p.asm" -o "build/$p" || return 1
+  done
+}
+
+sysgen_demo() {
+  cd "$HOME/asic/protoemu" || return 1
+  python3 tools/sysgen.py systems/spi_uart_bridge.sys \
+      -o build/spi_uart_bridge || return 1
+  python3 tools/sysgen_selftest.py
+}
+
+engine_icarus() {
+  bash "$REPO/tools/w1_build.sh"
+}
+
+engine_verilator() {
+  ( cd "$HOME/asic/protoemu/verif/engine" && \
+    rm -rf sim_build results.xml && make -B SIM=verilator )
+}
+
+top_icarus() {
+  ( cd "$HOME/asic/protoemu/verif/top" && \
+    rm -rf sim_build results.xml && make -B SIM=icarus )
+}
+
+top_verilator() {
+  ( cd "$HOME/asic/protoemu/verif/top" && \
+    rm -rf sim_build results.xml && make -B SIM=verilator )
+}
+
+synth_top() {
+  cd "$HOME/asic/protoemu" || return 1
+  local lib="$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_slow_1p08V_125C.lib"
+  [ -f "$lib" ] || lib=$(find "$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib" -name '*slow*.lib' | head -1)
+  yosys -p "read_verilog src/pe_engine.v src/pe_sync.v src/spi_slave.v src/pe_top.v; synth -top pe_top -flatten; dfflibmap -liberty $lib; abc -liberty $lib; stat -liberty $lib" \
+      > build/synth_top.log 2>&1 || { tail -30 build/synth_top.log; return 1; }
+  grep -E "Chip area|sequential elements" build/synth_top.log | tail -2
+}
+
+step_summary() {
+  grep -oE 'TESTS=[0-9]+ PASS=[0-9]+ FAIL=[0-9]+' "$LOG" | tail -1
+}
+
+# ------------------------------------------------------------------- build
+section "1/6  ASSEMBLE + SYSTEM TOOLCHAIN" assemble_all
+section "      SYSTEM MANIFEST + ADMISSION SELF-TEST" sysgen_demo
+SYSGEN=$(grep -c 'SYSGEN_SELFTEST_OK' "$LOG")
+[ "${SYSGEN:-0}" -ge 1 ] || FAILED=1
+
+section "2/6  ENGINE SUITE (ICARUS, 9 TESTS)" engine_icarus
+ENG_I=$(step_summary)
+
+section "3/6  ENGINE SUITE (VERILATOR)" engine_verilator
+ENG_V=$(step_summary)
+
+section "4/6  CHIP-TOP SUITE (ICARUS, 5 TESTS)" top_icarus
+TOP_I=$(step_summary)
+
+section "5/6  CHIP-TOP SUITE (VERILATOR)" top_verilator
+TOP_V=$(step_summary)
+
+if [ "$RUN_MUTANTS" -eq 1 ]; then
+  section "6/6a  ENGINE MUTANTS (2b)" bash "$REPO/tools/w2_mutants.sh"
+  grep -q 'ALL_MUTANTS_KILLED' "$LOG" || FAILED=1
+  section "6/6b  WEEK-3 MUTANTS (chain + top)" bash "$REPO/tools/w3_mutants.sh"
+  grep -q 'ALL_W3_MUTANTS_KILLED' "$LOG" || FAILED=1
+else
+  echo "(mutation checks skipped)" | tee -a "$LOG"
+fi
+
+if [ "$RUN_SYNTH" -eq 1 ]; then
+  section "6/6c  ENGINE SYNTHESIS PROBE" bash "$REPO/tools/w1_build.sh" --synth
+  grep -q 'SYNTH_PROBE_OK' "$LOG" || FAILED=1
+  section "6/6d  TOP SYNTHESIS PROBE (three flop stores; SRAM is W4)" synth_top
+else
+  echo "(synthesis probes skipped)" | tee -a "$LOG"
+fi
+
+# ----------------------------------------------------------------- verdict
+echo ""
+echo "=================================================================="
+echo " WEEK-3 VERDICT"
+echo "=================================================================="
+echo "  engine (Icarus)    ${ENG_I:-?}"
+echo "  engine (Verilator) ${ENG_V:-?}"
+echo "  top    (Icarus)    ${TOP_I:-?}"
+echo "  top    (Verilator) ${TOP_V:-?}"
+if [ "$RUN_MUTANTS" -eq 1 ]; then
+  M2=$(sed -n '/ENGINE MUTANTS (2b)/,/WEEK-3 MUTANTS/p' "$LOG" | grep -c 'MUTANT KILLED')
+  M3=$(sed -n '/WEEK-3 MUTANTS/,$p' "$LOG" | grep -c 'MUTANT KILLED')
+  echo "  mutants            2b: ${M2} killed; W3: ${M3} killed"
+fi
+if [ "$RUN_SYNTH" -eq 1 ]; then
+  echo "  top synth          $(grep 'Chip area' build/synth_top.log | tail -1 | sed 's/^ *//')"
+fi
+echo "  log                $HOME/asic/protoemu/$LOG"
+if [ "$FAILED" -eq 0 ]; then
+  echo "  RESULT             ALL GREEN"
+else
+  echo "  RESULT             FAILURES PRESENT (see log)"
+fi
+exit "$FAILED"

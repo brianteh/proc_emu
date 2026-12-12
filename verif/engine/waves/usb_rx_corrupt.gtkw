@@ -1,0 +1,56 @@
+[*]
+[*] GTKWave save file — USB-style RX, corrupt packet (test_usb_rx_corrupt_packet)
+[*] Check: same 40-bit receive as the good packet, but crc != 0x3f9d;
+[*] crc_ok_q stays low, sticky_crcerr rises, engine halts (running=0).
+[*]
+[dumpfile] "tb_engine.fst"
+[timestart] 0
+[treeopen] tb_engine.
+[treeopen] tb_engine.dut.
+[sst_expanded] 1
+@200
+-Clock and reset
+@28
+tb_engine.clk
+tb_engine.rst_n
+@200
+-NRZI stimulus and synchronizer
+@22
+tb_engine.raw[18:0]
+tb_engine.sync[18:0]
+tb_engine.dut.din_map[4:0]
+@200
+-Engine control
+@22
+tb_engine.dut.state[3:0]
+tb_engine.dut.pc[7:0]
+tb_engine.dut.instr[31:0]
+@28
+tb_engine.running
+@200
+-Receive decode and destuffer
+@22
+tb_engine.dut.isr[31:0]
+tb_engine.dut.rx_rle[2:0]
+tb_engine.dut.bit_cnt[5:0]
+tb_engine.dut.bit_dly[15:0]
+@28
+tb_engine.dut.edge_seen
+tb_engine.dut.rx_prev_dec
+@200
+-Serial CRC
+@22
+tb_engine.dut.crc[15:0]
+tb_engine.dut.crc_resid[15:0]
+@28
+tb_engine.dut.crc_ok_q
+@200
+-RX FIFO and sticky flags
+@22
+tb_engine.dut.rx_count[4:0]
+tb_engine.dut.rx_head[7:0]
+@28
+tb_engine.sticky_stuff
+tb_engine.sticky_crcerr
+[pattern_trace] 1
+[pattern_trace] 0

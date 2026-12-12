@@ -1,0 +1,57 @@
+[*]
+[*] GTKWave save file — SPI mode 0 (programs/spi_master.asm, test_spi_master_matches_golden)
+[*] Check: CS low for the transfer, 8 SCLK pulses per byte, MOSI changes on the
+[*] falling edge, MISO sampled mid-high; OSR shifts out A5/5A, ISR shifts in C3/3C.
+[*]
+[dumpfile] "tb_engine.fst"
+[timestart] 0
+[treeopen] tb_engine.
+[treeopen] tb_engine.dut.
+[sst_expanded] 1
+@200
+-Clock and reset
+@28
+tb_engine.clk
+tb_engine.rst_n
+@200
+-SPI wire (DATA=MOSI, CLK=SCLK, AUX=CS)
+@28
+tb_engine.drv_aux_oe
+tb_engine.drv_aux_lvl
+tb_engine.drv_clk_oe
+tb_engine.drv_clk_lvl
+tb_engine.drv_data_oe
+tb_engine.drv_data_lvl
+@200
+-MISO input
+@22
+tb_engine.sync[18:0]
+tb_engine.dut.din_map[4:0]
+@200
+-Engine control
+@22
+tb_engine.dut.state[3:0]
+tb_engine.dut.pc[7:0]
+tb_engine.dut.instr[31:0]
+@28
+tb_engine.running
+@200
+-Shift engine (full duplex)
+@22
+tb_engine.dut.osr[31:0]
+tb_engine.dut.isr[31:0]
+tb_engine.dut.bit_cnt[5:0]
+tb_engine.dut.bit_dly[15:0]
+tb_engine.dut.second_half
+tb_engine.dut.tx_cnt[5:0]
+@200
+-Configuration and FIFOs
+@22
+tb_engine.dut.codec_cfg[15:0]
+tb_engine.dut.bit_period[15:0]
+tb_engine.dut.tx_count[4:0]
+tb_engine.dut.rx_count[4:0]
+@28
+tb_engine.sticky_config
+[pattern_trace] 1
+[pattern_trace] 0

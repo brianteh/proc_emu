@@ -1,0 +1,19 @@
+# Zero-host SPI <-> UART bridge demo.
+#
+# The host writes bytes into HOST_TX over SPI; the bridge moves them to
+# engine 0's TX FIFO; engine 0 transmits them as UART. A wire loopback
+# (the testbench / a board jumper) returns the UART line to engine 1's RX
+# pin; engine 1 receives the bytes and the bridge moves them to HOST_RX,
+# which the host reads over SPI. After configuration the host touches only
+# the two end FIFOs -- the byte path is on-chip.
+#
+# UART TX uses vpin 8 (uio[3]); UART RX listens on vpin 3 (ui_in[6]).
+
+.engine 0 programs/uart_tx.asm
+.engine 1 programs/uart_rx.asm
+
+.bridge 3 0          # host TX -> engine 0 TX
+.bridge 1 3          # engine 1 RX -> host RX
+
+.pin_class 8 pushpull
+.pin_class 3 pushpull

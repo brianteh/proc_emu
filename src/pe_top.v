@@ -1,0 +1,647 @@
+/*
+ * pe_top.v — chip top: three protocol engines + host SPI slave + register
+ * file + program loader + host FIFOs + 4x4 byte bridge.
+ *
+ * Pin map (24 digital pins, 19 engine virtual pins):
+ *   ui_in[2:0]  host SPI CS_N, SCLK, MOSI      (input)
+ *   ui_in[7:3]  engine vpins 0..4              (input-only)
+ *   uio[7:0]    engine vpins 5..12             (bidirectional)
+ *   uo_out[0]   host MISO                      (output)
+ *   uo_out[1]   host IRQ                       (output)
+ *   uo_out[7:2] engine vpins 13..18            (output-only)
+ *
+ * Host register map (7-bit address; the SPI transaction is 5 bytes):
+ *   global 0x00..0x0F
+ *     0x00 ID (RO) = 0x50450001
+ *     0x01 STATUS: [0] irq, [1] htx not empty, [2] hrx not empty,
+ *                  [3] bridge active, [6:4] engine running, [7] pin conflict
+ *     0x02 IRQ_CLEAR (WO)
+ *     0x03 HOST_TX_DATA (WO push)
+ *     0x04 HOST_RX_DATA (RO, pops)
+ *     0x05 HOST_TX_STATUS: [4:0] count, [5] full
+ *     0x06 HOST_RX_STATUS: [4:0] count, [5] full, [15:8] head
+ *     0x07 BRIDGE_EN (RW, 4 bits)
+ *     0x08..0x0B ROUTE0..3 (RW): [2:0] dest, [7] valid
+ *     0x0C PIN_CLASS (RW, 19 bits; 1 = open-drain)
+ *     0x0D PIN_CONFLICT (RO)
+ *     0x0E BRIDGE_EN readback
+ *   per engine e, base 0x10 + 0x10*e
+ *     +0x1..+0x8  engine config registers (same offsets as docs/ISA.md)
+ *     +0x9  TX_DATA (WO push)
+ *     +0xA  RX_DATA (RO, pops)
+ *     +0xB  TX_STATUS
+ *     +0xC  RX_STATUS
+ *     +0xD  PROG_ADDR (RW)
+ *     +0xE  PROG_DATA (WO; writes prog[addr], then addr++)
+ *     +0xF  OUT_MAP: [4:0] DATA vpin, [9:5] CLK, [14:10] AUX (31 = none)
+ *
+ * Bridge sources: 0..2 = engine RX FIFOs, 3 = host TX FIFO.
+ * Bridge destinations: 0..2 = engine TX FIFOs, 3 = host RX FIFO.
+ * One route per source (the table has one entry per source), so two engines
+ * can never subscribe to the same source. The toolchain (tools/sysgen.py)
+ * additionally refuses two sources targeting one destination.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+`default_nettype none
+`timescale 1ns / 1ps
+
+module pe_top (
+    input  wire [7:0] ui_in,
+    output wire [7:0] uo_out,
+    input  wire [7:0] uio_in,
+    output wire [7:0] uio_out,
+    output wire [7:0] uio_oe,
+    input  wire       ena,
+    input  wire       clk,
+    input  wire       rst_n
+);
+
+  localparam PROG_DEPTH = 64;
+  localparam FIFO_DEPTH = 16;
+  localparam HOST_DEPTH = 16;
+
+  wire _unused = &{ena, 1'b0};
+
+  // ------------------------------------------------------------- host SPI
+  wire host_cs_n = ui_in[0];
+  wire host_sclk = ui_in[1];
+  wire host_mosi = ui_in[2];
+  wire host_miso;
+
+  wire [6:0]  h_addr;
+  wire [31:0] h_wdata;
+  wire        h_wr, h_rd;
+  reg  [31:0] h_rdata;
+
+  spi_slave u_spi (
+      .clk   (clk),
+      .rst_n (rst_n),
+      .cs_n  (host_cs_n),
+      .sclk  (host_sclk),
+      .mosi  (host_mosi),
+      .miso  (host_miso),
+      .addr  (h_addr),
+      .wdata (h_wdata),
+      .wr    (h_wr),
+      .rd    (h_rd),
+      .rdata (h_rdata)
+  );
+
+  // ------------------------------------------------------- virtual pin bus
+  reg  [18:0] raw;
+  wire [18:0] vpin_sync, vpin_rise, vpin_fall;
+
+  pe_sync #(.W(19)) u_sync (
+      .clk   (clk),
+      .rst_n (rst_n),
+      .raw   (raw),
+      .sync  (vpin_sync),
+      .rise  (vpin_rise),
+      .fall  (vpin_fall)
+  );
+
+  // ------------------------------------------------------------ engines
+  // host / bridge byte paths
+  wire h_tx_push0, h_tx_push1, h_tx_push2;
+  wire h_rx_pop0,  h_rx_pop1,  h_rx_pop2;
+
+  reg  b_tx_push0, b_tx_push1, b_tx_push2;
+  reg  [7:0] b_tx_byte0, b_tx_byte1, b_tx_byte2;
+  reg  b_rx_pop0, b_rx_pop1, b_rx_pop2;
+
+  wire eng_tx_push0 = h_tx_push0 | b_tx_push0;
+  wire eng_tx_push1 = h_tx_push1 | b_tx_push1;
+  wire eng_tx_push2 = h_tx_push2 | b_tx_push2;
+  wire [7:0] eng_tx_byte0 = h_tx_push0 ? h_wdata[7:0] : b_tx_byte0;
+  wire [7:0] eng_tx_byte1 = h_tx_push1 ? h_wdata[7:0] : b_tx_byte1;
+  wire [7:0] eng_tx_byte2 = h_tx_push2 ? h_wdata[7:0] : b_tx_byte2;
+  wire eng_rx_pop0 = h_rx_pop0 | b_rx_pop0;
+  wire eng_rx_pop1 = h_rx_pop1 | b_rx_pop1;
+  wire eng_rx_pop2 = h_rx_pop2 | b_rx_pop2;
+
+  // program / config ports
+  reg        prog_wr0, prog_wr1, prog_wr2;
+  reg  [7:0] prog_waddr0, prog_waddr1, prog_waddr2;
+  reg  [31:0] prog_wdata0, prog_wdata1, prog_wdata2;
+  reg        cfg_wr0, cfg_wr1, cfg_wr2;
+  reg  [3:0] cfg_waddr0, cfg_waddr1, cfg_waddr2;
+  reg  [15:0] cfg_wdata0, cfg_wdata1, cfg_wdata2;
+
+  wire [4:0] tx_count0, tx_count1, tx_count2;
+  wire       tx_full0, tx_full1, tx_full2;
+  wire [4:0] rx_count0, rx_count1, rx_count2;
+  wire       rx_full0, rx_full1, rx_full2;
+  wire [7:0] rx_head0, rx_head1, rx_head2;
+
+  wire d_lvl0, d_oe0, d_lvl1, d_oe1, d_lvl2, d_oe2;
+  wire c_lvl0, c_oe0, c_lvl1, c_oe1, c_lvl2, c_oe2;
+  wire a_lvl0, a_oe0, a_lvl1, a_oe1, a_lvl2, a_oe2;
+
+  wire run0, run1, run2;
+  wire irq0, irq1, irq2;
+  wire st_to0, st_to1, st_to2;
+  wire st_ro0, st_ro1, st_ro2;
+  wire st_cf0, st_cf1, st_cf2;
+  wire st_st0, st_st1, st_st2;
+  wire st_ce0, st_ce1, st_ce2;
+
+  pe_engine #(.PROG_DEPTH(PROG_DEPTH), .FIFO_DEPTH(FIFO_DEPTH)) u_e0 (
+      .clk(clk), .rst_n(rst_n),
+      .prog_wr(prog_wr0), .prog_waddr(prog_waddr0), .prog_wdata(prog_wdata0),
+      .cfg_wr(cfg_wr0), .cfg_waddr(cfg_waddr0), .cfg_wdata(cfg_wdata0),
+      .vpin_in(vpin_sync), .vpin_rise(vpin_rise), .vpin_fall(vpin_fall),
+      .tx_push(eng_tx_push0), .tx_byte(eng_tx_byte0),
+      .tx_count(tx_count0), .tx_full(tx_full0),
+      .rx_pop(eng_rx_pop0), .rx_count(rx_count0), .rx_full(rx_full0),
+      .rx_head(rx_head0),
+      .drv_data_lvl(d_lvl0), .drv_data_oe(d_oe0),
+      .drv_clk_lvl(c_lvl0), .drv_clk_oe(c_oe0),
+      .drv_aux_lvl(a_lvl0), .drv_aux_oe(a_oe0),
+      .running(run0), .sticky_timeout(st_to0), .sticky_rxovr(st_ro0),
+      .sticky_config(st_cf0), .sticky_stuff(st_st0),
+      .sticky_crcerr(st_ce0), .irq(irq0)
+  );
+
+  pe_engine #(.PROG_DEPTH(PROG_DEPTH), .FIFO_DEPTH(FIFO_DEPTH)) u_e1 (
+      .clk(clk), .rst_n(rst_n),
+      .prog_wr(prog_wr1), .prog_waddr(prog_waddr1), .prog_wdata(prog_wdata1),
+      .cfg_wr(cfg_wr1), .cfg_waddr(cfg_waddr1), .cfg_wdata(cfg_wdata1),
+      .vpin_in(vpin_sync), .vpin_rise(vpin_rise), .vpin_fall(vpin_fall),
+      .tx_push(eng_tx_push1), .tx_byte(eng_tx_byte1),
+      .tx_count(tx_count1), .tx_full(tx_full1),
+      .rx_pop(eng_rx_pop1), .rx_count(rx_count1), .rx_full(rx_full1),
+      .rx_head(rx_head1),
+      .drv_data_lvl(d_lvl1), .drv_data_oe(d_oe1),
+      .drv_clk_lvl(c_lvl1), .drv_clk_oe(c_oe1),
+      .drv_aux_lvl(a_lvl1), .drv_aux_oe(a_oe1),
+      .running(run1), .sticky_timeout(st_to1), .sticky_rxovr(st_ro1),
+      .sticky_config(st_cf1), .sticky_stuff(st_st1),
+      .sticky_crcerr(st_ce1), .irq(irq1)
+  );
+
+  pe_engine #(.PROG_DEPTH(PROG_DEPTH), .FIFO_DEPTH(FIFO_DEPTH)) u_e2 (
+      .clk(clk), .rst_n(rst_n),
+      .prog_wr(prog_wr2), .prog_waddr(prog_waddr2), .prog_wdata(prog_wdata2),
+      .cfg_wr(cfg_wr2), .cfg_waddr(cfg_waddr2), .cfg_wdata(cfg_wdata2),
+      .vpin_in(vpin_sync), .vpin_rise(vpin_rise), .vpin_fall(vpin_fall),
+      .tx_push(eng_tx_push2), .tx_byte(eng_tx_byte2),
+      .tx_count(tx_count2), .tx_full(tx_full2),
+      .rx_pop(eng_rx_pop2), .rx_count(rx_count2), .rx_full(rx_full2),
+      .rx_head(rx_head2),
+      .drv_data_lvl(d_lvl2), .drv_data_oe(d_oe2),
+      .drv_clk_lvl(c_lvl2), .drv_clk_oe(c_oe2),
+      .drv_aux_lvl(a_lvl2), .drv_aux_oe(a_oe2),
+      .running(run2), .sticky_timeout(st_to2), .sticky_rxovr(st_ro2),
+      .sticky_config(st_cf2), .sticky_stuff(st_st2),
+      .sticky_crcerr(st_ce2), .irq(irq2)
+  );
+
+  // --------------------------------------------------- per-engine shadows
+  reg [15:0] sh0_1, sh0_3, sh0_4, sh0_5, sh0_6, sh0_7, sh0_8;
+  reg [15:0] sh1_1, sh1_3, sh1_4, sh1_5, sh1_6, sh1_7, sh1_8;
+  reg [15:0] sh2_1, sh2_3, sh2_4, sh2_5, sh2_6, sh2_7, sh2_8;
+
+  reg [4:0] om0_d, om0_c, om0_a;
+  reg [4:0] om1_d, om1_c, om1_a;
+  reg [4:0] om2_d, om2_c, om2_a;
+
+  reg [7:0] pa0, pa1, pa2;
+
+  // ---------------------------------------------------------- host FIFOs
+  reg [7:0]  htx_mem [0:HOST_DEPTH-1];
+  reg [3:0]  htx_wr, htx_rd;
+  reg [4:0]  htx_count;
+
+  reg [7:0]  hrx_mem [0:HOST_DEPTH-1];
+  reg [3:0]  hrx_wr, hrx_rd;
+  reg [4:0]  hrx_count;
+
+  // ------------------------------------------------------- bridge control
+  reg [7:0] route0, route1, route2, route3;
+  reg [3:0] br_en;
+  reg [18:0] pin_class;
+
+  reg [2:0] irq_sticky;
+  reg       pin_conflict;
+  reg       pin_conflict_next;
+
+  // bridge combinational outputs (declared before the FIFO block uses them)
+  reg        b_htx_pop;
+  reg        b_hrx_push;
+  reg  [7:0] b_hrx_byte;
+  reg  [3:0] dst_taken;
+  reg  [2:0] dsel;
+
+  wire host_irq = |irq_sticky;
+  wire bridge_active;
+
+  // --------------------------------------------------- direct host access
+  wire h_htx_push = h_wr && (h_addr[6:4] == 3'd0) && (h_addr[3:0] == 4'h3);
+  wire h_hrx_pop  = h_rd && (h_addr[6:4] == 3'd0) && (h_addr[3:0] == 4'h4);
+
+  assign h_tx_push0 = h_wr && (h_addr[6:4] == 3'd1) && (h_addr[3:0] == 4'h9);
+  assign h_tx_push1 = h_wr && (h_addr[6:4] == 3'd2) && (h_addr[3:0] == 4'h9);
+  assign h_tx_push2 = h_wr && (h_addr[6:4] == 3'd3) && (h_addr[3:0] == 4'h9);
+  assign h_rx_pop0  = h_rd && (h_addr[6:4] == 3'd1) && (h_addr[3:0] == 4'hA);
+  assign h_rx_pop1  = h_rd && (h_addr[6:4] == 3'd2) && (h_addr[3:0] == 4'hA);
+  assign h_rx_pop2  = h_rd && (h_addr[6:4] == 3'd3) && (h_addr[3:0] == 4'hA);
+
+  // ------------------------------------------------------ write decode
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      cfg_wr0 <= 1'b0; cfg_waddr0 <= 4'd0; cfg_wdata0 <= 16'd0;
+      cfg_wr1 <= 1'b0; cfg_waddr1 <= 4'd0; cfg_wdata1 <= 16'd0;
+      cfg_wr2 <= 1'b0; cfg_waddr2 <= 4'd0; cfg_wdata2 <= 16'd0;
+      prog_wr0 <= 1'b0; prog_waddr0 <= 8'd0; prog_wdata0 <= 32'd0;
+      prog_wr1 <= 1'b0; prog_waddr1 <= 8'd0; prog_wdata1 <= 32'd0;
+      prog_wr2 <= 1'b0; prog_waddr2 <= 8'd0; prog_wdata2 <= 32'd0;
+
+      sh0_1 <= 16'h7FFF; sh0_3 <= 16'd0; sh0_4 <= 16'd0; sh0_5 <= 16'd0;
+      sh0_6 <= 16'd0; sh0_7 <= 16'd0; sh0_8 <= 16'd0;
+      sh1_1 <= 16'h7FFF; sh1_3 <= 16'd0; sh1_4 <= 16'd0; sh1_5 <= 16'd0;
+      sh1_6 <= 16'd0; sh1_7 <= 16'd0; sh1_8 <= 16'd0;
+      sh2_1 <= 16'h7FFF; sh2_3 <= 16'd0; sh2_4 <= 16'd0; sh2_5 <= 16'd0;
+      sh2_6 <= 16'd0; sh2_7 <= 16'd0; sh2_8 <= 16'd0;
+
+      om0_d <= 5'd31; om0_c <= 5'd31; om0_a <= 5'd31;
+      om1_d <= 5'd31; om1_c <= 5'd31; om1_a <= 5'd31;
+      om2_d <= 5'd31; om2_c <= 5'd31; om2_a <= 5'd31;
+
+      pa0 <= 8'd0; pa1 <= 8'd0; pa2 <= 8'd0;
+
+      route0 <= 8'd0; route1 <= 8'd0; route2 <= 8'd0; route3 <= 8'd0;
+      br_en <= 4'd0;
+      pin_class <= 19'd0;
+      irq_sticky <= 3'd0;
+      pin_conflict <= 1'b0;
+    end else begin
+      cfg_wr0 <= 1'b0; cfg_wr1 <= 1'b0; cfg_wr2 <= 1'b0;
+      prog_wr0 <= 1'b0; prog_wr1 <= 1'b0; prog_wr2 <= 1'b0;
+
+      if (h_wr) begin
+        if (h_addr[6:4] == 3'd0) begin
+          case (h_addr[3:0])
+            4'h2: irq_sticky <= 3'd0;
+            4'h7: br_en <= h_wdata[3:0];
+            4'h8: route0 <= h_wdata[7:0];
+            4'h9: route1 <= h_wdata[7:0];
+            4'hA: route2 <= h_wdata[7:0];
+            4'hB: route3 <= h_wdata[7:0];
+            4'hC: pin_class <= h_wdata[18:0];
+            default: ;
+          endcase
+        end else begin
+          case (h_addr[6:4])
+            3'd1: begin
+              case (h_addr[3:0])
+                4'h1: begin cfg_wr0 <= 1; cfg_waddr0 <= 4'h1; cfg_wdata0 <= h_wdata[15:0]; sh0_1 <= h_wdata[15:0]; end
+                4'h3: begin cfg_wr0 <= 1; cfg_waddr0 <= 4'h3; cfg_wdata0 <= h_wdata[15:0]; sh0_3 <= h_wdata[15:0]; end
+                4'h4: begin cfg_wr0 <= 1; cfg_waddr0 <= 4'h4; cfg_wdata0 <= h_wdata[15:0]; sh0_4 <= h_wdata[15:0]; end
+                4'h5: begin cfg_wr0 <= 1; cfg_waddr0 <= 4'h5; cfg_wdata0 <= h_wdata[15:0]; sh0_5 <= h_wdata[15:0]; end
+                4'h6: begin cfg_wr0 <= 1; cfg_waddr0 <= 4'h6; cfg_wdata0 <= h_wdata[15:0]; sh0_6 <= h_wdata[15:0]; end
+                4'h7: begin cfg_wr0 <= 1; cfg_waddr0 <= 4'h7; cfg_wdata0 <= h_wdata[15:0]; sh0_7 <= h_wdata[15:0]; end
+                4'h8: begin cfg_wr0 <= 1; cfg_waddr0 <= 4'h8; cfg_wdata0 <= h_wdata[15:0]; sh0_8 <= h_wdata[15:0]; end
+                4'hD: pa0 <= h_wdata[7:0];
+                4'hE: begin prog_wr0 <= 1; prog_waddr0 <= pa0; prog_wdata0 <= h_wdata; pa0 <= pa0 + 8'd1; end
+                4'hF: begin om0_d <= h_wdata[4:0]; om0_c <= h_wdata[9:5]; om0_a <= h_wdata[14:10]; end
+                default: ;
+              endcase
+            end
+            3'd2: begin
+              case (h_addr[3:0])
+                4'h1: begin cfg_wr1 <= 1; cfg_waddr1 <= 4'h1; cfg_wdata1 <= h_wdata[15:0]; sh1_1 <= h_wdata[15:0]; end
+                4'h3: begin cfg_wr1 <= 1; cfg_waddr1 <= 4'h3; cfg_wdata1 <= h_wdata[15:0]; sh1_3 <= h_wdata[15:0]; end
+                4'h4: begin cfg_wr1 <= 1; cfg_waddr1 <= 4'h4; cfg_wdata1 <= h_wdata[15:0]; sh1_4 <= h_wdata[15:0]; end
+                4'h5: begin cfg_wr1 <= 1; cfg_waddr1 <= 4'h5; cfg_wdata1 <= h_wdata[15:0]; sh1_5 <= h_wdata[15:0]; end
+                4'h6: begin cfg_wr1 <= 1; cfg_waddr1 <= 4'h6; cfg_wdata1 <= h_wdata[15:0]; sh1_6 <= h_wdata[15:0]; end
+                4'h7: begin cfg_wr1 <= 1; cfg_waddr1 <= 4'h7; cfg_wdata1 <= h_wdata[15:0]; sh1_7 <= h_wdata[15:0]; end
+                4'h8: begin cfg_wr1 <= 1; cfg_waddr1 <= 4'h8; cfg_wdata1 <= h_wdata[15:0]; sh1_8 <= h_wdata[15:0]; end
+                4'hD: pa1 <= h_wdata[7:0];
+                4'hE: begin prog_wr1 <= 1; prog_waddr1 <= pa1; prog_wdata1 <= h_wdata; pa1 <= pa1 + 8'd1; end
+                4'hF: begin om1_d <= h_wdata[4:0]; om1_c <= h_wdata[9:5]; om1_a <= h_wdata[14:10]; end
+                default: ;
+              endcase
+            end
+            3'd3: begin
+              case (h_addr[3:0])
+                4'h1: begin cfg_wr2 <= 1; cfg_waddr2 <= 4'h1; cfg_wdata2 <= h_wdata[15:0]; sh2_1 <= h_wdata[15:0]; end
+                4'h3: begin cfg_wr2 <= 1; cfg_waddr2 <= 4'h3; cfg_wdata2 <= h_wdata[15:0]; sh2_3 <= h_wdata[15:0]; end
+                4'h4: begin cfg_wr2 <= 1; cfg_waddr2 <= 4'h4; cfg_wdata2 <= h_wdata[15:0]; sh2_4 <= h_wdata[15:0]; end
+                4'h5: begin cfg_wr2 <= 1; cfg_waddr2 <= 4'h5; cfg_wdata2 <= h_wdata[15:0]; sh2_5 <= h_wdata[15:0]; end
+                4'h6: begin cfg_wr2 <= 1; cfg_waddr2 <= 4'h6; cfg_wdata2 <= h_wdata[15:0]; sh2_6 <= h_wdata[15:0]; end
+                4'h7: begin cfg_wr2 <= 1; cfg_waddr2 <= 4'h7; cfg_wdata2 <= h_wdata[15:0]; sh2_7 <= h_wdata[15:0]; end
+                4'h8: begin cfg_wr2 <= 1; cfg_waddr2 <= 4'h8; cfg_wdata2 <= h_wdata[15:0]; sh2_8 <= h_wdata[15:0]; end
+                4'hD: pa2 <= h_wdata[7:0];
+                4'hE: begin prog_wr2 <= 1; prog_waddr2 <= pa2; prog_wdata2 <= h_wdata; pa2 <= pa2 + 8'd1; end
+                4'hF: begin om2_d <= h_wdata[4:0]; om2_c <= h_wdata[9:5]; om2_a <= h_wdata[14:10]; end
+                default: ;
+              endcase
+            end
+            default: ;
+          endcase
+        end
+      end
+
+      if (irq0) irq_sticky[0] <= 1'b1;
+      if (irq1) irq_sticky[1] <= 1'b1;
+      if (irq2) irq_sticky[2] <= 1'b1;
+
+      pin_conflict <= pin_conflict | pin_conflict_next;
+    end
+  end
+
+  // --------------------------------------------------------- read decode
+  always @* begin
+    h_rdata = 32'd0;
+    if (h_addr[6:4] == 3'd0) begin
+      case (h_addr[3:0])
+        4'h0: h_rdata = 32'h50450001;
+        4'h1: h_rdata = {24'd0, pin_conflict, run2, run1, run0,
+                         bridge_active, (hrx_count != 5'd0),
+                         (htx_count != 5'd0), host_irq};
+        4'h4: h_rdata = (hrx_count != 5'd0) ? {24'd0, hrx_mem[hrx_rd]}
+                                            : 32'd0;
+        4'h5: h_rdata = {26'd0, htx_count, (htx_count == 5'd16)};
+        4'h6: h_rdata = {16'd0,
+                         (hrx_count != 5'd0) ? hrx_mem[hrx_rd] : 8'd0,
+                         2'd0, hrx_count, (hrx_count == 5'd16)};
+        4'h7: h_rdata = {28'd0, br_en};
+        4'h8: h_rdata = {24'd0, route0};
+        4'h9: h_rdata = {24'd0, route1};
+        4'hA: h_rdata = {24'd0, route2};
+        4'hB: h_rdata = {24'd0, route3};
+        4'hC: h_rdata = {13'd0, pin_class};
+        4'hD: h_rdata = {31'd0, pin_conflict};
+        4'hE: h_rdata = {28'd0, br_en};
+        default: ;
+      endcase
+    end else begin
+      case (h_addr[6:4])
+        3'd1: begin
+          case (h_addr[3:0])
+            4'h1: h_rdata = {16'd0, sh0_1};
+            4'h3: h_rdata = {16'd0, sh0_3};
+            4'h4: h_rdata = {16'd0, sh0_4};
+            4'h5: h_rdata = {16'd0, sh0_5};
+            4'h6: h_rdata = {16'd0, sh0_6};
+            4'h7: h_rdata = {16'd0, sh0_7};
+            4'h8: h_rdata = {16'd0, sh0_8};
+            4'hA: h_rdata = (rx_count0 != 5'd0) ? {24'd0, rx_head0} : 32'd0;
+            4'hB: h_rdata = {26'd0, tx_count0, tx_full0};
+            4'hC: h_rdata = {16'd0,
+                             (rx_count0 != 5'd0) ? rx_head0 : 8'd0,
+                             2'd0, rx_count0, rx_full0};
+            4'hD: h_rdata = {24'd0, pa0};
+            4'hF: h_rdata = {17'd0, om0_a, om0_c, om0_d};
+            default: ;
+          endcase
+        end
+        3'd2: begin
+          case (h_addr[3:0])
+            4'h1: h_rdata = {16'd0, sh1_1};
+            4'h3: h_rdata = {16'd0, sh1_3};
+            4'h4: h_rdata = {16'd0, sh1_4};
+            4'h5: h_rdata = {16'd0, sh1_5};
+            4'h6: h_rdata = {16'd0, sh1_6};
+            4'h7: h_rdata = {16'd0, sh1_7};
+            4'h8: h_rdata = {16'd0, sh1_8};
+            4'hA: h_rdata = (rx_count1 != 5'd0) ? {24'd0, rx_head1} : 32'd0;
+            4'hB: h_rdata = {26'd0, tx_count1, tx_full1};
+            4'hC: h_rdata = {16'd0,
+                             (rx_count1 != 5'd0) ? rx_head1 : 8'd0,
+                             2'd0, rx_count1, rx_full1};
+            4'hD: h_rdata = {24'd0, pa1};
+            4'hF: h_rdata = {17'd0, om1_a, om1_c, om1_d};
+            default: ;
+          endcase
+        end
+        3'd3: begin
+          case (h_addr[3:0])
+            4'h1: h_rdata = {16'd0, sh2_1};
+            4'h3: h_rdata = {16'd0, sh2_3};
+            4'h4: h_rdata = {16'd0, sh2_4};
+            4'h5: h_rdata = {16'd0, sh2_5};
+            4'h6: h_rdata = {16'd0, sh2_6};
+            4'h7: h_rdata = {16'd0, sh2_7};
+            4'h8: h_rdata = {16'd0, sh2_8};
+            4'hA: h_rdata = (rx_count2 != 5'd0) ? {24'd0, rx_head2} : 32'd0;
+            4'hB: h_rdata = {26'd0, tx_count2, tx_full2};
+            4'hC: h_rdata = {16'd0,
+                             (rx_count2 != 5'd0) ? rx_head2 : 8'd0,
+                             2'd0, rx_count2, rx_full2};
+            4'hD: h_rdata = {24'd0, pa2};
+            4'hF: h_rdata = {17'd0, om2_a, om2_c, om2_d};
+            default: ;
+          endcase
+        end
+        default: ;
+      endcase
+    end
+  end
+
+  // ---------------------------------------------------- host FIFO updates
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      htx_wr <= 4'd0; htx_rd <= 4'd0; htx_count <= 5'd0;
+      hrx_wr <= 4'd0; hrx_rd <= 4'd0; hrx_count <= 5'd0;
+    end else begin
+      if (h_htx_push && (htx_count != 5'd16)) begin
+        htx_mem[htx_wr] <= h_wdata[7:0];
+        htx_wr <= htx_wr + 4'd1;
+      end
+      if (b_htx_pop && (htx_count != 5'd0))
+        htx_rd <= htx_rd + 4'd1;
+      htx_count <= htx_count
+                   + ((h_htx_push && (htx_count != 5'd16)) ? 5'd1 : 5'd0)
+                   - ((b_htx_pop && (htx_count != 5'd0))   ? 5'd1 : 5'd0);
+
+      if (b_hrx_push && (hrx_count != 5'd16)) begin
+        hrx_mem[hrx_wr] <= b_hrx_byte;
+        hrx_wr <= hrx_wr + 4'd1;
+      end
+      if (h_hrx_pop && (hrx_count != 5'd0))
+        hrx_rd <= hrx_rd + 4'd1;
+      hrx_count <= hrx_count
+                   + ((b_hrx_push && (hrx_count != 5'd16)) ? 5'd1 : 5'd0)
+                   - ((h_hrx_pop && (hrx_count != 5'd0))   ? 5'd1 : 5'd0);
+    end
+  end
+
+  // --------------------------------------------------------- bridge mux
+  function dst_ok;
+    input [2:0] d;
+    begin
+      case (d)
+        3'd0: dst_ok = (tx_count0 != 5'd16) && !h_tx_push0;
+        3'd1: dst_ok = (tx_count1 != 5'd16) && !h_tx_push1;
+        3'd2: dst_ok = (tx_count2 != 5'd16) && !h_tx_push2;
+        default: dst_ok = (hrx_count != 5'd16);
+      endcase
+    end
+  endfunction
+
+  task do_dst;
+    input [2:0] d;
+    input [7:0] b;
+    begin
+      case (d)
+        3'd0: begin b_tx_push0 = 1'b1; b_tx_byte0 = b; end
+        3'd1: begin b_tx_push1 = 1'b1; b_tx_byte1 = b; end
+        3'd2: begin b_tx_push2 = 1'b1; b_tx_byte2 = b; end
+        default: begin b_hrx_push = 1'b1; b_hrx_byte = b; end
+      endcase
+    end
+  endtask
+
+  always @* begin
+    b_tx_push0 = 1'b0; b_tx_push1 = 1'b0; b_tx_push2 = 1'b0;
+    b_tx_byte0 = 8'd0; b_tx_byte1 = 8'd0; b_tx_byte2 = 8'd0;
+    b_rx_pop0  = 1'b0; b_rx_pop1  = 1'b0; b_rx_pop2  = 1'b0;
+    b_htx_pop  = 1'b0;
+    b_hrx_push = 1'b0;
+    b_hrx_byte = 8'd0;
+    dst_taken  = 4'd0;
+
+    if (br_en[0] && route0[7]) begin
+      dsel = route0[2:0];
+      if ((rx_count0 != 5'd0) && !h_rx_pop0 && !dst_taken[dsel[1:0]] && dst_ok(dsel)) begin
+        dst_taken[dsel[1:0]] = 1'b1;
+        b_rx_pop0 = 1'b1;
+        do_dst(dsel, rx_head0);
+      end
+    end
+    if (br_en[1] && route1[7]) begin
+      dsel = route1[2:0];
+      if ((rx_count1 != 5'd0) && !h_rx_pop1 && !dst_taken[dsel[1:0]] && dst_ok(dsel)) begin
+        dst_taken[dsel[1:0]] = 1'b1;
+        b_rx_pop1 = 1'b1;
+        do_dst(dsel, rx_head1);
+      end
+    end
+    if (br_en[2] && route2[7]) begin
+      dsel = route2[2:0];
+      if ((rx_count2 != 5'd0) && !h_rx_pop2 && !dst_taken[dsel[1:0]] && dst_ok(dsel)) begin
+        dst_taken[dsel[1:0]] = 1'b1;
+        b_rx_pop2 = 1'b1;
+        do_dst(dsel, rx_head2);
+      end
+    end
+    if (br_en[3] && route3[7]) begin
+      dsel = route3[2:0];
+      if ((htx_count != 5'd0) && !dst_taken[dsel[1:0]] && dst_ok(dsel)) begin
+        dst_taken[dsel[1:0]] = 1'b1;
+        b_htx_pop = 1'b1;
+        do_dst(dsel, htx_mem[htx_rd]);
+      end
+    end
+  end
+
+  assign bridge_active = (b_tx_push0 | b_tx_push1 | b_tx_push2 |
+                          b_rx_pop0 | b_rx_pop1 | b_rx_pop2 |
+                          b_htx_pop | b_hrx_push);
+
+  // ------------------------------------------------------- pin resolution
+  reg [7:0]  uio_out_r, uio_oe_r, uo_out_r;
+  reg        drv_any, drv_lvl_sel, drv_low;
+  reg        slot_hit, hit_lvl;
+  integer    vp, e;
+
+  always @* begin
+    raw              = 19'd0;
+    uio_out_r        = 8'd0;
+    uio_oe_r         = 8'd0;
+    uo_out_r         = 8'd0;
+    pin_conflict_next = 1'b0;
+
+    for (vp = 0; vp < 19; vp = vp + 1) begin
+      drv_any     = 1'b0;
+      drv_lvl_sel = 1'b0;
+      drv_low     = 1'b0;
+
+      for (e = 0; e < 3; e = e + 1) begin
+        slot_hit = 1'b0;
+        hit_lvl  = 1'b0;
+        if (e == 0) begin
+          if      ((om0_d == vp) && d_oe0) begin slot_hit = 1'b1; hit_lvl = d_lvl0; end
+          else if ((om0_c == vp) && c_oe0) begin slot_hit = 1'b1; hit_lvl = c_lvl0; end
+          else if ((om0_a == vp) && a_oe0) begin slot_hit = 1'b1; hit_lvl = a_lvl0; end
+        end else if (e == 1) begin
+          if      ((om1_d == vp) && d_oe1) begin slot_hit = 1'b1; hit_lvl = d_lvl1; end
+          else if ((om1_c == vp) && c_oe1) begin slot_hit = 1'b1; hit_lvl = c_lvl1; end
+          else if ((om1_a == vp) && a_oe1) begin slot_hit = 1'b1; hit_lvl = a_lvl1; end
+        end else begin
+          if      ((om2_d == vp) && d_oe2) begin slot_hit = 1'b1; hit_lvl = d_lvl2; end
+          else if ((om2_c == vp) && c_oe2) begin slot_hit = 1'b1; hit_lvl = c_lvl2; end
+          else if ((om2_a == vp) && a_oe2) begin slot_hit = 1'b1; hit_lvl = a_lvl2; end
+        end
+
+        if (slot_hit) begin
+          if (!drv_any) begin
+            drv_lvl_sel = hit_lvl;
+            drv_any     = 1'b1;
+          end else begin
+            pin_conflict_next = 1'b1;
+          end
+          if (!hit_lvl) drv_low = 1'b1;
+        end
+      end
+
+      if (vp < 5) begin
+        if (drv_any) pin_conflict_next = 1'b1;
+        raw[vp] = ui_in[vp+3];
+      end else if (vp < 13) begin
+        if (pin_class[vp]) begin
+          if (drv_low) begin
+            raw[vp]          = 1'b0;
+            uio_out_r[vp-5]  = 1'b0;
+            uio_oe_r[vp-5]   = 1'b1;
+          end else begin
+            raw[vp]          = uio_in[vp-5];
+            uio_out_r[vp-5]  = 1'b0;
+            uio_oe_r[vp-5]   = 1'b0;
+          end
+        end else begin
+          if (drv_any) begin
+            raw[vp]          = drv_lvl_sel;
+            uio_out_r[vp-5]  = drv_lvl_sel;
+            uio_oe_r[vp-5]   = 1'b1;
+          end else begin
+            raw[vp]          = uio_in[vp-5];
+            uio_out_r[vp-5]  = 1'b0;
+            uio_oe_r[vp-5]   = 1'b0;
+          end
+        end
+      end else begin
+        if (pin_class[vp]) begin
+          if (drv_low) begin
+            raw[vp]         = 1'b0;
+            uo_out_r[vp-11] = 1'b0;
+          end else begin
+            raw[vp]         = 1'b1;
+            uo_out_r[vp-11] = 1'b1;
+          end
+        end else begin
+          if (drv_any) begin
+            raw[vp]         = drv_lvl_sel;
+            uo_out_r[vp-11] = drv_lvl_sel;
+          end else begin
+            raw[vp]         = 1'b0;
+            uo_out_r[vp-11] = 1'b0;
+          end
+        end
+      end
+    end
+
+    uo_out_r[0] = host_miso;
+    uo_out_r[1] = host_irq;
+  end
+
+  assign uio_out = uio_out_r;
+  assign uio_oe  = uio_oe_r;
+  assign uo_out  = uo_out_r;
+
+endmodule
+
+`default_nettype wire

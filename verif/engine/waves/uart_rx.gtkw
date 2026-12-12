@@ -1,0 +1,44 @@
+[*]
+[*] GTKWave save file — UART RX (programs/uart_rx.asm, test_uart_rx_matches_golden)
+[*] Check: each frame's start edge, 8 sampled bits, stop bit; isr[7:0] shows the byte.
+[*]
+[dumpfile] "tb_engine.fst"
+[timestart] 0
+[treeopen] tb_engine.
+[treeopen] tb_engine.dut.
+[sst_expanded] 1
+@200
+-Clock and reset
+@28
+tb_engine.clk
+tb_engine.rst_n
+@200
+-Stimulus and synchronizer
+@22
+tb_engine.raw[18:0]
+tb_engine.sync[18:0]
+tb_engine.dut.din_map[4:0]
+@200
+-Engine control
+@22
+tb_engine.dut.state[3:0]
+tb_engine.dut.pc[7:0]
+tb_engine.dut.instr[31:0]
+@28
+tb_engine.running
+@200
+-Receive datapath
+@22
+tb_engine.dut.isr[31:0]
+tb_engine.dut.bit_cnt[5:0]
+tb_engine.dut.bit_dly[15:0]
+tb_engine.dut.rx_count[4:0]
+tb_engine.dut.rx_head[7:0]
+@200
+-Sticky flags
+@28
+tb_engine.sticky_timeout
+tb_engine.sticky_rxovr
+tb_engine.sticky_config
+[pattern_trace] 1
+[pattern_trace] 0

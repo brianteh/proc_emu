@@ -1,0 +1,41 @@
+`default_nettype none
+`timescale 1ns / 1ps
+
+/*
+ * tb_top.v — unit bench for the chip top (pe_top): host SPI, register
+ * file, three engines, host FIFOs and bridge. The cocotb driver owns
+ * ui_in/uio_in and samples uo_out/uio_out/uio_oe.
+ */
+
+module tb_top ();
+
+  reg clk = 1'b0;
+  reg rst_n = 1'b0;
+  always #5 clk = ~clk;
+
+  reg  [7:0] ui_in  = 8'd0;
+  reg  [7:0] uio_in = 8'd0;
+
+  wire [7:0] uo_out;
+  wire [7:0] uio_out;
+  wire [7:0] uio_oe;
+
+  pe_top dut (
+      .ui_in   (ui_in),
+      .uo_out  (uo_out),
+      .uio_in  (uio_in),
+      .uio_out (uio_out),
+      .uio_oe  (uio_oe),
+      .ena     (1'b1),
+      .clk     (clk),
+      .rst_n   (rst_n)
+  );
+
+  initial begin
+    $dumpfile("tb_top.fst");
+    $dumpvars(0, tb_top);
+  end
+
+endmodule
+
+`default_nettype wire
