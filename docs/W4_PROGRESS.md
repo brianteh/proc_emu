@@ -75,10 +75,11 @@ completes:
 |---|---|
 | Synthesis/area | 712,741 µm², 58.99% of core |
 | Global placement / CTS | pass |
-| Setup/hold at 16.667 ns | TBD (after routing) |
-| Detailed routing / DRC | DRT started; container EOF at 43k→30k violations; rerun in progress |
+| Setup/hold at 16.667 ns | pass: WNS **+1.2463 ns** (nom_slow_1p08V_125C), hold **+0.0494 ns** (nom_fast_1p32V_m40C), 0 violations |
+| Detailed routing | **0 DRC violations** after convergence (43k → 0) |
+| Signoff DRC (Magic) | in progress with the correct IHP deck; see F41 |
 | LVS | TBD |
-| GDS | TBD |
+| GDS | streamed (57/58); final packaging TBD |
 
 ## Gate-level and precheck (after the harden)
 
@@ -162,6 +163,54 @@ completes:
   progress. **Criticality: OPEN** — the 43k initial DRT violations are the
   remaining routing risk; if they do not converge, the 2-engine 40-word/
   FIFO-8 variant (~45.7%) is the next density step.
+- **F40 resolution — the DRT run converged, the container died for another
+  reason.** The rerun drove detailed routing from 43k violations to **0**
+  and completed RCX, post-PnR STA (setup +1.2463 ns, hold +0.0494 ns, zero
+  violations) and GDS streamout. The `unexpected EOF` was not a router
+  limit; it was the Docker Desktop VM disappearing (F42). Routing is
+  therefore no longer an open risk at 58.99%.
+- **F41 — `--dockerized` silently dropped `--pdk`, so the DRC gate ran
+  sky130 tools on the IHP layout.** LibreLane forwards to the container
+  only the arguments that follow `--dockerized`
+  (`__main__.py: argv = sys.argv[index("--dockerized") + 1:]`). The resume
+  command passed `--pdk-root ... --pdk ihp-sg13cmos5l` *before*
+  `--dockerized`, so the container run fell back to the sky130A default:
+  its `resolved.json` listed sky130 paths, `TECH_LEF` was
+  `sky130_fd_sc_hd__nom.tlef`, and Magic read the IHP GDS with the sky130
+  deck ("Cell sg13cmos5l_buf_1 couldn't be read", 70+ minutes of CPU, and
+  then a meaningless `COUNT: 0`). `tt_tool`'s own `--harden` command is
+  correct because it places `--pdk` after `--dockerized`. The fix is
+  argument order, verified by a containerized probe resolving
+  `STD_CELL_LIBRARY: sg13cmos5l_stdcell`. **Criticality: HIGH
+  reproducibility** — every "DRC hung" observation before this point was
+  this bug, not design size; the resume path in `run_harden.sh` now keeps
+  the PDK flag after `--dockerized` and explains why.
+- **F42 — the Docker Desktop VM disappears mid-run; host standby and WSL
+  memory overcommit.** Two runs died with `error waiting for container:
+  unexpected EOF` (14:26 during DRT, 18:15 during Magic DRC). The Windows
+  event log shows the host entering sleep roughly every 30 minutes
+  (Kernel-Power 42/107 at 13:02, 13:32, 14:14, 16:14, 16:44, 17:27,
+  17:57), the VM's `init.log` stops at the same instant as the EOF, and
+  the host has 15.7 GB total with a 7.6 GB Docker VM plus a 7.8 GB kali
+  VM. Fixes: `powercfg /change standby-timeout-ac 0` (and hibernate),
+  `/mnt/c/Users/USER/.wslconfig` capping the general WSL VMs at 4 GB, and
+  disabling Docker Desktop's resource saver, which was logged doing
+  `fstrim` + `drop_caches` immediately before a VM stop.
+  **Criticality: HIGH environment** — nothing in the design caused the
+  EOFs, and `docker top` showing `TIME` climbing is the reliable way to
+  tell a working step from a dead one.
+- **F43 — resuming a harden needs a second entry point.** `tt_tool.py
+  --harden` runs `shutil.rmtree("runs/wokwi")` and passes
+  `--force-run-dir`, so an interrupted run could not be continued and
+  every retry repaid the full ~1.5 h PnR. `run_harden.sh` now supports
+  `HARDEN_RESUME=1` (with `HARDEN_FROM`, default `Magic.DRC`): it
+  regenerates the user config, removes the one incomplete step directory,
+  and calls LibreLane directly, which loads each finished step from its
+  `state_out.json` and restarts at Magic DRC in ~1 minute. The resume
+  guard checks for a finished step, not for `resolved.json`, because that
+  file is rewritten on every start. **Criticality: MEDIUM process** —
+  resume turned a 4-hour retry loop into a 1-minute restart while the
+  DRC/LVS issues were being fixed.
 
 ## Deferred (no board)
 
