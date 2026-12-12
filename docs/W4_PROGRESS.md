@@ -9,6 +9,49 @@
 > **Supported envelope of the current 2-engine / 64-word flop / FIFO-8
 > configuration:** see `docs/LIMITATIONS.md`.
 
+## Status snapshot — 2026-12-12 19:15 (harden in progress)
+
+**Design of record:** 2 engine slices, 64 × 32-bit flop program stores,
+8-byte engine/host FIFOs, host SPI + 4-entry byte bridge, 60 MHz target,
+8×4 IHP tile. Engine 2 is tied off (`docs/LIMITATIONS.md`).
+
+| Item | State |
+|---|---|
+| RTL freeze | done; top suite **5/5 on Icarus and Verilator** |
+| Synthesis | **712,741 µm² = 58.99%** of the 1,208,170 µm² core |
+| Global placement / CTS | pass |
+| Detailed routing | **0 violations** (converged from 43k) |
+| RCX / post-PnR STA | pass: setup WNS **+1.2463 ns** (nom_slow_1p08V_125C), hold WNS **+0.0494 ns** (nom_fast_1p32V_m40C), 0 setup/0 hold violations |
+| GDS streamout (Magic/KLayout) | complete; IR drop 0.02% |
+| Signoff Magic DRC | **running now** with the correct IHP deck (stage 62) |
+| Magic SPICE extraction / Netgen LVS | queued behind DRC |
+| Final packaging + metrics | queued behind LVS |
+| Gate-level sim (`run_gl_test.sh`) | pending the final netlist |
+| Precheck (`run_precheck.sh`) | pending the packaged GDS |
+| Push of W4 commits to `mine` | pending |
+
+Two failures earlier in the day were environmental, not design:
+
+1. The Docker Desktop VM disappeared twice (`unexpected EOF`) because the
+   host entered standby about every 30 minutes and the two WSL VMs
+   overcommitted 15.7 GB of RAM (F42).
+2. The resumed DRC ran sky130 tools on the IHP layout for over an hour
+   because `--pdk` was placed before `--dockerized`, which LibreLane does
+   not forward into the container (F41).
+
+Both are fixed (standby/hibernate off, `.wslconfig` memory cap, resource
+saver off, PDK flag after `--dockerized`), and the harden can now be
+resumed from stage 62 in about a minute with `HARDEN_RESUME=1` (F43)
+instead of repeating PnR.
+
+**To check progress without logs:** confirm the Magic process is still
+consuming CPU, not just idle:
+
+```bash
+C=$(docker ps -q | head -1)
+docker top $C -o pid,time,pcpu   # TIME must grow; 0 %CPU with frozen TIME is a hang
+```
+
 ## Decision revised with measurements: flop store vs SRAM
 
 Week 1 chose the IHP `RM_IHPSG13_1P_256x32` SRAM macro per engine because
