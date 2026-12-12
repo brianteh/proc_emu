@@ -580,3 +580,53 @@ async def test_spi_master_rdy_keeps_mode0(dut):
     assert peer.rx == sent, f"peer received {[hex(v) for v in peer.rx]}"
     assert list(model.rx) == [0x11, 0x22], (
         f"engine received {[hex(v) for v in model.rx]}")
+
+# --------------------------------------------------------------------------
+# SPI slave (engine as the receiver) — the missing role
+#
+# The engine waits on the external master's SCLK edges and samples MOSI one
+# bit at a time. This is a real mode-0 slave receiver: CS-framed, MSB first.
+# --------------------------------------------------------------------------
+
+@cocotb.test()
+async def test_spi_slave_cosim(dut):
+    """Mode-0 slave: a behavioural master clocks two bytes in; the engine
+    queues them, cycle-exact against golden.py."""
+    dut._log.info("spi_slave co-sim start")
+    BP = 16
+    words, cfg, model = await load_and_start(dut, "spi_slave", BP)
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+
+    din = cfg["map"]["DIN"]      # MOSI
+    cin = cfg["map"]["CIN"]      # SCLK
+    ain = cfg["map"]["AIN"]      # CS
+
+    await engine_start(dut, model)
+    sim = CoSim(dut, world, model)
+
+    HALF = 10                    # cycles per SCLK half period
+
+    async def frame(byte):
+        # CS low, settle, then 8 bits MSB first, then CS high
+        for _ in range(HALF):
+            await sim.step(ext=0)
+        for k in range(7, -1, -1):
+            mosi = (byte >> k) & 1
+            lo = (mosi << din) | (0 << cin) | (0 << ain)
+            hi = lo | (1 << cin)
+            for _ in range(HALF):
+                await sim.step(ext=lo)
+            for _ in range(HALF):
+                await sim.step(ext=hi)
+        for _ in range(2 * HALF):
+            await sim.step(ext=(1 << ain))
+
+    sent = [0xA5, 0x3C]
+    for b in sent:
+        await frame(b)
+
+    assert list(model.rx) == sent, (
+        f"engine received {[hex(v) for v in model.rx]}, sent "
+        f"{[hex(v) for v in sent]}")
+    assert int(dut.rx_count.value) == len(sent)

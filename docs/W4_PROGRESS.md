@@ -417,8 +417,9 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   ~1 MB/s SPI at `BIT_PERIOD = 6`), so E1's TX FIFO stays empty and
   `POP_TX` waits; CS is deasserted between frames, which is legal. The two
   real constraints: **device B must be the SPI slave** (the shipped program
-  is an SPI master; an `spi_slave` program does not exist, and the
-  sequencer limits a slave to a few MHz), and the **reverse direction**
+  is an SPI master; an `spi_slave` program did not exist at the time of
+  this finding — it now does, `programs/spi_slave.asm`, see F73; the
+  sequencer still limits a slave to a few MHz), and the **reverse direction**
   (`ROUTE1 = 0x80`) needs a duplex `uart` program plus flow control because
   SPI outruns UART ~90×. Engine 2 is not involved. **Criticality: USAGE
   GUIDANCE, recorded.**
@@ -450,8 +451,8 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   synchronous 5-bit MSB-first, A82 asynchronous 8N2, E5 externally clocked
   at a mismatched rate) are co-simulated cycle-exact against `golden.py`
   with no model change, and six translation paths run through the real
-  bridge. Engine suite 24/24 (four flow-matrix, two ready-line, two
-  stock-protocol), top suite 14/14 (sync→async, async→sync
+  bridge. Engine suite 25/25 (four flow-matrix, two ready-line, two
+  stock-protocol, one SPI-slave), top suite 15/15 (sync→async, async→sync
   including a rate-mismatched pair, async→async, and sync→sync at a
   mismatched rate). The five findings (ISR has no clear; the bit-banged
   receiver needs `BIT_PERIOD` ≈ 16; the bridge drops under a sustained
@@ -580,6 +581,20 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   cooperation or rate matching. Referenced from README,
   `FLOW_CONTROL_STAGES.md` and `LIMITATIONS.md`.
   **Criticality: USAGE GUIDANCE, recorded.**
+- **F73 — an SPI slave now exists and is verified end to end.**
+  `programs/spi_slave.asm` is a mode-0, CS-framed, receive-only slave: it
+  waits for CS low, then for each of eight `CLK_RISE` edges issues
+  `SHIFT_IN ., 1` (sample MOSI), pushes the byte and waits for CS high.
+  `test_spi_slave_cosim` drives two bytes from a behavioural master and is
+  cycle-exact against `golden.py`; `test_translate_spi_slave_to_uart`
+  clocks `0xA5 0x3C` in with an external master and the UART transmits
+  exactly those bytes through the bridge. Envelope: each edge costs ~3–4
+  cycles of synchroniser + `WAIT_COND` latency, so 1 MHz SCLK has wide
+  margin and a few MHz is the ceiling. MISO is not driven (receive-only),
+  and a slave cannot pace its master, so this path has no flow control.
+  Engine suite 25/25, top suite 15/15. Corrects the earlier "no spi_slave
+  program" statement in F54 / LIMITATIONS.
+  **Criticality: MISSING ROLE CLOSED, verified.**
 
 ## Deferred (no board)
 

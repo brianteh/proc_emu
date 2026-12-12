@@ -37,7 +37,7 @@ bytes from engine 0's RX FIFO to engine 1's TX FIFO.
 
 | | Device A = SPI slave | Device A = SPI master |
 |---|---|---|
-| Chip role | SPI master | SPI **slave** (no program shipped) |
+| Chip role | SPI master | SPI **slave** — `programs/spi_slave.asm` (receive-only, mode 0) |
 | Who sets SCLK | **the chip** | device A |
 | Can the chip pace A? | **yes** | **no** — A owns the clock |
 | Flow control | pacing or ready line | only A's firmware (ready/IRQ pin, bounded bursts) or rate matching |

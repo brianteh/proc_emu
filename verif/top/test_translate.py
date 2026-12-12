@@ -470,3 +470,53 @@ async def test_flow_spi_to_uart_ready(dut):
     assert len(frames) >= n, f"only {len(frames)} of {n} frames crossed"
     assert frames[:n] == [0xFF] * n, (
         f"decoded {[hex(f) for f in frames[:n]]}")
+
+@cocotb.test()
+async def test_translate_spi_slave_to_uart(dut):
+    """SPI mode-0 SLAVE on engine 0 (external master clocks bytes in) ->
+    bridge -> UART 8N1 on engine 1."""
+    dut._log.info("SPI slave -> UART")
+    sim = await bring_up(dut)
+    idle = 1 << RX_VP
+
+    await load_engine(sim, 0, "spi_slave", bp=16, ext_in=idle)
+    await load_engine(sim, 1, "uart_tx", bp=16, ext_in=idle,
+                      maps={"DATA": 8, "CLK": 31, "AUX": 31, "DIN": 31,
+                            "CIN": 31, "AIN": 31})
+    await spi_xfer(sim, 0x08, 0x81, ext_in=idle)     # ROUTE0 -> dest 1
+    await spi_xfer(sim, 0x07, 0x01, ext_in=idle)     # bridge source 0 on
+
+    await start_engine(sim, 0, ext_in=idle)
+    await start_engine(sim, 1, ext_in=idle)
+
+    MOSI_VP, SCLK_VP, CS_VP = 3, 4, 2
+    HALF = 10
+
+    async def frame(byte):
+        # CS low, settle, 8 bits MSB first, then CS high
+        for _ in range(HALF):
+            await sim.step(ext_in=0)
+        for k in range(7, -1, -1):
+            mosi = (byte >> k) & 1
+            lo = (mosi << MOSI_VP)
+            hi = lo | (1 << SCLK_VP)
+            for _ in range(HALF):
+                await sim.step(ext_in=lo)
+            for _ in range(HALF):
+                await sim.step(ext_in=hi)
+        cs_high = 1 << CS_VP
+        for _ in range(2 * HALF):
+            await sim.step(ext_in=cs_high)
+
+    sent = [0xA5, 0x3C]
+    for b in sent:
+        await frame(b)
+    for _ in range(20 * 16):
+        await sim.step(ext_in=idle)
+
+    frames = decode_uart(sim.uart_log, 16)
+    dut._log.info("spi-slave frames=%d %s", len(frames),
+                  [hex(f) for f in frames[:4]])
+    assert frames[:len(sent)] == sent, (
+        f"UART decoded {[hex(f) for f in frames[:4]]}, sent "
+        f"{[hex(b) for b in sent]}")

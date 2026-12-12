@@ -272,10 +272,15 @@ only when data arrives and CS is deasserted between them. Gaps are correct.
 
 Constraints and the reverse case:
 
-- **Device B must be the SPI slave.** The shipped program is an SPI *master*
-  (it drives SCLK/CS). If B must be the master clocking bytes out of us,
-  an `spi_slave` program is required and does not exist; the engine is a
-  sequencer, so a slave at a few MHz is realistic and 10–25 MHz is not.
+- **Device B must be the SPI slave.** The shipped `spi_master` drives
+  SCLK/CS. If B must be the master clocking bytes out of us, use
+  `programs/spi_slave.asm` — a mode-0, CS-framed, **receive-only** slave
+  that samples MOSI on each external `CLK_RISE` (`SHIFT_IN ., 1`). It is
+  verified at the engine level and end to end into the UART bridge. The
+  envelope is a few MHz: each edge costs ~3–4 cycles of synchroniser +
+  `WAIT_COND` latency, so 1 MHz SCLK has wide margin and 10–25 MHz does
+  not. MISO is not driven in that program, and a slave cannot pace the
+  master (see `docs/TRANSLATION_TOPOLOGY.md`).
 - **B → A is the hard direction.** `ROUTE1 = 0x80` (E1.RX → E0.TX) works, but
   E0 must run a duplex `uart` program (the shipped `uart_rx` only receives),
   and SPI outruns UART ~90×, so this path *does* need flow control or
