@@ -449,8 +449,9 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
 - **F57–F61 — made-up protocol suite.** Four invented protocols (S5
   synchronous 5-bit MSB-first, A82 asynchronous 8N2, E5 externally clocked
   at a mismatched rate) are co-simulated cycle-exact against `golden.py`
-  with no model change, and three translation paths run through the real
-  bridge. Engine suite 14/14, top suite 9/9. Details, per-test results and
+  with no model change, and six translation paths run through the real
+  bridge. Engine suite 14/14, top suite 11/11 (sync→async, async→sync
+  including a rate-mismatched pair, async→async, and sync→sync at a
   the five findings (ISR has no clear; the bit-banged receiver needs
   `BIT_PERIOD` ≈ 16; the bridge absorbed 8 of 40 at a sustained 6→16
   mismatch; translation must be bridge/host mediated; the reference model

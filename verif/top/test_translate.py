@@ -171,6 +171,76 @@ async def test_translate_async_to_async(dut):
         f"engine 0 transmitted {[hex(f) for f in frames]}")
 
 
+@cocotb.test()
+async def test_translate_async_to_sync(dut):
+    """A82 frame received by engine 0 -> bridge -> S5 sent by engine 1.
+
+    The two protocols also run at different bit periods (A82 16 cycles/bit,
+    S5 8), so this is an async->sync translation under a rate mismatch.
+    """
+    dut._log.info("translate A82 -> S5 (rate mismatch)")
+    sim = await bring_up(dut)
+    idle = 1 << RX_VP
+
+    await load_engine(sim, 0, "madeup_async8n2_rx", bp=16, ext_in=idle,
+                      maps=s5_maps(31, din=RX_VP))
+    await load_engine(sim, 1, "madeup_sync5", bp=8, ext_in=idle,
+                      maps=s5_maps(8))
+
+    await spi_xfer(sim, 0x08, 0x81, ext_in=idle)     # ROUTE0 -> dest 1
+    await spi_xfer(sim, 0x07, 0x01, ext_in=idle)     # bridge source 0 on
+
+    await start_engine(sim, 0, ext_in=idle)
+    await start_engine(sim, 1, ext_in=idle)
+
+    peer = S5Slave([0xE0])
+    wave = [1] * (4 * 16) + async8n2_wave(0x5A, 16) + [1] * (6 * 16)
+    for lvl in wave:
+        mosi, clk, cs = s5_observe(sim, 8)
+        peer.tick(mosi, clk, cs)
+        await sim.step(ext_in=(lvl << RX_VP))
+    for _ in range(40 * 8):
+        mosi, clk, cs = s5_observe(sim, 8)
+        peer.tick(mosi, clk, cs)
+        await sim.step(ext_in=idle)
+
+    assert peer.rx == [0x5A >> 3], (
+        f"sink S5 received {[hex(v) for v in peer.rx]}, expected "
+        f"{0x5A >> 3:#x}")
+    assert peer.frames == 1 and peer.clocks == 5, (
+        f"sink saw {peer.frames} frames / {peer.clocks} clocks")
+
+
+@cocotb.test()
+async def test_translate_sync_to_async_rate_mismatch(dut):
+    """S5 at 6 cycles/bit -> bridge -> A82 at 16 cycles/bit, one frame.
+
+    The producer is 2.7x faster than the consumer here; a single frame is
+    still absorbed by the FIFOs and arrives intact.
+    """
+    dut._log.info("translate S5 -> A82 (rate mismatch)")
+    sim = await bring_up(dut)
+    idle = 1 << RX_VP
+
+    await load_engine(sim, 0, "madeup_sync5", bp=6, ext_in=idle,
+                      maps=s5_maps(5))
+    await load_engine(sim, 1, "madeup_async8n2_tx", bp=16, ext_in=idle,
+                      maps=a82_maps(8))
+    await spi_xfer(sim, 0x08, 0x81, ext_in=idle)     # ROUTE0 -> dest 1
+    await spi_xfer(sim, 0x07, 0x01, ext_in=idle)     # bridge source 0 on
+    await spi_xfer(sim, 0x19, 0xA5, ext_in=idle)     # engine 0 TX word
+    await start_engine(sim, 1, ext_in=idle)
+
+    peer = S5Slave([0xE0])                           # -> frame 0x1C
+    await run_s5(sim, peer, 5, [0xA5], cycles=80 * 8)
+
+    assert peer.rx == [0xA5 >> 3], (
+        f"engine 0 sent {[hex(v) for v in peer.rx]}")
+    frames = decode_async8n2(sim.uart_log, 16)
+    assert frames[:1] == [0xE0 >> 3], (
+        f"engine 1 transmitted {[hex(f) for f in frames]}")
+
+
 async def _s5_pair(sim, bp0, bp1, words, idle):
     await load_engine(sim, 0, "madeup_sync5", bp=bp0, ext_in=idle,
                       maps=s5_maps(5))

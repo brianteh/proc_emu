@@ -40,10 +40,16 @@ Two engines, invented protocols on both sides, host used only as the loader:
 |---|---|---|
 | `test_translate_sync_to_async` | S5 received by engine 0 → bridge → A82 sent by engine 1 | PASS: engine 0 received `0x16`, engine 1 transmitted `0x16` |
 | `test_translate_async_to_async` | A82 received by engine 1 → bridge → A82 sent by engine 0 | PASS: `0x5A` through both hops |
+| `test_translate_async_to_sync` | A82 received by engine 0 (16 cycles/bit) → bridge → S5 sent by engine 1 (8 cycles/bit) | PASS: `0x5A` received, sink sent `0x0B`, 1 CS frame / 5 SCLK rises |
+| `test_translate_sync_to_async_rate_mismatch` | S5 at 6 cycles/bit → bridge → A82 at 16 cycles/bit, one frame | PASS: `0x1C` transmitted |
 | `test_translate_sync_to_sync_matched_burst` | S5 @ 6 cycles/bit → S5 @ 16 cycles/bit, one frame | PASS: 1 CS frame, 5 SCLK rises delivered |
 | `test_translate_sync_to_sync_rate_mismatch_drops` | the same, 40 words | PASS: **8 of 40 delivered**, the rest dropped |
 
-Suite: **9/9** (`test_top` + `test_translate`).
+So all four class combinations are exercised: sync→async, async→sync,
+async→async, and sync→sync (with an identified rate mismatch), each with at
+least one rate-mismatched variant.
+
+Suite: **11/11** (`test_top` + `test_translate`).
 
 ## Findings
 
