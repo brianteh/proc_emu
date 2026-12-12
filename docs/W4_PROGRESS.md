@@ -18,17 +18,20 @@ flop arm on the strength of the yosys probe (819,194 µm² = 68% of the
 | yosys probe, 64-word flop top | 819,194 µm² | 67.8% |
 | TT-flow synthesis, 64-word flop top | **1,226,966 µm²** | **101.556%** |
 | TT-flow synthesis, 40-word flop top | **984,226 µm²** | **81.46%** |
+| Estimate, 36-word flop top | ~943,800 µm² | ~78.1% |
 | Estimate, SRAM core + 3 macros | ~500,000 µm² | ~41% |
 
 The 64-word harden failed at Stage 28 (Global Placement, `GPL-0301`):
 the standard cells are 18,796 µm² larger than the core. **64 words cannot
-fit the 8×4 tile.** The retry uses a **40-word flop store**: every actual
-program is ≤35 words (I²C is the largest at 35), which preserves the
-three-engine architecture, packet chaining, and the verified RTL. The top
-loader now writes the actual `.bin` word count (the `.hex` pads I²C to
-48 words). The SRAM arm remains the fallback if 40 words still fails
-placement/routing; F27 in `docs/W3_PROGRESS.md` records the fetch/chain
-redesign it would need.
+fit the 8×4 tile.** The 40-word retry synthesises at 984,226 µm² (81.46%)
+but the placer leaves one instance unplaced (`GRT-0010`) at every target
+(80/82/85), i.e. it is at the free-area/congestion limit. The current retry
+uses a **36-word flop store** (~78.1%): every actual program is ≤35 words
+(I²C is the largest at 35), so the three-engine architecture, packet
+chaining, and verified RTL are preserved. The top loader writes the actual
+`.bin` word count (the `.hex` pads I²C to 48). The SRAM arm remains the
+fallback if 36 words still fails placement/routing; F27 in
+`docs/W3_PROGRESS.md` records the fetch/chain redesign it would need.
 
 ## What landed
 
@@ -53,7 +56,7 @@ redesign it would need.
 - `sync_wsl.sh`: preserves the generated `src/user_config.json` and
   `src/config_merged.json` across `--delete`.
 
-## Harden of record — 40-word retry
+## Harden of record — 36-word retry
 
 The harden is the LibreLane classic flow at 60 MHz on the 8×4 tile:
 synthesis → floorplan/macro placement (none) → placement → CTS → routing →
@@ -107,20 +110,18 @@ completes:
   and global placement failed with `GPL-0301`. The probe is fine for
   relative deltas, not for fit decisions. **Criticality: HIGH for
   signoff** — the harden, not the probe, decides whether the design
-  fits. The response is the 40-word flop store (~87.7%) and, if that
-  still fails, the SRAM arm.
-- **F37 — placement target below actual utilization.** With the 40-word
-  store the flow synthesizes 984,226 µm² (81.46% of core), but
-  `PL_TARGET_DENSITY_PCT` was still 80. Global placement warned
-  `GPL-0302: target density 0.8000 is too low for the available free
-  area` and left one instance unplaced (`GRT-0010`). The target is a
-  placement density, not a hard cap, but it must be at least the actual
-  utilization. Raised to 85 for the retry. **Criticality: MEDIUM
-  flow-config** — the area was never the blocker for 40 words; the
-  target was.
+  fits. The response is a smaller flop store (36 words, ~78%) and, if
+  that still fails, the SRAM arm.
+- **F37 — the 40-word store is at the placer's free-area limit.**
+  With 40 words the flow synthesizes 984,226 µm² (81.46% of core) but
+  leaves one instance unplaced (`GRT-0010`) at targets 80, 82 and 85;
+  at 80 it also warns `GPL-0302`. This is placement/congestion, not a
+  >100% area failure. The next retry is 36 words (~78.1%), still above
+  the 35-word I²C program. **Criticality: HIGH flow-fit** — the usable
+  flop capacity of this tile is ~36 words, not 64.
 - **F36 — `.hex` padding vs the store depth.** The assembler pads the
   `$readmemh` image to a 16-word boundary, so the 35-word I²C program
-  becomes 48 words; a 40-word store loaded from `.hex` would write out
+  becomes 48 words; a 36-word store loaded from `.hex` would write out
   of range. The top loader now reads the `.bin` actual word count. The
   engine unit bench keeps the padded `.hex` because its store is 64
   words. **Criticality: MEDIUM tooling** — the host loader contract is

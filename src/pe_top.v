@@ -58,7 +58,7 @@ module pe_top (
     input  wire       rst_n
 );
 
-  localparam PROG_DEPTH = 40;
+  localparam PROG_DEPTH = 36;
   localparam FIFO_DEPTH = 16;
   localparam HOST_DEPTH = 16;
 
