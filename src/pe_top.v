@@ -58,9 +58,9 @@ module pe_top (
     input  wire       rst_n
 );
 
-  localparam PROG_DEPTH = 36;
-  localparam FIFO_DEPTH = 16;
-  localparam HOST_DEPTH = 16;
+  localparam PROG_DEPTH = 40;
+  localparam FIFO_DEPTH = 8;
+  localparam HOST_DEPTH = 8;
 
   wire _unused = &{ena, 1'b0};
 
@@ -363,10 +363,10 @@ module pe_top (
                          (htx_count != 5'd0), host_irq};
         4'h4: h_rdata = (hrx_count != 5'd0) ? {24'd0, hrx_mem[hrx_rd]}
                                             : 32'd0;
-        4'h5: h_rdata = {26'd0, htx_count, (htx_count == 5'd16)};
+        4'h5: h_rdata = {26'd0, htx_count, (htx_count == 5'd8)};
         4'h6: h_rdata = {16'd0,
                          (hrx_count != 5'd0) ? hrx_mem[hrx_rd] : 8'd0,
-                         2'd0, hrx_count, (hrx_count == 5'd16)};
+                         2'd0, hrx_count, (hrx_count == 5'd8)};
         4'h7: h_rdata = {28'd0, br_en};
         4'h8: h_rdata = {24'd0, route0};
         4'h9: h_rdata = {24'd0, route1};
@@ -447,24 +447,24 @@ module pe_top (
       htx_wr <= 4'd0; htx_rd <= 4'd0; htx_count <= 5'd0;
       hrx_wr <= 4'd0; hrx_rd <= 4'd0; hrx_count <= 5'd0;
     end else begin
-      if (h_htx_push && (htx_count != 5'd16)) begin
+      if (h_htx_push && (htx_count != 5'd8)) begin
         htx_mem[htx_wr] <= h_wdata[7:0];
         htx_wr <= htx_wr + 4'd1;
       end
       if (b_htx_pop && (htx_count != 5'd0))
         htx_rd <= htx_rd + 4'd1;
       htx_count <= htx_count
-                   + ((h_htx_push && (htx_count != 5'd16)) ? 5'd1 : 5'd0)
+                   + ((h_htx_push && (htx_count != 5'd8)) ? 5'd1 : 5'd0)
                    - ((b_htx_pop && (htx_count != 5'd0))   ? 5'd1 : 5'd0);
 
-      if (b_hrx_push && (hrx_count != 5'd16)) begin
+      if (b_hrx_push && (hrx_count != 5'd8)) begin
         hrx_mem[hrx_wr] <= b_hrx_byte;
         hrx_wr <= hrx_wr + 4'd1;
       end
       if (h_hrx_pop && (hrx_count != 5'd0))
         hrx_rd <= hrx_rd + 4'd1;
       hrx_count <= hrx_count
-                   + ((b_hrx_push && (hrx_count != 5'd16)) ? 5'd1 : 5'd0)
+                   + ((b_hrx_push && (hrx_count != 5'd8)) ? 5'd1 : 5'd0)
                    - ((h_hrx_pop && (hrx_count != 5'd0))   ? 5'd1 : 5'd0);
     end
   end
@@ -474,10 +474,10 @@ module pe_top (
     input [2:0] d;
     begin
       case (d)
-        3'd0: dst_ok = (tx_count0 != 5'd16) && !h_tx_push0;
-        3'd1: dst_ok = (tx_count1 != 5'd16) && !h_tx_push1;
-        3'd2: dst_ok = (tx_count2 != 5'd16) && !h_tx_push2;
-        default: dst_ok = (hrx_count != 5'd16);
+        3'd0: dst_ok = (tx_count0 != 5'd8) && !h_tx_push0;
+        3'd1: dst_ok = (tx_count1 != 5'd8) && !h_tx_push1;
+        3'd2: dst_ok = (tx_count2 != 5'd8) && !h_tx_push2;
+        default: dst_ok = (hrx_count != 5'd8);
       endcase
     end
   endfunction

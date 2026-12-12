@@ -18,19 +18,21 @@ flop arm on the strength of the yosys probe (819,194 µm² = 68% of the
 | yosys probe, 64-word flop top | 819,194 µm² | 67.8% |
 | TT-flow synthesis, 64-word flop top | **1,226,966 µm²** | **101.556%** |
 | TT-flow synthesis, 40-word flop top | **984,226 µm²** | **81.46%** |
-| Estimate, 36-word flop top | ~943,800 µm² | ~78.1% |
+| Estimate, 40-word + FIFO 8 | ~877,000 µm² | ~72.6% |
+| Estimate, 36-word + FIFO 8 | ~836,000 µm² | ~69.2% |
 | Estimate, SRAM core + 3 macros | ~500,000 µm² | ~41% |
 
 The 64-word harden failed at Stage 28 (Global Placement, `GPL-0301`):
 the standard cells are 18,796 µm² larger than the core. **64 words cannot
-fit the 8×4 tile.** The 40-word retry synthesises at 984,226 µm² (81.46%)
-but the placer leaves one instance unplaced (`GRT-0010`) at every target
-(80/82/85), i.e. it is at the free-area/congestion limit. The current retry
-uses a **36-word flop store** (~78.1%): every actual program is ≤35 words
-(I²C is the largest at 35), so the three-engine architecture, packet
-chaining, and verified RTL are preserved. The top loader writes the actual
-`.bin` word count (the `.hex` pads I²C to 48). The SRAM arm remains the
-fallback if 36 words still fails placement/routing; F27 in
+fit the 8×4 tile.** The 40-word store synthesises at 984,226 µm² (81.46%)
+but leaves one instance unplaced (`GRT-0010`) at targets 80/82/85. A
+36-word store (78.1%) passes global placement and CTS but fails post-CTS
+detailed placement (`DPL-0033`, 271 violations, 134 overlaps). The current
+retry keeps the **40-word store** and cuts the **FIFO depth 16 → 8**
+(engine and host), which removes ~1,024 flops (~107k µm²) and lands at an
+estimated **~72.6%** — with five words of program headroom (I²C is 35).
+The top loader writes the actual `.bin` word count (the `.hex` pads I²C to
+48). The SRAM arm remains the fallback if this still fails; F27 in
 `docs/W3_PROGRESS.md` records the fetch/chain redesign it would need.
 
 ## What landed
@@ -56,7 +58,7 @@ fallback if 36 words still fails placement/routing; F27 in
 - `sync_wsl.sh`: preserves the generated `src/user_config.json` and
   `src/config_merged.json` across `--delete`.
 
-## Harden of record — 36-word retry
+## Harden of record — 40-word + FIFO 8 retry
 
 The harden is the LibreLane classic flow at 60 MHz on the 8×4 tile:
 synthesis → floorplan/macro placement (none) → placement → CTS → routing →
@@ -110,18 +112,26 @@ completes:
   and global placement failed with `GPL-0301`. The probe is fine for
   relative deltas, not for fit decisions. **Criticality: HIGH for
   signoff** — the harden, not the probe, decides whether the design
-  fits. The response is a smaller flop store (36 words, ~78%) and, if
-  that still fails, the SRAM arm.
-- **F37 — the 40-word store is at the placer's free-area limit.**
-  With 40 words the flow synthesizes 984,226 µm² (81.46% of core) but
-  leaves one instance unplaced (`GRT-0010`) at targets 80, 82 and 85;
-  at 80 it also warns `GPL-0302`. This is placement/congestion, not a
-  >100% area failure. The next retry is 36 words (~78.1%), still above
-  the 35-word I²C program. **Criticality: HIGH flow-fit** — the usable
-  flop capacity of this tile is ~36 words, not 64.
+  fits. The response is a 40-word store with FIFO depth 8 (~72.6%) and,
+  if that still fails, a 36-word store or the SRAM arm.
+- **F37 — the flop top is at the 8×4 placement/congestion limit.**
+  The 40-word top (984,226 µm², 81.46%) leaves one instance unplaced
+  (`GRT-0010`) at targets 80, 82 and 85; at 80 it also warns `GPL-0302`.
+  The 36-word store (943,800 µm², 78.1%) passes global placement and CTS
+  but fails post-CTS detailed placement (`DPL-0033`) with 271 violations
+  and 134 overlaps; the clock has 6,428 fanout. **Criticality: HIGH
+  flow-fit** — the 8×4 flop top needs a real area cut, not just a
+  different density target.
+- **F38 — FIFO depth is the effective area lever.** Reducing the engine
+  and host FIFOs from 16 to 8 removes 1,024 flops (~107k µm²), bringing
+  the 40-word top to ~72.6%. The demos need at most three bytes buffered
+  (the SPI↔UART bridge), so depth 8 is sufficient; the engine unit tests
+  keep depth 16. **Criticality: MEDIUM architecture** — the W1 "depth 16
+  confirmed" decision is traded for ASIC fit; 8 is recorded as the
+  harden value.
 - **F36 — `.hex` padding vs the store depth.** The assembler pads the
   `$readmemh` image to a 16-word boundary, so the 35-word I²C program
-  becomes 48 words; a 36-word store loaded from `.hex` would write out
+  becomes 48 words; a 40-word store loaded from `.hex` would write out
   of range. The top loader now reads the `.bin` actual word count. The
   engine unit bench keeps the padded `.hex` because its store is 64
   words. **Criticality: MEDIUM tooling** — the host loader contract is
