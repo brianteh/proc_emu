@@ -19,29 +19,31 @@ flop arm on the strength of the yosys probe (819,194 µm² = 68% of the
 | TT-flow synthesis, 64-word flop top | **1,226,966 µm²** | **101.556%** |
 | TT-flow synthesis, 40-word flop top | **984,226 µm²** | **81.46%** |
 | Estimate, 40-word + FIFO 8 | ~877,000 µm² | ~72.6% |
-| Estimate, 36-word + FIFO 8 | ~836,000 µm² | ~69.2% |
-| Estimate, SRAM core + 3 macros | ~500,000 µm² | ~41% |
+| Estimate, 2-engine 64-word + FIFO 8 | ~0.70 mm² | ~58% |
+| Estimate, SRAM core + 3 macros (3 engines) | ~500,000 µm² | ~41% |
 
-The 64-word harden failed at Stage 28 (Global Placement, `GPL-0301`):
-the standard cells are 18,796 µm² larger than the core. **64 words cannot
-fit the 8×4 tile.** The 40-word store synthesises at 984,226 µm² (81.46%)
-but leaves one instance unplaced (`GRT-0010`) at targets 80/82/85. A
-36-word store (78.1%) passes global placement and CTS but fails post-CTS
-detailed placement (`DPL-0033`, 271 violations, 134 overlaps). The current
-retry keeps the **40-word store** and cuts the **FIFO depth 16 → 8**
-(engine and host), which removes ~1,024 flops (~107k µm²) and lands at an
-estimated **~72.6%** — with five words of program headroom (I²C is 35).
-The top loader writes the actual `.bin` word count (the `.hex` pads I²C to
-48). The SRAM arm remains the fallback if this still fails; F27 in
-`docs/W3_PROGRESS.md` records the fetch/chain redesign it would need.
+The 64-word three-engine harden failed at Stage 28 (Global Placement,
+`GPL-0301`): 1,226,966 µm² vs 1,208,170 µm² core. **64 words at three
+engines cannot fit.** The 40-word three-engine store (984,226 µm², 81.46%)
+leaves one instance unplaced (`GRT-0010`) at targets 80/82/85. A 40-word +
+FIFO-8 variant (72.6%) and a 36-word store (78.1%) both pass global
+placement and CTS but fail post-CTS detailed placement (`DPL-0033`, 271 and
+422 violations). The three-engine flop path is exhausted at this tile/clock.
+
+The current retry keeps the **full 64-word store** but instantiates **two
+engines** and FIFO depth 8: one engine's area (~1/3 of the top) pays for
+the larger stores, landing at roughly 58% of core. This preserves the
+64-word ISA and all current programs, at the cost of one engine slice; the
+third engine is the SRAM-arm future, not the flop harden. The top loader
+writes the actual `.bin` word count (the `.hex` pads I²C to 48).
 
 ## What landed
 
 - `src/project.v` is now the real `tt_um_protoemu` wrapper around `pe_top`
   (three engines, host SPI register file/loader, host FIFOs, 4×4 bridge,
   pin resolver).
-- `info.yaml`: top module `tt_um_protoemu`, 8×4 tiles, 60 MHz, all five
-  RTL sources.
+- `info.yaml`: top module `tt_um_protoemu`, 8×4 tiles, 60 MHz, two engine
+  slices (64-word stores, FIFO 8), all five RTL sources.
 - `src/config.json`: `CLOCK_PERIOD` 16.667 ns, `PL_TARGET_DENSITY_PCT` 80.
 - `run_harden.sh`: regenerates `src/user_config.json`, then hardens through
   the cached `ghcr.io/librelane/librelane:3.1.0.dev8` Docker image (the
@@ -58,7 +60,7 @@ The top loader writes the actual `.bin` word count (the `.hex` pads I²C to
 - `sync_wsl.sh`: preserves the generated `src/user_config.json` and
   `src/config_merged.json` across `--delete`.
 
-## Harden of record — 40-word + FIFO 8 retry
+## Harden of record — 2-engine 64-word retry
 
 The harden is the LibreLane classic flow at 60 MHz on the 8×4 tile:
 synthesis → floorplan/macro placement (none) → placement → CTS → routing →
@@ -136,6 +138,15 @@ completes:
   engine unit bench keeps the padded `.hex` because its store is 64
   words. **Criticality: MEDIUM tooling** — the host loader contract is
   "actual words", not "padded image".
+
+- **F39 — the 3-engine flop top cannot close on 8×4.** Every store/density
+  combination tested (64/40/36 words, FIFO 16/8, targets 70–85) either
+  exceeds the core, leaves an instance unplaced, or fails post-CTS
+  detailed placement. The harden compromise is **2 engines + 64 words +
+  FIFO 8** (~58% estimate), which keeps the ISA capacity and all programs
+  and drops one slice. Restoring the third engine requires the SRAM arm.
+  **Criticality: HIGH architecture** — the Week-1 3-engine decision is
+  superseded for the flop harden of record.
 
 ## Deferred (no board)
 

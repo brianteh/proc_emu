@@ -58,7 +58,7 @@ module pe_top (
     input  wire       rst_n
 );
 
-  localparam PROG_DEPTH = 40;
+  localparam PROG_DEPTH = 64;
   localparam FIFO_DEPTH = 8;
   localparam HOST_DEPTH = 8;
 
@@ -181,22 +181,21 @@ module pe_top (
       .sticky_crcerr(st_ce1), .irq(irq1)
   );
 
-  pe_engine #(.PROG_DEPTH(PROG_DEPTH), .FIFO_DEPTH(FIFO_DEPTH)) u_e2 (
-      .clk(clk), .rst_n(rst_n),
-      .prog_wr(prog_wr2), .prog_waddr(prog_waddr2), .prog_wdata(prog_wdata2),
-      .cfg_wr(cfg_wr2), .cfg_waddr(cfg_waddr2), .cfg_wdata(cfg_wdata2),
-      .vpin_in(vpin_sync), .vpin_rise(vpin_rise), .vpin_fall(vpin_fall),
-      .tx_push(eng_tx_push2), .tx_byte(eng_tx_byte2),
-      .tx_count(tx_count2), .tx_full(tx_full2),
-      .rx_pop(eng_rx_pop2), .rx_count(rx_count2), .rx_full(rx_full2),
-      .rx_head(rx_head2),
-      .drv_data_lvl(d_lvl2), .drv_data_oe(d_oe2),
-      .drv_clk_lvl(c_lvl2), .drv_clk_oe(c_oe2),
-      .drv_aux_lvl(a_lvl2), .drv_aux_oe(a_oe2),
-      .running(run2), .sticky_timeout(st_to2), .sticky_rxovr(st_ro2),
-      .sticky_config(st_cf2), .sticky_stuff(st_st2),
-      .sticky_crcerr(st_ce2), .irq(irq2)
-  );
+  // The 8x4 harden variant instantiates two engines. Engine 2's port
+  // signals are tied off so the host register map and bridge table keep
+  // their shape without paying for a third 64-word store.
+  assign tx_count2 = 5'd0;
+  assign tx_full2  = 1'b0;
+  assign rx_count2 = 5'd0;
+  assign rx_full2  = 1'b0;
+  assign rx_head2  = 8'd0;
+  assign d_lvl2    = 1'b0; assign d_oe2 = 1'b0;
+  assign c_lvl2    = 1'b0; assign c_oe2 = 1'b0;
+  assign a_lvl2    = 1'b0; assign a_oe2 = 1'b0;
+  assign run2      = 1'b0;
+  assign irq2      = 1'b0;
+  assign st_to2    = 1'b0; assign st_ro2 = 1'b0;
+  assign st_cf2    = 1'b0; assign st_st2 = 1'b0; assign st_ce2 = 1'b0;
 
   // --------------------------------------------------- per-engine shadows
   reg [15:0] sh0_1, sh0_3, sh0_4, sh0_5, sh0_6, sh0_7, sh0_8;
