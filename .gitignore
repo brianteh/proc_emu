@@ -20,7 +20,7 @@ verif/top/gate_level_netlist.v
 verif/top/sdf_annotate.vh
 # FPGA build outputs and logs
 fpga/build/
-fpga/build_selftest.log
+fpga/build_*.log
 fpga/output.txt
 **/sim_build/
 **/results.xml
