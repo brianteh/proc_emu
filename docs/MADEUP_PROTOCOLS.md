@@ -30,7 +30,7 @@ behavioural peer that trusts neither implementation decodes the wire.
 | `test_madeup_async8n2_rx_cosim` | two A82 frames driven on the input pin, both stop bits checked | PASS (BP=16) |
 | `test_madeup_extclk_capture_cosim` | 6 cycles/bit external clock vs `BIT_PERIOD` 16, 8 bits captured | PASS |
 
-Suite: **22/22** (`test_engine`, `test_usb`, `test_madeup`).
+Suite: **24/24** (`test_engine`, `test_usb`, `test_madeup`).
 
 ## Translation through the bridge (`verif/top/test_translate.py`)
 
@@ -47,7 +47,7 @@ Two engines, invented protocols on both sides, host used only as the loader:
 So all four class combinations are exercised: sync→async, async→sync,
 async→async, and sync→sync, each with at least one rate-mismatched variant.
 
-Suite: **12/12** (`test_top` + `test_translate`).
+Suite: **14/14** (`test_top` + `test_translate`).
 
 ## Flow control for a sustained sync→sync mismatch
 

@@ -495,3 +495,88 @@ async def test_madeup_sync5_gen_rdy_waits(dut):
         await sim.step(ext=idle_din | (1 << ain))
     assert len(model.rx) >= 2, (
         f"producer did not resume: {len(model.rx)} frames after READY")
+
+# --------------------------------------------------------------------------
+# The two flow-control variants applied to the stock protocols
+#
+# The framing must be untouched: UART stays 8N1 at BIT_PERIOD, SPI stays
+# mode 0 / 8-bit / CS-framed. Only an inter-frame gate is added.
+# --------------------------------------------------------------------------
+
+@cocotb.test()
+async def test_uart_tx_rdy_keeps_8n1(dut):
+    """uart_tx_rdy: the decoded wire is still standard 8N1, and READY is
+    high while idle, low while a frame is on the line."""
+    from harness import decode_uart_from_log
+
+    dut._log.info("uart_tx_rdy (8N1 unchanged)")
+    BP = 16
+    words, cfg, model = await load_and_start(dut, "uart_tx_rdy", BP)
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+    world.pull_ups |= 1 << cfg["map"]["DATA"]
+
+    sent = [0xA7, 0x53]
+    for b in sent:
+        await host_tx_push(dut, model, b)
+    await engine_start(dut, model)
+
+    sim = CoSim(dut, world, model)
+    low = False
+    for _ in range(len(sent) * 12 * BP + 200):
+        await sim.step()
+        if int(dut.drv_aux_lvl.value) == 0:
+            low = True
+
+    frames = decode_uart_from_log(sim.tx_pin_log, BP)
+    assert frames[:len(sent)] == sent, (
+        f"decoded {[hex(f) for f in frames]}, sent {[hex(s) for s in sent]}")
+    assert low, "READY never dropped while a UART frame was on the line"
+    assert int(dut.drv_aux_lvl.value) == 1, "READY not re-asserted when idle"
+
+
+@cocotb.test()
+async def test_spi_master_rdy_keeps_mode0(dut):
+    """spi_master_rdy: no transaction while READY is low; standard mode-0
+    frames (MSB first, CS-framed) once it is high."""
+    from test_engine import SpiResponder
+
+    dut._log.info("spi_master_rdy (mode 0 unchanged)")
+    BP = 6
+    words, cfg, model = await load_and_start(dut, "spi_master_rdy", BP)
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+    world.pull_ups |= 1 << cfg["map"]["AUX"]
+
+    din_vp = cfg["map"]["DIN"]
+    ain_vp = cfg["map"]["AIN"]
+    peer = SpiResponder([0x11, 0x22])
+
+    sent = [0xA5, 0x3C]
+    for b in sent:
+        await host_tx_push(dut, model, b)
+    await engine_start(dut, model)
+
+    sim = CoSim(dut, world, model)
+
+    async def tick_world(ready):
+        raw = world.compute_raw()
+        wire = ((raw >> cfg["map"]["DATA"]) & 1,
+                (raw >> cfg["map"]["CLK"]) & 1,
+                (raw >> cfg["map"]["AUX"]) & 1)
+        peer.tick(wire)
+        ext = (peer.miso_bit << din_vp) if din_vp < 19 else 0
+        ext |= (ready << ain_vp) if ain_vp < 19 else 0
+        await sim.step(ext=ext)
+
+    # READY low: the master must not clock.
+    for _ in range(120):
+        await tick_world(0)
+    assert peer.rx == [], f"clocked with READY low: {peer.rx}"
+
+    # READY high: two standard frames.
+    for _ in range(2 * 14 * BP + 160):
+        await tick_world(1)
+    assert peer.rx == sent, f"peer received {[hex(v) for v in peer.rx]}"
+    assert list(model.rx) == [0x11, 0x22], (
+        f"engine received {[hex(v) for v in model.rx]}")

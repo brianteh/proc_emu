@@ -149,6 +149,34 @@ the handshake on a shared vpin and delivers **88 words** in one run.
 | Latency | low (FIFOs stay empty) | up to 16 byte times |
 | Works without the bridge | yes | no |
 
+### Verified on the stock protocols
+
+The framing is untouched; only a gate between frames is added.
+
+| Check | What is proven |
+|---|---|
+| `test_uart_tx_rdy_keeps_8n1` | `uart_tx_rdy.asm` still decodes as standard **UART 8N1** at `BIT_PERIOD` (stock decoder), READY high when idle, low while a frame is on the line |
+| `test_spi_master_rdy_keeps_mode0` | `spi_master_rdy.asm` still produces **SPI mode 0** frames (stock `SpiResponder` decodes them), and no clock is generated while READY is low |
+| `test_flow_spi_to_uart_paced` (top) | stock-SPI producer, paced on `RX_NOT_FULL`, → bridge → stock **UART 8N1**; 8/8 bytes, decoded by the unchanged UART decoder |
+| `test_flow_spi_to_uart_ready` (top) | `spi_master_rdy` waits on `uart_tx_rdy`'s READY pin across two engines; 4/4 bytes, same decoder |
+
+**I2C is not covered by a flow-control test yet, and the reason is
+structural:** the stock `i2c_master.asm` performs one transaction and then
+`HALT`s, so it cannot sustain a stream and there is nothing to pace. The
+recipe is the same as SPI — gate between transactions, never inside one
+(a stall may sit between `STOP` and the next `START`, or use the existing
+clock-stretch path `cd_stretch` for a mid-frame pause) — but it needs a
+looping I2C program (write address, read byte, `PUSH_RX`, repeat) before
+either variant can be measured. What *is* verified for I2C is the protocol
+itself (`test_i2c_master_matches_golden`).
+
+One asymmetry worth knowing: **RX pacing only works for a master.** A
+UART/I2C *receiver* cannot stop the far-end sender by refusing to sample —
+the bytes are simply lost on the wire. A receiver-side producer (e.g. UART
+RX feeding the bridge) therefore needs the ready line driven *toward the
+peer* (an RTS-like signal), or the sender must pace itself. `WAIT_COND
+RX_NOT_FULL` is protection for engines that generate the clock.
+
 **F64 is fixed, so this is now end to end.** The bridge's combinational
 block was not sensitive to the destination `tx_count` (read only inside
 `dst_ok`); `dst_ok` now takes the counts and host-push flags as arguments.

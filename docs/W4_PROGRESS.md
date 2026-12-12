@@ -450,8 +450,8 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   synchronous 5-bit MSB-first, A82 asynchronous 8N2, E5 externally clocked
   at a mismatched rate) are co-simulated cycle-exact against `golden.py`
   with no model change, and six translation paths run through the real
-  bridge. Engine suite 22/22 (four flow-matrix plus two ready-line tests),
-  top suite 12/12 (sync→async, async→sync
+  bridge. Engine suite 24/24 (four flow-matrix, two ready-line, two
+  stock-protocol), top suite 14/14 (sync→async, async→sync
   including a rate-mismatched pair, async→async, and sync→sync at a
   mismatched rate). The five findings (ISR has no clear; the bit-banged
   receiver needs `BIT_PERIOD` ≈ 16; the bridge drops under a sustained
@@ -546,9 +546,22 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   keeps 16 in flight and needs no pin. Verified cycle-exact
   (`test_madeup_sync5_tx_rdy_handshake`,
   `test_madeup_sync5_gen_rdy_waits`) and end to end across two engines
-  (`test_translate_ready_line_handshake`, 88 words). Engine suite 22/22,
-  top suite 12/12. Also closes the "shared-vpin ready line" ladder row.
+  (`test_translate_ready_line_handshake`, 88 words). Engine suite 24/24,
+  top suite 14/14. Also closes the "shared-vpin ready line" ladder row.
   **Criticality: FLOW-CONTROL MECHANISM, verified.**
+- **F70 — both variants verified on the stock UART and SPI framings.**
+  `uart_tx_rdy.asm` still decodes as 8N1 (stock decoder) with READY on
+  AUX; `spi_master_rdy.asm` still produces mode-0 frames (stock
+  `SpiResponder`) and generates no clock while READY is low; through the
+  bridge, a paced stock-SPI producer delivers 8/8 bytes into a stock UART
+  8N1 transmitter and a ready-line pair delivers 4/4, both decoded by the
+  unchanged UART decoder. I2C is **not** flow-control-tested: the stock
+  `i2c_master.asm` is one-shot and halts, so it has no sustained stream to
+  pace; the recipe (gate between STOP and START, or use `cd_stretch` for a
+  mid-frame pause) needs a looping I2C program first. Asymmetry recorded:
+  RX pacing protects only a master — a UART/I2C receiver cannot stop the
+  far-end sender by not sampling. Engine suite 24/24, top suite 14/14.
+  **Criticality: PROTOCOL-LEVEL VERIFICATION, recorded.**
 
 ## Deferred (no board)
 

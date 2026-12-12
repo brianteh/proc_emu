@@ -24,7 +24,7 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, RisingEdge
 
-from harness_top import (TopSim, async8n2_wave, decode_async8n2,
+from harness_top import (TopSim, async8n2_wave, decode_async8n2, decode_uart,
                          load_engine, spi_xfer, start_engine)
 
 RX_VP = 3                                    # ui_in[6]
@@ -395,3 +395,78 @@ async def test_translate_ready_line_handshake(dut):
     dut._log.info("ready-line words=%d", len(peer.words))
     assert len(peer.words) >= 20, (
         f"ready-line handshake stalled at {len(peer.words)} words")
+
+# --------------------------------------------------------------------------
+# The two flow-control variants on the stock protocols, through the bridge
+#
+# SPI mode 0 (stock framing) produces; UART 8N1 (stock framing) consumes.
+# MISO is held high for the whole run, so each SPI transaction yields 0xFF;
+# the check is that every offered byte crosses (count + value) and that the
+# UART decoder, unchanged, still reads 8N1 frames.
+# --------------------------------------------------------------------------
+
+SPI_MAPS = {"DATA": 5, "CLK": 6, "AUX": 7, "DIN": 3, "CIN": 31, "AIN": 31}
+
+
+@cocotb.test()
+async def test_flow_spi_to_uart_paced(dut):
+    """SPI (paced on RX_NOT_FULL) -> bridge -> UART 8N1, all bytes arrive."""
+    dut._log.info("SPI -> UART, pacing")
+    sim = await bring_up(dut)
+    idle = 1 << RX_VP
+
+    await load_engine(sim, 0, "spi_master_paced", bp=6, ext_in=idle,
+                      maps=SPI_MAPS)
+    await load_engine(sim, 1, "uart_tx", bp=16, ext_in=idle,
+                      maps={"DATA": 8, "CLK": 31, "AUX": 31, "DIN": 31,
+                            "CIN": 31, "AIN": 31})
+    await spi_xfer(sim, 0x08, 0x81, ext_in=idle)     # ROUTE0 -> dest 1
+    await spi_xfer(sim, 0x07, 0x01, ext_in=idle)     # bridge source 0 on
+
+    n = 8
+    for i in range(n):
+        await spi_xfer(sim, 0x19, 0xA0 + i, ext_in=idle)
+
+    await start_engine(sim, 1, ext_in=idle)
+    await start_engine(sim, 0, ext_in=idle)
+
+    for _ in range(n * 12 * 16 + 2000):
+        await sim.step(ext_in=idle)                  # MISO stays high -> 0xFF
+
+    frames = decode_uart(sim.uart_log, 16)
+    dut._log.info("paced frames=%d", len(frames))
+    assert len(frames) >= n, f"only {len(frames)} of {n} frames crossed"
+    assert frames[:n] == [0xFF] * n, (
+        f"decoded {[hex(f) for f in frames[:n]]}")
+
+
+@cocotb.test()
+async def test_flow_spi_to_uart_ready(dut):
+    """SPI (waiting on the UART's READY pin) -> bridge -> UART 8N1."""
+    dut._log.info("SPI -> UART, ready line")
+    sim = await bring_up(dut)
+    idle = 1 << RX_VP
+
+    await load_engine(sim, 0, "spi_master_rdy", bp=6, ext_in=idle,
+                      maps={**SPI_MAPS, "AIN": 11})
+    await load_engine(sim, 1, "uart_tx_rdy", bp=16, ext_in=idle,
+                      maps={"DATA": 8, "CLK": 31, "AUX": 11, "DIN": 31,
+                            "CIN": 31, "AIN": 31})
+    await spi_xfer(sim, 0x08, 0x81, ext_in=idle)     # ROUTE0 -> dest 1
+    await spi_xfer(sim, 0x07, 0x01, ext_in=idle)     # bridge source 0 on
+
+    n = 4
+    for i in range(n):
+        await spi_xfer(sim, 0x19, 0xA0 + i, ext_in=idle)
+
+    await start_engine(sim, 1, ext_in=idle)
+    await start_engine(sim, 0, ext_in=idle)
+
+    for _ in range(n * 400 + 2000):
+        await sim.step(ext_in=idle)                  # MISO stays high -> 0xFF
+
+    frames = decode_uart(sim.uart_log, 16)
+    dut._log.info("ready frames=%d", len(frames))
+    assert len(frames) >= n, f"only {len(frames)} of {n} frames crossed"
+    assert frames[:n] == [0xFF] * n, (
+        f"decoded {[hex(f) for f in frames[:n]]}")

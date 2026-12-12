@@ -222,6 +222,13 @@ only stop.
 The stall is also visible to the peer as latency, and the worst-case added
 delay is `D × T_consumer` with `D = 16` bytes (8 RX + 8 TX).
 
+One asymmetry: **this only protects a master.** Pacing means "do not start
+the next frame", which works for SPI and I2C (the engine owns the clock)
+but not for a UART/I2C *receiver* feeding the bridge — refusing to sample
+does not stop the far-end sender, it just loses those bytes on the wire. A
+receiver-side producer needs an RTS-like ready line driven back to the
+peer, or the peer must pace itself.
+
 Detection: `sticky_rxovr` in the engine status is the hard signal. A direct
 host TX push into a full host FIFO is dropped **without** a sticky flag —
 that is one of the documented silent gaps in the host path.
