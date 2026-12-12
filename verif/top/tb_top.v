@@ -20,7 +20,7 @@ module tb_top ();
   wire [7:0] uio_out;
   wire [7:0] uio_oe;
 
-  pe_top dut (
+  tt_um_protoemu dut (
       .ui_in   (ui_in),
       .uo_out  (uo_out),
       .uio_in  (uio_in),

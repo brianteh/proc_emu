@@ -1,56 +1,57 @@
 # Tiny Tapeout project information
 project:
-  title:        "Protocol Emulator (smoke test: UART TX)"      # Project title
-  author:       "TODO-your-name"      # Your name
-  discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "Flow bring-up: continuously transmits an incrementing byte counter at 115200 baud on uo[0]"      # One line description of what your project does
-  language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
-  clock_hz:     50000000       # Clock frequency in Hz (or 0 if not applicable)
+  title:        "Protocol Emulator — 3 microcoded engines"
+  author:       "brianteh"
+  discord:      ""
+  description:  "Programmable UART/SPI/I2C/USB-style engines with host SPI, FIFOs and a byte bridge"
+  language:     "Verilog"
+  clock_hz:     60000000
 
   # How many tiles your design occupies? A single tile is about 202x155 uM.
-  tiles: "8x4"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 6x2, 8x2, 3x4, 4x4, 5x4, 6x4 or 8x4
+  tiles: "8x4"
 
-  # Your top module name must start with "tt_um_". Make it unique by including your github username:
-  top_module:  "tt_um_protoemu_smoke"
+  # Your top module name must start with "tt_um_".
+  top_module:  "tt_um_protoemu"
 
-  # List your project's source files here.
-  # Source files must be in ./src and you must list each source file separately, one per line.
-  # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
+  # Source files (one per line, in src/).
   source_files:
     - "project.v"
+    - "pe_top.v"
+    - "pe_engine.v"
+    - "pe_sync.v"
+    - "spi_slave.v"
 
-# The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
-# This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
+# The pinout of your project.
 pinout:
   # Inputs
-  ui[0]: ""
-  ui[1]: ""
-  ui[2]: ""
-  ui[3]: ""
-  ui[4]: ""
-  ui[5]: ""
-  ui[6]: ""
-  ui[7]: ""
+  ui[0]: "SPI_CS_N (host)"
+  ui[1]: "SPI_SCLK (host)"
+  ui[2]: "SPI_MOSI (host)"
+  ui[3]: "VPIN0 (engine input)"
+  ui[4]: "VPIN1 (engine input)"
+  ui[5]: "VPIN2 (engine input)"
+  ui[6]: "VPIN3 (engine input, UART RX in the demo)"
+  ui[7]: "VPIN4 (engine input)"
 
   # Outputs
-  uo[0]: "UART_TX (115200 8N1, incrementing byte counter)"
-  uo[1]: ""
-  uo[2]: ""
-  uo[3]: ""
-  uo[4]: ""
-  uo[5]: ""
-  uo[6]: ""
-  uo[7]: ""
+  uo[0]: "SPI_MISO (host)"
+  uo[1]: "IRQ (host)"
+  uo[2]: "VPIN13 (engine output)"
+  uo[3]: "VPIN14 (engine output)"
+  uo[4]: "VPIN15 (engine output)"
+  uo[5]: "VPIN16 (engine output)"
+  uo[6]: "VPIN17 (engine output)"
+  uo[7]: "VPIN18 (engine output)"
 
   # Bidirectional pins
-  uio[0]: ""
-  uio[1]: ""
-  uio[2]: ""
-  uio[3]: ""
-  uio[4]: ""
-  uio[5]: ""
-  uio[6]: ""
-  uio[7]: ""
+  uio[0]: "VPIN5"
+  uio[1]: "VPIN6"
+  uio[2]: "VPIN7"
+  uio[3]: "VPIN8 (UART TX in the demo)"
+  uio[4]: "VPIN9"
+  uio[5]: "VPIN10"
+  uio[6]: "VPIN11"
+  uio[7]: "VPIN12"
 
 # Do not change!
 yaml_version: 6

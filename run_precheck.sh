@@ -4,6 +4,9 @@
 set -euo pipefail
 source /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template/env.sh
 
+TOP_MODULE=$(./tt/tt_tool.py --pdk "$PDK" --print-top-module)
+echo "TOP_MODULE=$TOP_MODULE"
+
 # 1) Package the submission (GDS + LEF + netlist + info.yaml) in the MAIN venv
 ./tt/tt_tool.py --pdk "$PDK" --create-tt-submission 2>&1 | tail -5
 
@@ -21,5 +24,5 @@ export PDK_ROOT="$CIEL_PDK_ROOT"
 # Appended so nothing shadows the precheck venv's python.
 export PATH="$PATH:$HOME/tools/klayout-bin"
 cd tt/precheck
-python precheck.py --gds "$HOME/asic/protoemu/tt_submission/tt_um_protoemu_smoke.gds" --tech ihp-sg13cmos5l
+python precheck.py --gds "$HOME/asic/protoemu/tt_submission/$TOP_MODULE.gds" --tech ihp-sg13cmos5l
 echo PRECHECK_DONE

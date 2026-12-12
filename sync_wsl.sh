@@ -12,6 +12,8 @@ rsync -a --delete \
   --exclude 'tt' \
   --exclude 'runs' \
   --exclude 'tt_submission' \
+  --exclude 'src/user_config.json' \
+  --exclude 'src/config_merged.json' \
   --exclude 'build' \
   --exclude 'test/sim_build' \
   --exclude 'test/results.xml' \

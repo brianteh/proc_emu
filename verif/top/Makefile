@@ -1,17 +1,34 @@
-# cocotb bench for the chip top (pe_top + spi_slave + three pe_engine).
-# Run from verif/top after tools/w3_build.sh (or tools/w1_build.sh) has
-# assembled the programs into build/.
+# cocotb bench for the chip top (tt_um_protoemu -> pe_top + three engines).
+# RTL: make SIM=icarus / SIM=verilator
+# GL : PDK_ROOT=<ciel version dir> make -B GATES=yes SIM=icarus
+#      after copying runs/wokwi/final/nl/tt_um_protoemu.nl.v here.
 
 SIM ?= icarus
 FST ?= -fst
 TOPLEVEL_LANG ?= verilog
+GATES ?= no
 
 SRC_DIR = $(PWD)/../../src
+TB = $(PWD)/tb_top.v
+
+ifeq ($(GATES),yes)
+SIM_BUILD = sim_build/gl
+COMPILE_ARGS += -DGL_TEST
+PDK ?= ihp-sg13cmos5l
+PDK_CELL_PREFIX = $(patsubst ihp-%,%,$(PDK))
+PDK_LIBS_REF = $(PDK_ROOT)/$(PDK)/libs.ref
+VERILOG_SOURCES = $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_io/verilog/$(PDK_CELL_PREFIX)_io.v
+VERILOG_SOURCES += $(wildcard $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog/$(PDK_CELL_PREFIX)_udp.v)
+VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog/$(PDK_CELL_PREFIX)_stdcell.v
+VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
+else
+SIM_BUILD = sim_build/rtl
 VERILOG_SOURCES = $(SRC_DIR)/pe_engine.v $(SRC_DIR)/pe_sync.v \
                   $(SRC_DIR)/spi_slave.v $(SRC_DIR)/pe_top.v \
-                  $(PWD)/tb_top.v
+                  $(SRC_DIR)/project.v
+endif
+VERILOG_SOURCES += $(TB)
 
-SIM_BUILD = sim_build
 TOPLEVEL = tb_top
 COCOTB_TEST_MODULES = test_top
 
