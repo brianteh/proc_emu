@@ -17,7 +17,7 @@ flop arm on the strength of the yosys probe (819,194 µm² = 68% of the
 |---|---|---|
 | yosys probe, 64-word flop top | 819,194 µm² | 67.8% |
 | TT-flow synthesis, 64-word flop top | **1,226,966 µm²** | **101.556%** |
-| Estimate, 40-word flop top | ~1,059,000 µm² | ~87.7% |
+| TT-flow synthesis, 40-word flop top | **984,226 µm²** | **81.46%** |
 | Estimate, SRAM core + 3 macros | ~500,000 µm² | ~41% |
 
 The 64-word harden failed at Stage 28 (Global Placement, `GPL-0301`):
@@ -109,6 +109,15 @@ completes:
   signoff** — the harden, not the probe, decides whether the design
   fits. The response is the 40-word flop store (~87.7%) and, if that
   still fails, the SRAM arm.
+- **F37 — placement target below actual utilization.** With the 40-word
+  store the flow synthesizes 984,226 µm² (81.46% of core), but
+  `PL_TARGET_DENSITY_PCT` was still 80. Global placement warned
+  `GPL-0302: target density 0.8000 is too low for the available free
+  area` and left one instance unplaced (`GRT-0010`). The target is a
+  placement density, not a hard cap, but it must be at least the actual
+  utilization. Raised to 85 for the retry. **Criticality: MEDIUM
+  flow-config** — the area was never the blocker for 40 words; the
+  target was.
 - **F36 — `.hex` padding vs the store depth.** The assembler pads the
   `$readmemh` image to a 16-word boundary, so the 35-word I²C program
   becomes 48 words; a 40-word store loaded from `.hex` would write out
