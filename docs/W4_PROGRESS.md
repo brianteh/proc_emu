@@ -339,7 +339,8 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
 - **F49 — the FPGA pin data in `fpga_board/7010` is the wrong board.** That
   folder is A7-Lite material (`A7_lite.xdc`, `A7_LITE_GPIO.xlsx`), whose
   GPIO1 sits on banks 15/16 and uses `AA1`/`W21`; the actual board is a
-  **MicroPhase Z7-Lite (XC7Z010-1CLG400C)**, whose reference manual gives
+  **MicroPhase Z7-Lite (XC7Z010-1CLG400C)**, whose
+  [reference manual](https://fpga-docs.microphase.cn/projects/documentation-of-microphase-fpga-board/en/latest/DEV_BOARD/Z7-LITE/Z7-Lite_Reference_Manual.html) gives
   `PL_CLK_50M = N18`, `PL_LED1 = P15`, `PL_LED2 = U12` (both active low),
   `PL_KEY1 = P16` and the JP1/JP2 tables on banks 34/35. The first build
   failed exactly as that mismatch predicts: `'AA1' is not a valid site or

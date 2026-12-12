@@ -22,6 +22,12 @@ fpga/
 
 ## Board facts (MicroPhase Z7-Lite manual)
 
+**Reference:** [Z7-Lite Reference Manual](https://fpga-docs.microphase.cn/projects/documentation-of-microphase-fpga-board/en/latest/DEV_BOARD/Z7-LITE/Z7-Lite_Reference_Manual.html)
+— the authority for every pin below. Schematic:
+[Z7-Lite R11 PDF](https://github.com/MicroPhase/fpga-docs/blob/master/schematic/Z7-LITE_R11.pdf).
+The `fpga_board/7010/` folder in this repository is **A7-Lite** material and
+does not describe this board (see the correction below).
+
 | Item | Value |
 |---|---|
 | Device | XC7Z010-1CLG400C (7010 version) |
