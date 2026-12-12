@@ -168,7 +168,9 @@ bench-only parameter, not an ASIC change.
 
 ### Rate matching (why a mismatch loses bytes)
 
-Byte rate, not bit rate, decides whether a bridged pair works:
+Byte rate, not bit rate, decides whether a bridged pair works. For the
+master/slave and mechanism decision in one page, see
+[`TRANSLATION_TOPOLOGY.md`](TRANSLATION_TOPOLOGY.md).
 
 | Link | Byte time | Byte rate |
 |---|---|---|

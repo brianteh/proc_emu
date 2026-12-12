@@ -22,6 +22,7 @@ didn't exist at tape-out — are firmware, not silicon.
 | `docs/W4_MILESTONES.md` | Week-4 one-page timeline, gate summary, numbers, F32-F48 index |
 | `docs/LIMITATIONS.md` | Supported envelope and limits of the 2-engine / 64-word flop / FIFO-8 harden, and the SRAM/third-engine path |
 | `docs/FLOW_CONTROL_STAGES.md` | Options for rate mismatch: program flow control (stage 0), depth, SRAM, third-engine shim — with costs, risks, the 16-byte route capacity, the conditions for a lossless translation and the reference-project comparison |
+| `docs/TRANSLATION_TOPOLOGY.md` | One-page rule sheet: for a protocol A → protocol B translation, who must be master/slave, who sets the clock, when to use pacing vs a ready line |
 | `docs/ASSISTIVE_PRIMITIVES.md` | Catalogue of the RTL helpers a new protocol can be built from (`CODEC_CFG`, `SHIFT_*`, `WAIT_COND`, `BR_BIT`, side-sets, stuffer/DPLL/CRC) and their limits |
 | `docs/MADEUP_PROTOCOLS.md` | Three invented protocols (S5, A82, E5), the cycle-exact co-sim suite, and bridge translation tests with measured drop behaviour |
 | `fpga/README.md` | A7-Lite (XC7Z010) bench port: real GPIO1 pin map, Vivado batch build, host-SPI loader |

@@ -562,6 +562,24 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   RX pacing protects only a master — a UART/I2C receiver cannot stop the
   far-end sender by not sampling. Engine suite 24/24, top suite 14/14.
   **Criticality: PROTOCOL-LEVEL VERIFICATION, recorded.**
+- **F71 — CS-framed SPI is the normal MCU case, and the direction decides
+  who paces.** CS is SPI's only framing, so arbitrary inter-frame gaps are
+  legal; the MCU-side caveats are NSS pulse / NSS-ignored modes, DMA bursts
+  (pacing granularity becomes the burst), minimum CS-high and the rare
+  CS-high timeout. Engine master → MCU slave works with pacing or a ready
+  line; MCU master → engine slave works for data (≈5–10 MHz receive,
+  ≈2–4 MHz duplex) but not for flow control. Table in
+  `docs/FLOW_CONTROL_STAGES.md`.
+  **Criticality: INTEROP, recorded.**
+- **F72 — one-page topology rule sheet.**
+  `docs/TRANSLATION_TOPOLOGY.md`: for A(SPI) → B(UART), device A must be
+  the SPI **slave** and the chip the master (so the chip owns SCLK/CS and
+  can pace); the chip sets both `BIT_PERIOD`s; the slower byte rate
+  governs; one CS per byte. If A is fixed as master, the chip needs a
+  slave program (not shipped) and cannot pace, leaving firmware
+  cooperation or rate matching. Referenced from README,
+  `FLOW_CONTROL_STAGES.md` and `LIMITATIONS.md`.
+  **Criticality: USAGE GUIDANCE, recorded.**
 
 ## Deferred (no board)
 

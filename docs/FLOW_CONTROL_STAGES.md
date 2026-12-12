@@ -9,6 +9,9 @@
 > bytes, the source RX FIFO fills, and the next received byte sets
 > `sticky_rxovr` and is lost (F51, F53). Only program-level flow control or
 > matched rates avoid that.
+>
+> **Short version, and who must be master/slave:**
+> [`docs/TRANSLATION_TOPOLOGY.md`](TRANSLATION_TOPOLOGY.md).
 
 ## The options
 
@@ -176,6 +179,44 @@ the bytes are simply lost on the wire. A receiver-side producer (e.g. UART
 RX feeding the bridge) therefore needs the ready line driven *toward the
 peer* (an RTS-like signal), or the sender must pace itself. `WAIT_COND
 RX_NOT_FULL` is protection for engines that generate the clock.
+
+### CS-framed SPI on a stock MCU
+
+CS framing is SPI's native framing — there is no start/stop bit, so the chip
+select is the only delimiter, and an idle bus is SCLK stopped with CS high.
+Arbitrary gaps between frames are therefore not a protocol change; pacing
+(and the ready line) only makes that gap longer.
+
+Checks on the MCU side:
+
+| Concern | Reality |
+|---|---|
+| Idle gap | Unlimited for practically all slaves; CS high parks the peripheral |
+| CS setup/hold | Usually 0–20 ns; this master gives a full `BIT_PERIOD` of CS setup |
+| Minimum CS-high time | A few ns to one SCLK on some parts; a deliberate gap meets it |
+| Hardware NSS modes | Fine, except *NSS pulse* (one pulse per word) and *NSS ignored / 3-wire* (the slave shifts on any clock, so CS means nothing and framing comes from the clock count) |
+| DMA bursts | Many masters keep CS low for a whole burst; then the pacing granularity is the burst, still legal |
+| CS-high timeouts | Rare (some ADCs / protocol engines reset on a long CS high); check the datasheet if the gap can reach milliseconds |
+
+Two framing choices, both supported:
+
+1. **One byte per CS** — what every `spi_master*` program here does; most
+   compatible, and the inter-byte gap is where pacing acts.
+2. **CS held across N bytes** — a small program variant (assert CS, loop
+   `SHIFT_IO`, deassert); pacing then acts between those transactions.
+
+Direction decides who can pace:
+
+- **Engine master → MCU slave:** works. The MCU sees ordinary frames with
+  longer gaps. This is the pairing the `test_flow_spi_to_uart_*` tests model.
+- **MCU master → engine slave:** the data path works within the envelope
+  (receive-only ≈5–10 MHz, 10 MHz at 6 cycles/bit demonstrated; full duplex
+  ≈2–4 MHz because two edge waits per bit are needed; the reference
+  project's SPI target is documented at MISO 1 MHz / MOSI capture 500 kHz).
+  Flow control does **not** work: the engine owns neither SCLK nor CS, so it
+  cannot insert a gap. Back-pressure must come from the MCU firmware (a
+  GPIO it polls, or one byte per CS with the firmware deciding when to start
+  the next), or from matched rates.
 
 **F64 is fixed, so this is now end to end.** The bridge's combinational
 block was not sensitive to the destination `tx_count` (read only inside
