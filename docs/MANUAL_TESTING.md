@@ -656,24 +656,32 @@ identical: 9320 ns for `uart_tx`, etc.).
 
 ---
 
-## 6. Week-1 flow checks (optional, long)
+## 6. Week-4 flow: harden, GL, precheck
 
-These validate the **Tiny Tapeout flow**, not the engine. They harden
-`src/project.v`, which is still the Week-1 smoke UART transmitter
-(“flow milestone”), so run them when you are checking the flow, not after
-every RTL change.
+These are the ASIC signoff steps. `src/project.v` is now the real
+`tt_um_protoemu` wrapper around `pe_top` (three engines + host bus +
+bridge), and the harden targets 60 MHz on the 8×4 tile.
 
 | Check | Command | Time |
 |---|---|---|
-| Template RTL test (smoke design) | `bash run_rtl_test.sh` | seconds |
+| RTL test of the real top | `bash run_rtl_test.sh` | seconds |
 | Full harden (LibreLane, RTL→GDS) | `bash run_harden.sh` | ~82 min |
-| Gate-level sim on the hardened netlist | `bash run_gl_test.sh` (needs `runs/wokwi/final/nl/...`) | minutes |
+| Gate-level sim on the hardened netlist | `bash run_gl_test.sh` (after the harden) | minutes |
 | Local precheck (incl. KLayout DRC) | `bash run_precheck.sh` | ~83 min for the DRC |
 
-The Week-1 record of the harden (LVS/DRC clean, timing closed, precheck
-10/10) is in `docs/W1_MILESTONES.md`. The current engine is verified by
-the co-simulation + synthesis path above; it is not yet the top-level
-`project.v`.
+Prerequisites:
+- Docker Desktop must be running; the `ghcr.io/librelane/librelane:3.1.0.dev8`
+  image is cached locally. The local non-Docker LibreLane path is not
+  supported here because the venv lacks `pyosys`.
+- `run_harden.sh` regenerates `src/user_config.json` from `src/config.json`
+  + `info.yaml`; `sync_wsl.sh` preserves that generated file.
+- `run_gl_test.sh` expects `PDK_ROOT` to point at the CIEL version
+  directory and copies `runs/wokwi/final/nl/tt_um_protoemu.nl.v` into
+  `verif/top/gate_level_netlist.v`.
+
+The Week-1 smoke-design harden record is in `docs/W1_MILESTONES.md`; the
+Week-4 record (timing, area, DRC/LVS, GL, precheck) is in
+`docs/W4_PROGRESS.md`.
 
 ---
 
@@ -688,7 +696,7 @@ the co-simulation + synthesis path above; it is not yet the top-level
 | `MUTANT NOT APPLIED` | the exact pattern is gone (RTL drifted); the run aborts rather than faking a kill |
 | GTKWave does not open (WSL) | `DISPLAY` unset; use Windows GTKWave on `D:\...\build\waves\*.fst` |
 | `wave_check.py` says missing signal | a signal was renamed; update the matching `verif/engine/waves/*.gtkw` |
-| Sync wiped WSL files | `sync_wsl.sh --delete` only preserves `build/`, `runs/`, `tt/`; keep generated work there |
+| Sync wiped WSL files | `sync_wsl.sh --delete` preserves `build/`, `runs/`, `tt/`, `src/user_config.json` and `src/config_merged.json`; keep other generated work there |
 
 ---
 

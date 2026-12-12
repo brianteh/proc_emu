@@ -503,6 +503,7 @@ module pe_top (
     b_hrx_push = 1'b0;
     b_hrx_byte = 8'd0;
     dst_taken  = 4'd0;
+    dsel       = 3'd0;
 
     if (br_en[0] && route0[7]) begin
       dsel = route0[2:0];

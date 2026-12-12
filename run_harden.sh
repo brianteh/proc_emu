@@ -7,5 +7,5 @@ source /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template
 # info.yaml. It is a WSL-side generated file and is excluded from sync.
 ./tt/tt_tool.py --pdk "$PDK" --no-docker --create-user-config
 
-./tt/tt_tool.py --pdk "$PDK" --no-docker --harden 2>&1 | tee ~/harden.log | tail -40
+./tt/tt_tool.py --pdk "$PDK" --harden 2>&1 | tee ~/harden.log | tail -40
 echo HARDEN_DONE
