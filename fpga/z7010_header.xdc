@@ -89,10 +89,12 @@ set_property IOSTANDARD LVCMOS33 [get_ports {uio[*]}]
 set_property DRIVE 8 [get_ports {uo_out[*]}]
 set_property DRIVE 8 [get_ports {uio[*]}]
 
-# Host SPI and engine pins are asynchronous to clk50 by design (3-flop and
-# 2-flop synchronisers inside). Keep a loose interface constraint so nothing
-# is left unconstrained, without pretending the external host is synchronous.
-set_input_delay  -clock clk50 10.000 [get_ports {ui_in[*]}]
-set_input_delay  -clock clk50 10.000 [get_ports {uio[*]}]
-set_output_delay -clock clk50 10.000 [get_ports {uo_out[*]}]
-set_output_delay -clock clk50 10.000 [get_ports {uio[*]}]
+# The 24 header lines are slow, asynchronous protocol signals: host SPI at
+# <=6 MHz (and resynchronised inside with 3 flops), UART at <=115200 baud,
+# engine pins sampled with 2-flop synchronisers. They do not need half a
+# clock of budget each; 5 ns covers trace + external driver/receiver while
+# leaving the internal paths their full 20 ns period.
+set_input_delay  -clock clk50 5.000 [get_ports {ui_in[*]}]
+set_input_delay  -clock clk50 5.000 [get_ports {uio[*]}]
+set_output_delay -clock clk50 5.000 [get_ports {uo_out[*]}]
+set_output_delay -clock clk50 5.000 [get_ports {uio[*]}]

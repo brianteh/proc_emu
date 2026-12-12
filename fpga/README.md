@@ -18,6 +18,7 @@ fpga/
   build.tcl              vivado -mode batch -source fpga/build.tcl [-tclargs full]
   host_spi.py            PC-side host SPI driver (load/start/status)
   z7010_tb_selftest.v    iverilog check of the self-test build
+  pico/                  Pico 2 W host-SPI bridge (MicroPython + wiring)
 ```
 
 ## Board facts (MicroPhase Z7-Lite manual)
@@ -109,19 +110,29 @@ path, clock and reset all have to work.
 
 ## Host SPI over the header
 
-| Signal | JP1 | Ball |
-|---|---|---|
-| CS | 1 | N17 |
-| SCLK | 2 | P18 |
-| MOSI | 3 | R16 |
-| MISO | 9 | Y18 |
-| GND | 12 or 30 | — |
+The host is a **Raspberry Pi Pico 2 W** running
+[`pico/pico_spi_bridge.py`](pico/pico_spi_bridge.py) — a MicroPython SPI
+master with a framed USB-serial protocol, so the PC side keeps one command
+surface. Wiring and flashing: [`pico/README.md`](pico/README.md).
+
+| Signal | Pico pin | JP1 | Ball |
+|---|---|---|---|
+| CS | GP17 | 1 | N17 |
+| SCLK | GP18 | 2 | P18 |
+| MOSI | GP19 | 3 | R16 |
+| MISO | GP16 | 9 | Y18 |
+| GND | GND | 12 or 30 | — |
 
 ```bash
-python fpga/host_spi.py --transport ft232h id        # expect 0x50450001
-python fpga/host_spi.py --transport ft232h load 0 uart_tx
-python fpga/host_spi.py --transport ft232h start 0
+pip install pyserial
+python fpga/host_spi.py --transport pico --port COM5 id        # 0x50450001
+python fpga/host_spi.py --transport pico --port COM5 load 0 uart_tx
+python fpga/host_spi.py --transport pico --port COM5 start 0
+python fpga/host_spi.py --transport pico --port COM5 status
 ```
+
+`--transport ft232h` and `--transport spidev` (Raspberry Pi) are also
+supported, and `--transport dry` prints the transactions without hardware.
 
 `host_spi.py` rescales the program's `BIT_PERIOD` (stored in 60 MHz cycles) to
 the board clock: `bp_fpga = round(bp_60 * clk_hz / 60e6)`, so 521 → 434 at

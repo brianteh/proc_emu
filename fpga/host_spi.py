@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 ID_VALUE = 0x50450001          # pe_top register 0x00
@@ -95,6 +96,36 @@ class SpidevTransport:
 
     def xfer(self, payload: bytes) -> bytes:
         return bytes(self.spi.xfer2(list(payload)))
+
+
+class PicoTransport:
+    """Raspberry Pi Pico 2 W running fpga/pico/pico_spi_bridge.py.
+
+    The Pico owns CS/SCLK/MOSI/MISO; this class only speaks the framed
+    protocol over USB serial, so the command surface stays identical.
+    """
+
+    START_REQ = 0xAA
+    START_RSP = 0x55
+
+    def __init__(self, port: str, baud: int = 115200):
+        import serial
+
+        self.ser = serial.Serial(port, baud, timeout=2)
+        time.sleep(0.3)
+        self.ser.reset_input_buffer()
+
+    def xfer(self, payload: bytes) -> bytes:
+        if len(payload) != 5:
+            raise ValueError("host SPI payload must be 5 bytes")
+        self.ser.write(bytes([self.START_REQ]) + payload)
+        rsp = self.ser.read(5)
+        if len(rsp) != 5 or rsp[0] != self.START_RSP:
+            raise IOError(
+                f"pico bridge framing error (got {rsp!r}); is "
+                f"pico_spi_bridge.py running and the port correct?"
+            )
+        return rsp[1:5]
 
 
 # ------------------------------------------------------------------ protocol
@@ -192,9 +223,13 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--transport", default="dry",
-                    choices=["dry", "ft232h", "spidev"])
+                    choices=["dry", "ft232h", "spidev", "pico"])
     ap.add_argument("--url", default="ftdi://ftdi:232h/1", help="pyftdi URL")
     ap.add_argument("--device", default="/dev/spidev0.0", help="spidev device")
+    ap.add_argument("--port", default="COM5",
+                    help="serial port of the Pico bridge (pico transport)")
+    ap.add_argument("--baud", type=int, default=115200,
+                    help="USB serial baud of the Pico bridge")
     ap.add_argument("--speed-hz", type=int, default=1_000_000,
                     help="host SCLK (<=6 MHz: the slave needs 4 clk edges/bit)")
     ap.add_argument("--clk-hz", type=int, default=50_000_000,
@@ -233,6 +268,8 @@ def main(argv=None) -> int:
         transport = DryTransport()
     elif args.transport == "ft232h":
         transport = Ft232hTransport(args.url, args.speed_hz)
+    elif args.transport == "pico":
+        transport = PicoTransport(args.port, args.baud)
     else:
         transport = SpidevTransport(args.device, args.speed_hz)
 
