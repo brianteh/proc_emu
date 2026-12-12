@@ -26,7 +26,7 @@ from collections import deque
 
 # states
 FETCH, EXEC, WAIT_DLY, WAIT_COND, SHIFT, POP_WAIT, HALTED, WAIT_FLAG, \
-    STRETCH = range(9)
+    STRETCH, FETCH2 = range(10)
 
 # opcodes
 OP_NOP_DLY = 0x0
@@ -503,6 +503,12 @@ class EngineModel:
         level = pins[0]
 
         if self.state == FETCH:
+            # SRAM store: the fetch is a two-stage pipeline (S_FETCH issues
+            # the read, S_FETCH2 latches it), matching pe_engine.v.
+            self.state = FETCH2
+            return
+
+        if self.state == FETCH2:
             self.instr = self.prog[self.pc] if self.pc < len(self.prog) else 0
             self.state = EXEC
             return

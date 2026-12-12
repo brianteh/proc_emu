@@ -31,9 +31,11 @@ VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog/$(PDK_CELL
 VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
 else
 SIM_BUILD = sim_build/rtl
-VERILOG_SOURCES = $(SRC_DIR)/pe_engine.v $(SRC_DIR)/pe_sync.v \
+VERILOG_SOURCES = $(SRC_DIR)/pe_engine.v $(SRC_DIR)/pe_sram_64x32.v \
+                  $(SRC_DIR)/pe_sync.v \
                   $(SRC_DIR)/spi_slave.v $(SRC_DIR)/pe_top.v \
                   $(SRC_DIR)/project.v
+COMPILE_ARGS += -DPE_SRAM_BEHAV
 endif
 VERILOG_SOURCES += $(TB)
 

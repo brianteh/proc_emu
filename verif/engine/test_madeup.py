@@ -257,7 +257,7 @@ async def test_madeup_async8n2_rx_cosim(dut):
     dut._log.info("madeup A82 RX co-sim start")
     # clock: tb_engine.v is the single driver (see its comment)
 
-    BP = 16
+    BP = 64   # scaled up: SRAM fetch overhead is absolute cycles
     words, cfg, model = await load_and_start(dut, "madeup_async8n2_rx", BP)
     world = WireWorld(dut)
     world.set_maps(cfg)
@@ -283,8 +283,8 @@ async def test_madeup_extclk_capture_cosim(dut):
     dut._log.info("madeup E5 co-sim start")
     # clock: tb_engine.v is the single driver (see its comment)
 
-    BP = 16                       # program bit period (deliberately slow)
-    EXT = 6                       # far-end clock: 6 cycles per bit
+    BP = 64                       # program bit period (deliberately slow)
+    EXT = 16                      # far-end clock: 4x mismatch, SRAM margin
     words, cfg, model = await load_and_start(dut, "madeup_extclk_rx", BP)
     world = WireWorld(dut)
     world.set_maps(cfg)

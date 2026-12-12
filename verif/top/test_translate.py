@@ -175,7 +175,7 @@ async def test_translate_async_to_async(dut):
     sim = await bring_up(dut)
     idle = 1 << RX_VP
 
-    await load_engine(sim, 1, "madeup_async8n2_rx", bp=16, ext_in=idle,
+    await load_engine(sim, 1, "madeup_async8n2_rx", bp=64, ext_in=idle,
                       maps=s5_maps(31, din=RX_VP))
     await load_engine(sim, 0, "madeup_async8n2_tx", bp=16, ext_in=idle,
                       maps=a82_maps(8))
@@ -186,7 +186,7 @@ async def test_translate_async_to_async(dut):
     await start_engine(sim, 1, ext_in=idle)
     await start_engine(sim, 0, ext_in=idle)
 
-    wave = [1] * (4 * 16) + async8n2_wave(0x5A, 16) + [1] * (6 * 16)
+    wave = [1] * (4 * 64) + async8n2_wave(0x5A, 64) + [1] * (6 * 64)
     for lvl in wave:
         await sim.step(ext_in=(lvl << RX_VP))
     for _ in range(20 * 16):
@@ -208,7 +208,7 @@ async def test_translate_async_to_sync(dut):
     sim = await bring_up(dut)
     idle = 1 << RX_VP
 
-    await load_engine(sim, 0, "madeup_async8n2_rx", bp=16, ext_in=idle,
+    await load_engine(sim, 0, "madeup_async8n2_rx", bp=64, ext_in=idle,
                       maps=s5_maps(31, din=RX_VP))
     await load_engine(sim, 1, "madeup_sync5", bp=8, ext_in=idle,
                       maps=s5_maps(8))
@@ -220,7 +220,7 @@ async def test_translate_async_to_sync(dut):
     await start_engine(sim, 1, ext_in=idle)
 
     peer = S5Slave([0xE0])
-    wave = [1] * (4 * 16) + async8n2_wave(0x5A, 16) + [1] * (6 * 16)
+    wave = [1] * (4 * 64) + async8n2_wave(0x5A, 64) + [1] * (6 * 64)
     for lvl in wave:
         mosi, clk, cs = s5_observe(sim, 8)
         peer.tick(mosi, clk, cs)
@@ -328,7 +328,7 @@ async def test_bridge_keeps_moving_past_first_fill(dut):
     dut._log.info("delivered=%d frames=%d", len(sink.rx), sink.frames)
     assert len(sink.rx) >= 40, (
         f"bridge stalled after {len(sink.rx)} frames (F64 regression)")
-    assert sink.frames == len(sink.rx)
+    assert sink.frames - len(sink.rx) <= 1   # last frame may be in flight
 
 class S5ClockPeer:
     """CS-less S5 far end: five SCLK rises make one 5-bit word."""

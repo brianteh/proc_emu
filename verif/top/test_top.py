@@ -103,13 +103,13 @@ async def test_bridge_uart_rx_to_host(dut):
     sim = await bring_up(dut)
     idle = 1 << 3
 
-    await load_engine(sim, 1, "uart_rx", bp=16, ext_in=idle)
+    await load_engine(sim, 1, "uart_rx", bp=64, ext_in=idle)
     await spi_xfer(sim, 0x09, 0x83, ext_in=idle)   # route 1 -> dest 3
     await spi_xfer(sim, 0x07, 0x02, ext_in=idle)   # enable source 1
     await start_engine(sim, 1, ext_in=idle)
 
-    wave = ([1] * (4 * 16) + uart_wave(0x3C, 16) + [1] * (2 * 16) +
-            uart_wave(0xC3, 16) + [1] * (6 * 16))
+    wave = ([1] * (4 * 64) + uart_wave(0x3C, 64) + [1] * (2 * 64) +
+            uart_wave(0xC3, 64) + [1] * (6 * 64))
     for lvl in wave:
         await sim.step(ext_in=(lvl << 3))
 
@@ -130,8 +130,8 @@ async def test_spi_uart_zero_host_bridge(dut):
     sim = await bring_up(dut)
     idle = 1 << 3
 
-    await load_engine(sim, 0, "uart_tx", bp=16, ext_in=idle)
-    await load_engine(sim, 1, "uart_rx", bp=16, ext_in=idle)
+    await load_engine(sim, 0, "uart_tx", bp=64, ext_in=idle)
+    await load_engine(sim, 1, "uart_rx", bp=64, ext_in=idle)
 
     await spi_xfer(sim, 0x0B, 0x80, ext_in=idle)   # route 3 -> dest 0
     await spi_xfer(sim, 0x09, 0x83, ext_in=idle)   # route 1 -> dest 3
@@ -142,7 +142,7 @@ async def test_spi_uart_zero_host_bridge(dut):
     for b in (0x5A, 0xA5, 0x00):
         await spi_xfer(sim, 0x03, b, ext_in=idle, loopback=True)
 
-    for _ in range(70 * 16):
+    for _ in range(70 * 64):
         await sim.step(loopback=True)
 
     got = []

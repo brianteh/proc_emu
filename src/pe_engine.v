@@ -81,6 +81,7 @@ module pe_engine #(
   localparam [3:0] S_HALTED    = 4'd6;
   localparam [3:0] S_WAIT_FLAG = 4'd7;
   localparam [3:0] S_STRETCH   = 4'd8;
+  localparam [3:0] S_FETCH2    = 4'd9;   // SRAM fetch pipeline stage
 
   // opcodes
   localparam OP_NOP_DLY   = 4'h0;
@@ -134,13 +135,61 @@ module pe_engine #(
   localparam CFG_ENG_CTRL   = 4'h7;   // [0] start, [1] stop, [2] clear FIFOs
   localparam CFG_CRC_RESID  = 4'h8;
 
-  // ---------------------------------------------------------------- storage
-  reg [31:0] prog [0:PROG_DEPTH-1];
 
   reg [31:0] instr;
   reg [7:0]  pc;
   reg [3:0]  state;
   reg        running_q;
+
+  // ---------------------------------------------------------------- storage
+  // SRAM program store (variant): 64 x 32 two-port macro. Port A fetches,
+  // port B loads and prefetches the chain successor. A synchronous store
+  // costs one fetch pipeline stage (S_FETCH -> S_FETCH2).
+  wire        a_en;
+  wire [5:0]  a_addr;
+  wire [31:0] a_dout;
+  reg         b_en, b_wen;
+  reg  [5:0]  b_addr;
+  reg  [31:0] b_din;
+  wire [31:0] b_dout;
+
+  assign a_en   = (state == S_FETCH);
+  assign a_addr = pc[5:0];
+
+  pe_sram_64x32 u_store (
+      .clk(clk),
+      .a_en(a_en), .a_wen(1'b0), .a_addr(a_addr), .a_din(32'd0),
+      .a_dout(a_dout),
+      .b_en(b_en), .b_wen(b_wen), .b_addr(b_addr), .b_din(b_din),
+      .b_dout(b_dout));
+
+  // port-B mux: host load > chain successor read > chain lookahead read
+  reg        pf_issue;        // drive the lookahead read this cycle
+  reg [5:0]  pf_addr;
+  reg        pf_latch;        // capture the lookahead data this cycle
+  reg [31:0] pf_next;         // prog[pc+2], ready for the next handover
+
+  always @* begin
+    b_en   = 1'b0;
+    b_wen  = 1'b0;
+    b_addr = 6'd0;
+    b_din  = 32'd0;
+    if (prog_wr) begin
+      b_en   = 1'b1;
+      b_wen  = 1'b1;
+      b_addr = prog_waddr[5:0];
+      b_din  = prog_wdata;
+    end else if (state == S_FETCH2) begin
+      b_en   = 1'b1;                  // chain successor = prog[pc+1]
+      b_addr = pc[5:0] + 6'd1;
+    end else if (state == S_EXEC) begin
+      b_en   = 1'b1;                  // lookahead successor = prog[pc+2]
+      b_addr = pc[5:0] + 6'd2;
+    end else if (pf_issue) begin
+      b_en   = 1'b1;
+      b_addr = pf_addr;
+    end
+  end
 
   reg [15:0] now;
   reg [15:0] ts;
@@ -222,11 +271,11 @@ module pe_engine #(
 
   // chaining (W3): a shift-like instruction may hand over to the next
   // instruction at its completion tick, with no FETCH/EXEC gap. The next
-  // instruction is prefetched from the flop program store.
+  // instruction is prefetched from the SRAM store.
   wire [7:0]  pc_next1   = pc + 8'd1;
   wire [7:0]  pc_next2   = pc + 8'd2;
-  wire [31:0] next_instr  = prog[pc_next1[$clog2(PROG_DEPTH)-1:0]];
-  wire [31:0] next2_instr = prog[pc_next2[$clog2(PROG_DEPTH)-1:0]];
+  wire [31:0] next_instr  = b_dout;      // prog[pc+1], read in S_FETCH2
+  wire [31:0] next2_instr = pf_next;     // prog[pc+2], prefetched
 
   function chain_ok;
     input [31:0] w;
@@ -528,6 +577,10 @@ module pe_engine #(
       imm_active     <= 1'b0;
       chain_instr    <= 32'd0;
       chain_valid    <= 1'b0;
+      pf_issue       <= 1'b0;
+      pf_latch       <= 1'b0;
+      pf_addr        <= 6'd0;
+      pf_next        <= 32'd0;
       loop_cnt       <= 8'd0;
       flags          <= 8'd0;
       tx_rle         <= 3'd0;
@@ -615,9 +668,15 @@ module pe_engine #(
         endcase
       end
 
-      // ---------------- program store
-      if (prog_wr)
-        prog[prog_waddr[$clog2(PROG_DEPTH)-1:0]] <= prog_wdata;
+      // ---------------- program store (SRAM: port B mux handles writes)
+      if (pf_latch) begin
+        pf_next  <= b_dout;
+        pf_latch <= 1'b0;
+      end
+      if (pf_issue) begin
+        pf_latch <= 1'b1;
+        pf_issue <= 1'b0;
+      end
 
       // ---------------- engine core
       if (running && running_q) begin
@@ -629,7 +688,11 @@ module pe_engine #(
 
         case (state)
           S_FETCH: begin
-            instr <= prog[pc[$clog2(PROG_DEPTH)-1:0]];
+            state <= S_FETCH2;          // SRAM read issued this cycle
+          end
+
+          S_FETCH2: begin
+            instr <= a_dout;            // prog[pc], one-cycle latency
             state <= S_EXEC;
           end
 
@@ -718,6 +781,7 @@ module pe_engine #(
                   bit_cnt <= bit_cnt_next;
                   chain_instr <= next_instr;
                   chain_valid <= cd_chain && chain_ok(next_instr);
+                  pf_latch    <= 1'b1;   // capture prog[pc+2] next cycle
                   if (bit_cnt_next == 6'd0) begin
                     pc    <= cond_true_r ? f_target : (pc + 8'd1);
                     state <= S_FETCH;
@@ -768,6 +832,7 @@ module pe_engine #(
                   bit_cnt <= bit_cnt_next;
                   chain_instr <= next_instr;
                   chain_valid <= cd_chain && chain_ok(next_instr);
+                  pf_latch    <= 1'b1;   // capture prog[pc+2] next cycle
                   if (bit_cnt_next == 6'd0) begin
                     pc    <= cond_true_r ? f_target : (pc + 8'd1);
                     state <= S_FETCH;
@@ -795,6 +860,7 @@ module pe_engine #(
                     imm_active <= 1'b0;
                     chain_instr <= next_instr;
                     chain_valid <= cd_chain && chain_ok(next_instr);
+                    pf_latch    <= 1'b1;
                     tx_drive_bit(crc[crc_w[4:0] - 5'd1]);
                     if (consumed_data)
                       crc <= {crc[14:0], 1'b0};
@@ -1127,6 +1193,8 @@ module pe_engine #(
                   pc         <= pc + 8'd1;
                   chain_instr <= next2_instr;
                   chain_valid <= cd_chain && chain_ok(next2_instr);
+                  pf_issue   <= 1'b1;               // refresh prog[pc+3]
+                  pf_addr    <= pc[5:0] + 6'd3;
                 end else begin
                   crc_app    <= 1'b0;
                   imm_active <= 1'b0;

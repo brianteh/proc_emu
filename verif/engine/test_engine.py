@@ -66,7 +66,8 @@ async def test_uart_rx_matches_golden(dut):
     dut._log.info("uart_rx co-sim start")
     # clock: tb_engine.v is the single driver (see its comment)
 
-    BP = 16
+    BP = 64   # scaled up: the SRAM fetch adds ~4 cycles end-to-end,
+              # which is only negligible when BP >> 4 (real BP is 521)
     words, cfg, model = await load_and_start(dut, "uart_rx", BP)
     world = WireWorld(dut)
     world.set_maps(cfg)
