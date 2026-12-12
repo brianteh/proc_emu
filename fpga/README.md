@@ -124,12 +124,24 @@ python fpga/host_spi.py --transport ft232h start 0
 the board clock: `bp_fpga = round(bp_60 * clk_hz / 60e6)`, so 521 → 434 at
 50 MHz. Keep host SCLK ≤ ~6 MHz (three-flop SCLK synchroniser inside).
 
-## Fit
+## Fit (measured on xc7z010clg400-1, self-test build)
 
-The design synthesises to 18,902 two-input gates, 6,139 muxes and 5,931 flops,
-with both 64×32 program stores inferred as distributed RAM (66 × RAM64M,
-12 × RAM32X1D, 6 × RAM32M in the first Vivado run). `fpga/build/utilization.rpt`
-carries the real LUT/FF counts on the XC7Z010 (17,600 LUTs / 35,200 FFs).
+| Resource | Used | Available | Utilisation |
+|---|---|---|---|
+| Slice LUTs | **3,512** | 17,600 | **19.95%** |
+| — of which distributed RAM | 300 | — | — |
+| Slice Registers | **1,715** | 35,200 | **4.87%** |
+| Block RAM tiles | 0 | 60 | 0% |
+| Bonded IOB | 3 | 100 | 3% (self-test build) |
+| WNS @ 50 MHz | **+8.945 ns** | — | — |
+| WHS | **+0.023 ns** | — | — |
+
+The register count confirms the important inference: the two 64×32 program
+stores became distributed RAM, so the 5,931 ASIC flops collapse to 1,715 on
+the FPGA. The 7010 is not tight at all — the earlier 11–15 k LUT estimate was
+far too pessimistic about LUT6 packing.
+
+Bitstream: `fpga/build/a7lite_selftest.bit`.
 
 ## What this is not
 

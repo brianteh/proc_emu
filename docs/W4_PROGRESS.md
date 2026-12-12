@@ -349,8 +349,12 @@ RTL; it does not prove timing. Timing is the three-corner STA above.
   clock-capable). Response: real Z7-Lite XDCs and `fpga/pins_7010.csv`, a
   3-pin self-test build (`N18`/`P15`/`U12`) that drives the design's host
   SPI on-chip and lights LED2 when ID, `IN_MAP` and `BIT_PERIOD` all match,
-  and a 24-pin header map on JP1. **Criticality: MEDIUM bench** — sign-off
-  is unaffected; the FPGA is a witness, not a gate.
+  and a 24-pin header map on JP1. Measured on the 7010: **3,512 LUTs
+  (19.95 %)**, **1,715 FFs (4.87 %)**, 0 BRAM, **WNS +8.945 ns** and
+  **WHS +0.023 ns** at 50 MHz, bitstream written — the program stores
+  infer as distributed RAM, so the flop count drops from 5,931 to 1,715
+  and the board is nowhere near full. **Criticality: MEDIUM bench** —
+  sign-off is unaffected; the FPGA is a witness, not a gate.
 
 ## Deferred (no board)
 

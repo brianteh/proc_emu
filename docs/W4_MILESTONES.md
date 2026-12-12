@@ -42,7 +42,7 @@
 | 15 | **Precheck passes 10/10**, DRC 0 items (F47) — Week-4 sign-off gates closed | `9cd39bb` |
 | 16 | Post-layout SDF simulation measured and **descoped** with reasons (F48) | `398614e` |
 | 17 | FPGA bench port for the MicroPhase A7-Lite (XC7Z010): top, real pin XDC, Vivado batch build, host-SPI loader | `b0b8f47` |
-| 18 | First Vivado build used the wrong board's pin file (A7-Lite); replaced with the **Z7-Lite** map from the vendor manual (`N18` clock, `P15`/`U12` LEDs, JP1 header) and a 3-pin self-test build that drives host SPI on-chip (F49) | this commit |
+| 18 | First Vivado build used the wrong board's pin file (A7-Lite); switched to the **Z7-Lite** map from the vendor manual (`N18` clock, `P15`/`U12` LEDs, JP1 header) and built a 3-pin self-test bitstream: **3,512 LUTs (19.95 %), 1,715 FFs (4.87 %), WNS +8.945 ns, WHS +0.023 ns** at 50 MHz (F49) | `223b5e6` |
 
 ## Numbers worth quoting
 
