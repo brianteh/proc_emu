@@ -71,7 +71,7 @@
         echo "—— proc_emu dev shell ————————————————————————————————"
         echo "  repo      $PROTOEMU_REPO"
         echo "  cocotb    ${cocotbVersion}   python $(python3 -V 2>&1 | cut -d' ' -f2)"
-        echo "  sim       iverilog $(iverilog -V 2>/dev/null | head -1 | awk '{print $2}')   verilator $(verilator --version | awk '{print $2}')   yosys $(yosys -V | awk '{print $2}')"
+        echo "  sim       iverilog $(iverilog -V 2>/dev/null | head -1 | awk '{print $4}')   verilator $(verilator --version | awk '{print $2}')   yosys $(yosys -V | awk '{print $2}')"
         echo "  loops     make help          # every fast target"
         echo "            make engine        # one-engine co-sim, Icarus"
         echo "            make engine SIM=verilator"
