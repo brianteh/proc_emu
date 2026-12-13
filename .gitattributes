@@ -1,7 +1,7 @@
 # Keep the repository text-clean across the Windows/WSL boundary: Git
-# stores LF, and Windows checkouts may use CRLF without producing
-# whole-file diffs.
-* text=auto
+# stores LF and checks it out as LF everywhere, so a Windows clone cannot
+# hand CRLF shell scripts to WSL (bash fails on the \r).
+* text=auto eol=lf
 *.bin binary
 *.fst binary
 *.gds binary

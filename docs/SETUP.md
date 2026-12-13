@@ -135,7 +135,7 @@ commands, the three clocks and the parameter-stripping trap are in
 | `rsync: No such file or directory` for `~/asic/protoemu` | run `bash sync_wsl.sh` once to create it |
 | Hardening hangs at 0 % CPU | Docker Desktop VM wedged; use `tools/run_sram_harden.sh` with `ENGINE=podman` |
 | `PDK_ROOT` / `CIEL_PDK_ROOT` mismatch | `run_gl_test.sh` exports the pinned CIEL path; do not override it with the raw `PDK_ROOT` for GL |
-| Shell scripts fail with `\r` | files checked out with CRLF; `git config core.autocrlf input` and re-checkout |
+| Shell scripts fail with `\r` | the checkout has CRLF; `.gitattributes` sets `eol=lf`, so `git rm --cached -r . && git reset --hard` (clean tree) — or `git config core.autocrlf false` and re-clone |
 | `sigrok` decodes nothing from a dump | raw `fst2vcd` output contains `$var parameter`; use `tools/fst_to_vcd.py` |
 
 ## 8. Minimal setup for protocol work
