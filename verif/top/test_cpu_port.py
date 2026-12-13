@@ -24,7 +24,8 @@ Two claims are measured here, not inferred:
 
 import cocotb
 
-from harness_top import bring_up, decode_uart, load_engine, spi_xfer, start_engine
+from harness_top import (bring_up, decode_uart, load_engine, spi_xfer,
+                         start_engine, uart_wave)
 
 CPU_CLK, CPU_MOSI, CPU_CS = 0, 1, 2       # engine vpins -> ui_in[3..5]
 CPU_MISO = 5                              # uio[0]
@@ -247,3 +248,98 @@ async def test_link_ack_byte(dut):
     assert acks[8] == LINK_NACK, (
         f"the frame sent into a full RX FIFO came back {acks[8]:#04x}, not "
         f"{LINK_NACK:#04x}: the ACK does not signal a drop")
+
+
+# ---------------------------------------------------------------------------
+# The ASYNCHRONOUS CPU port: two engines instead of one.
+#
+# No shared clock, so each direction owns its timing: a program cannot be
+# blocked in SHIFT_OUT for 8 bit periods and in WAIT_COND for a start edge at
+# the same time.  So the port costs two engines and the link gets the third --
+# exactly three, no spare:
+#
+#   eng0 uart_rx      CPU -> chip   (asynchronous, 8N1, no clock wire)
+#   eng1 uart_tx      chip -> CPU   (asynchronous)
+#   eng2 spi_slave_io the wire end  (clocked by the far end)
+#
+# No new program: the async port is a configuration of two programs that
+# already exist.  What the test measures is the whole chain in both
+# directions at once.
+
+ASYNC_IN = 3          # CPU's asynchronous TX -> eng0 DIN (ui_in[6])
+ASYNC_OUT = 8         # eng1 DATA -> uio[3], the harness's uart_log
+AL_MOSI, AL_CLK, AL_CS, AL_MISO = 1, 2, 4, 5
+AL_IDLE = (1 << ASYNC_IN) | (1 << AL_CS)
+AL_HALF = 30          # 1 MHz link clock
+
+
+async def async_link_frame(sim, mosi, half=AL_HALF):
+    """Clock one frame on the link pins; return the MISO byte."""
+    lo_cs = AL_IDLE & ~(1 << AL_CS)
+    for _ in range(12):
+        await sim.step(ext_in=lo_cs)
+    got = 0
+    for k in range(7, -1, -1):
+        lo = lo_cs | (((mosi >> k) & 1) << AL_MOSI)
+        hi = lo | (1 << AL_CLK)
+        for _ in range(half):
+            await sim.step(ext_in=lo)
+        for _ in range(6):
+            await sim.step(ext_in=hi)
+        got = (got << 1) | ((sim.uio_out >> (AL_MISO - 5)) & 1)
+        for _ in range(half - 6):
+            await sim.step(ext_in=hi)
+    for _ in range(12):
+        await sim.step(ext_in=AL_IDLE)
+    return got
+
+
+@cocotb.test()
+async def test_async_cpu_link_uses_three_engines(dut):
+    """Bidirectional and asynchronous: no clock wire to the CPU, two engines
+    for the port, the third for the wire.  A UART byte from the CPU must come
+    out of the link, and the byte clocked in from the wire must come out of
+    the UART transmitter -- in the same exchange."""
+    dut._log.info("async CPU port: two engines + one link engine")
+    sim = await bring_up(dut)
+
+    await load_engine(sim, 0, "uart_rx", bp=64, ext_in=AL_IDLE,
+                      maps={"DIN": ASYNC_IN})
+    await load_engine(sim, 1, "uart_tx", bp=UART_BP, ext_in=AL_IDLE,
+                      maps={"DATA": ASYNC_OUT})
+    await load_engine(sim, 2, "spi_slave_io", ext_in=AL_IDLE,
+                      maps={"DATA": AL_MISO, "DIN": AL_MOSI,
+                            "CIN": AL_CLK, "AIN": AL_CS})
+
+    await spi_xfer(sim, 0x08, 0x80 | 2, ext_in=AL_IDLE)   # ROUTE0: E0 -> E2
+    await spi_xfer(sim, 0x0A, 0x80 | 1, ext_in=AL_IDLE)   # ROUTE2: E2 -> E1
+    await spi_xfer(sim, 0x07, 0x05, ext_in=AL_IDLE)       # sources 0 and 2
+
+    for eng in (0, 1, 2):
+        await start_engine(sim, eng, ext_in=AL_IDLE)
+
+    # CPU -> chip, asynchronously: one 8N1 frame at 64 cycles/bit.
+    for lvl in [1] * 128 + uart_wave(0xA5, 64) + [1] * 128:
+        await sim.step(ext_in=(AL_IDLE & ~(1 << ASYNC_IN)) | (lvl << ASYNC_IN))
+
+    # It must have reached the link engine's TX FIFO before the frame starts.
+    for _ in range(60):
+        st = await spi_xfer(sim, 0x3B, read=True, ext_in=AL_IDLE)  # E2 TX_STATUS
+        if st & 0x1F:
+            break
+    else:
+        raise AssertionError("the UART byte never reached the link engine")
+
+    miso = await async_link_frame(sim, 0x5A)   # MISO carries the UART byte
+
+    for _ in range(24 * UART_BP):              # the link byte comes out of UART
+        await sim.step(ext_in=AL_IDLE)
+
+    uart = decode_uart(sim.uart_log, UART_BP)
+    dut._log.info("MISO %#04x  UART %s", miso, [hex(f) for f in uart[:4]])
+    assert miso == 0xA5, (
+        f"MISO carried {miso:#04x}; the asynchronous CPU byte did not reach "
+        f"the wire")
+    assert uart[:1] == [0x5A], (
+        f"the UART sent {[hex(f) for f in uart[:4]]}; the byte clocked in "
+        f"from the wire did not reach the CPU")

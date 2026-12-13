@@ -151,3 +151,39 @@ die — the same topology as two chips on a board — sends eight payloads with 
 slave drained, then a ninth into a full FIFO, and requires the master's RX FIFO
 to hold `0xAC` eight times and `0xFF` once.
 
+## The asynchronous port: two engines, and a measured comparison
+
+The port above is **bidirectional and synchronous**: one clock, so one engine
+can share the sample instant between the two directions. Remove the clock and
+that trick disappears — `SHIFT_OUT` blocks for eight bit periods while
+`WAIT_COND` waits for a start edge, and one program cannot be in both places.
+An asynchronous duplex port is therefore **two engines**, which spends the
+third one that the link would otherwise have:
+
+```
+eng0 uart_rx       CPU -> chip   (8N1, no clock wire)
+eng1 uart_tx       chip -> CPU   (8N1, no clock wire)
+eng2 spi_slave_io  the wire end  (clocked by the far end)
+```
+
+No new program is needed — the asynchronous port is a *configuration* of two
+programs that already existed. `test_async_cpu_link_uses_three_engines` runs the
+whole chain in one exchange: a UART frame from the CPU (`0xA5`) must appear on
+the link's MISO, and the byte clocked in on the wire (`0x5A`) must come out of
+the UART transmitter.
+
+| | Clocked port (1 engine) | Async port (2 engines) |
+|---|---|---|
+| CPU pins | CLK, MOSI, CS, MISO, +READY/OVR | TX, RX, +status |
+| Engines | 1 | 2 — **no spare left** for a second link |
+| Rate | set by the CPU's SPI divisor (395 kB/s measured at 3.75 MHz) | set by `BIT_PERIOD` (375 kB/s at BP 16, 11.5 kB/s at 115200) |
+| Constraint | none beyond the bit-period floor | CPU baud within ~±2 % of `60 MHz / BP` |
+| Clock wire | required | not required |
+
+The trade is explicit: the asynchronous port buys two pins and removes the
+clock wire, and pays an engine. Since pins are plentiful (19, of which the
+clocked port uses 5) and engines are not (3), the clocked port is the better
+default; the asynchronous one is for a CPU whose clock cannot be routed (long
+cable, isolation) or that has no usable SPI.
+
+
