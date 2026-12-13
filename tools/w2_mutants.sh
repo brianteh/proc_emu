@@ -60,8 +60,9 @@ PY
 # which also counts as a kill).
 run_suite() {
   local log="$1"
-  ( cd verif/engine && rm -rf sim_build results.xml && \
-    make SIM=icarus COCOTB_TEST_MODULES=test_usb ) > "$log" 2>&1
+  ( cd verif/engine && bash "$REPO/tools/with_lock.sh" verif-engine \
+      sh -c 'rm -rf sim_build results.xml && make SIM=icarus COCOTB_TEST_MODULES=test_usb' ) \
+    > "$log" 2>&1
   python3 - <<'PY'
 # cocotb writes JUnit XML with no failures= attribute: a failed test is a
 # <testcase> that CONTAINS a <failure> or <error> child. Count those.

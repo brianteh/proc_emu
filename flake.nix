@@ -34,6 +34,7 @@
           surfer # fast waveform viewer (better than GTKWave for long traces)
           sigrok-cli # external UART/SPI/I2C decode of dumps
           rsync # sync_wsl.sh, when a Windows mirror is configured
+          util-linux # flock: serialize suite runs (tools/with_lock.sh)
           verible
           gnumake
           gcc

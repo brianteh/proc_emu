@@ -91,14 +91,14 @@ capture() {
 
   (
     cd verif/engine || exit 1
-    rm -rf sim_build results.xml tb_engine.fst
     # Icarus: leave WAVES UNSET — WAVES=0 makes cocotb add -none, which
     # suppresses the tb's own $dumpvars. Verilator: WAVES=1 adds
     # --trace-fst so $dumpvars becomes an FST.
     local make_args=(SIM="$SIM" COCOTB_TEST_MODULES="$module"
                      COCOTB_TEST_FILTER="$filter")
     [ "$SIM" = verilator ] && make_args+=(WAVES=1)
-    make -B "${make_args[@]}"
+    bash "$REPO/tools/with_lock.sh" verif-engine \
+      sh -c "rm -rf sim_build results.xml tb_engine.fst && make -B ${make_args[*]}"
   ) > "build/waves/$case_name.$SIM.log" 2>&1
   local rc=$?
 

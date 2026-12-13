@@ -63,19 +63,19 @@ asm: check-tools
 	@echo "asm: $(words $(PROGRAMS)) programs -> build/"
 
 engine: asm
-	@cd verif/engine && $(MAKE) -B SIM=$(SIM)
+	@cd verif/engine && bash ../../tools/with_lock.sh verif-engine $(MAKE) -B SIM=$(SIM)
 
 top: asm
-	@cd verif/top && $(MAKE) -B SIM=$(SIM)
+	@cd verif/top && bash ../../tools/with_lock.sh verif-top $(MAKE) -B SIM=$(SIM)
 
 test: engine top
 
 # The fastest useful signal that the whole loop works: assemble, one engine
 # test (RTL vs golden) and one chip-top test (host SPI). Two compiles, ~1 min.
 smoke: asm
-	@cd verif/engine && $(MAKE) -B SIM=$(SIM) \
+	@cd verif/engine && bash ../../tools/with_lock.sh verif-engine $(MAKE) -B SIM=$(SIM) \
 	  COCOTB_TEST_MODULES=test_engine COCOTB_TEST_FILTER=test_uart_tx_matches_golden
-	@cd verif/top && $(MAKE) -B SIM=$(SIM) \
+	@cd verif/top && bash ../../tools/with_lock.sh verif-top $(MAKE) -B SIM=$(SIM) \
 	  COCOTB_TEST_MODULES=test_top COCOTB_TEST_FILTER=test_top_id_and_registers
 	@python3 tools/results.py --strict
 
@@ -87,7 +87,7 @@ results:
 # design in ~20 s), but only the named test runs.
 one: asm
 	@test -n "$(TEST)" || { echo "usage: make one MODULE=<module> TEST=<name> [SUITE=verif/engine]" >&2; exit 2; }
-	@cd $(SUITE) && $(MAKE) -B SIM=$(SIM) \
+	@cd $(SUITE) && bash ../../tools/with_lock.sh $(subst /,-,$(SUITE)) $(MAKE) -B SIM=$(SIM) \
 	  COCOTB_TEST_MODULES=$(MODULE) COCOTB_TEST_FILTER=$(TEST)
 
 # Re-run an already-built test without re-elaborating the design: cocotb's
@@ -95,7 +95,7 @@ one: asm
 # Use this while editing a test file; use `make one` when the RTL changed.
 retest:
 	@test -n "$(TEST)" || { echo "usage: make retest MODULE=<module> TEST=<name> [SUITE=verif/engine]" >&2; exit 2; }
-	@cd $(SUITE) && $(MAKE) SIM=$(SIM) \
+	@cd $(SUITE) && bash ../../tools/with_lock.sh $(subst /,-,$(SUITE)) $(MAKE) SIM=$(SIM) \
 	  COCOTB_TEST_MODULES=$(MODULE) COCOTB_TEST_FILTER=$(TEST)
 
 # Chip emulation: load a system (or one program) into the whole chip, drive
@@ -112,8 +112,8 @@ emu: asm
 	 EMU_CYCLES="$(CYCLES)" EMU_LOOPBACK="$(LOOPBACK)" \
 	 EMU_EXT_IN="$(EXT_IN)" EMU_EXT_UIO="$(EXT_UIO)" \
 	 EMU_EXPECT_FRAMES="$(EXPECT_FRAMES)" \
-	 EMU_OUT="$(if $(OUT),$(abspath $(OUT)) )" \
-	 $(MAKE) -B SIM=$(SIM) \
+	 EMU_OUT="$(if $(OUT),$(abspath $(OUT)))" \
+	 bash ../../tools/with_lock.sh verif-top $(MAKE) -B SIM=$(SIM) \
 	   COCOTB_TEST_MODULES=test_emu COCOTB_TEST_FILTER=test_chip_emulation
 
 # FPGA board bench, simulated: the 3-pin Z7-Lite self-test build (ID,

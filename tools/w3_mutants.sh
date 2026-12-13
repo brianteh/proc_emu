@@ -49,15 +49,17 @@ PY
 
 run_engine_usb() {
   local log="$LOGDIR/w3_mutant_engine.log"
-  ( cd verif/engine && rm -rf sim_build results.xml && \
-    make SIM=icarus COCOTB_TEST_MODULES=test_usb ) > "$log" 2>&1
+  ( cd verif/engine && bash "$REPO/tools/with_lock.sh" verif-engine \
+      sh -c 'rm -rf sim_build results.xml && make SIM=icarus COCOTB_TEST_MODULES=test_usb' ) \
+    > "$log" 2>&1
   fail_count verif/engine/results.xml
 }
 
 run_top() {
   local log="$LOGDIR/w3_mutant_top.log"
-  ( cd verif/top && rm -rf sim_build results.xml && \
-    make SIM=icarus COCOTB_TEST_MODULES=test_top ) > "$log" 2>&1
+  ( cd verif/top && bash "$REPO/tools/with_lock.sh" verif-top \
+      sh -c 'rm -rf sim_build results.xml && make SIM=icarus COCOTB_TEST_MODULES=test_top' ) \
+    > "$log" 2>&1
   fail_count verif/top/results.xml
 }
 

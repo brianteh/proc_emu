@@ -70,17 +70,20 @@ engine_icarus() {
 
 engine_verilator() {
   ( cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}/verif/engine" && \
-    rm -rf sim_build results.xml && make -B SIM=verilator )
+    bash "$REPO/tools/with_lock.sh" verif-engine \
+      sh -c 'rm -rf sim_build results.xml && make -B SIM=verilator' )
 }
 
 top_icarus() {
   ( cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}/verif/top" && \
-    rm -rf sim_build results.xml && make -B SIM=icarus )
+    bash "$REPO/tools/with_lock.sh" verif-top \
+      sh -c 'rm -rf sim_build results.xml && make -B SIM=icarus' )
 }
 
 top_verilator() {
   ( cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}/verif/top" && \
-    rm -rf sim_build results.xml && make -B SIM=verilator )
+    bash "$REPO/tools/with_lock.sh" verif-top \
+      sh -c 'rm -rf sim_build results.xml && make -B SIM=verilator' )
 }
 
 synth_top() {

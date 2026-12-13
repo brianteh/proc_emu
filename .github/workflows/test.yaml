@@ -23,6 +23,13 @@ jobs:
         shell: bash
         run: pip install -r test/requirements.txt
 
+      # The repository gate (`test/`) is two register checks; the design's
+      # own suites live in verif/ and were never run in CI. `make smoke`
+      # assembles the programs and runs one engine co-simulation plus one
+      # chip-top test (~1 min), which is enough to catch a broken tree.
+      - name: Smoke the real suites
+        run: make asm && make smoke
+
       - name: Run tests
         run: |
           cd test

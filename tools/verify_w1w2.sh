@@ -64,8 +64,8 @@ ICARUS_FAIL=$(grep -oE 'FAIL=[0-9]+' "$LOG" | tail -1 | cut -d= -f2)
 # -------------------------------------------------------------- 2. Verilator
 verilator_suite() {
   cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}/verif/engine" || return 1
-  rm -rf sim_build results.xml
-  make -B SIM=verilator
+  bash "$REPO/tools/with_lock.sh" verif-engine \
+    sh -c 'rm -rf sim_build results.xml && make -B SIM=verilator'
 }
 section "2/4  VERILATOR CO-SIMULATION" verilator_suite
 

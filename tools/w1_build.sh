@@ -20,8 +20,8 @@ done
 
 echo "=== RTL vs golden co-simulation (icarus) ==="
 cd verif/engine
-rm -rf sim_build results.xml
-make -B SIM=icarus 2>&1 | tail -30
+bash "$REPO/tools/with_lock.sh" verif-engine \
+  sh -c 'rm -rf sim_build results.xml && make -B SIM=icarus' 2>&1 | tail -30
 echo CO_SIM_OK
 
 if [ "${1:-}" = "--synth" ]; then

@@ -38,3 +38,6 @@ tt/
 
 # pi agent runtime state
 .pi/
+
+# suite run locks (tools/with_lock.sh)
+.locks/
