@@ -1,47 +1,46 @@
 #!/usr/bin/env bash
 # Stop the harden when detailed routing STOPS IMPROVING.
 #
-# Policy: a fixed pass number is the wrong gate -- this design read
-# 16,197 -> 15,177 -> 5,507 over three passes, so "halved by pass 10" would
-# have judged a layout that was still collapsing.  The gate watches the trend:
+# Two lessons are baked in:
 #
-#   passes > LOOKBACK and count(latest) >= count(latest - LOOKBACK)
-#       -> not declining: stop and say so
+#   * a fixed pass number is the wrong gate -- this design read
+#     16,197 -> 15,177 -> 5,507 over three passes, so "halved by pass 10" would
+#     have judged a layout that was still collapsing;
+#   * a single bad pass is not a trend -- pass 17 read 4,746 after pass 15's
+#     2,926, because DRT restarts phases and the count climbs while it rips up.
+#     So the gate compares the BEST count of the last N passes with the best of
+#     the N before it, and only stops when ten passes bring no new minimum.
 #
-# Liveness is checked with pgrep on the flow process, NOT by querying the
-# Docker API every minute: the daemon was already dying mid-run six times, and
-# the last thing in its log before each death was a stream of API calls from
-# this watchdog.  A watchdog that only speaks to Docker when it has to kill
-# something cannot be the thing that kills it.
+# Liveness is judged from the log's modification time, not by asking the
+# container runtime: the Docker daemon died seven times, and its log showed
+# this watchdog's API polling immediately before each death.
 #
-# usage: tools/drt_watchdog.sh <run_dir> <flow_log> [lookback]
+# usage: tools/drt_watchdog.sh <run_dir> <flow_log> [window]
 # exit:  0 the flow finished or routing reached zero / 3 halted / 4 not running
 set -uo pipefail
-RUN=${1:?usage: drt_watchdog.sh <run_dir> <flow_log> [lookback]}
-LOG=${2:?usage: drt_watchdog.sh <run_dir> <flow_log> [lookback]}
-LOOKBACK=${3:-5}
+RUN=${1:?usage: drt_watchdog.sh <run_dir> <flow_log> [window]}
+LOG=${2:?usage: drt_watchdog.sh <run_dir> <flow_log> [window]}
+WIN=${3:-5}
 HERE=$(cd "$(dirname "$0")" && pwd)
 VERDICT="$RUN/drt_gate.txt"
 IMG=ghcr.io/librelane/librelane:3.1.0.dev8
-ENGINE=${ENGINE:-docker}
 
 say() { echo "$(date -u +%H:%M:%S) $*" | tee -a "$VERDICT"; }
-
-flow_alive() {
-  pgrep -f 'librelane' > /dev/null 2>&1
-}
 
 halt() {
   say "GATE: $1"
   say "GATE: flow stopped -- routing is not declining"
-  for c in $($ENGINE ps -q --filter "ancestor=$IMG" 2>/dev/null); do
-    $ENGINE kill "$c" >/dev/null 2>&1
+  if command -v podman >/dev/null 2>&1; then
+    podman kill "$RUN" >/dev/null 2>&1
+  fi
+  for c in $(docker ps -q --filter "ancestor=$IMG" 2>/dev/null); do
+    docker kill "$c" >/dev/null 2>&1
   done
   pkill -f "librelane" >/dev/null 2>&1
   exit 3
 }
 
-say "watching $RUN: stop only if the count has not fallen over $LOOKBACK passes"
+say "watching $RUN: stop when $((2 * WIN)) passes bring no new minimum"
 
 while :; do
   sleep 60
@@ -50,16 +49,21 @@ while :; do
   if [ "$N" -gt 0 ]; then
     LAST=$(echo "$C" | awk '{print $NF}')
     [ "$LAST" -eq 0 ] && { say "routing reached 0 violations; watchdog exits"; exit 0; }
-    if [ "$N" -gt "$LOOKBACK" ]; then
-      PREV=$(echo "$C" | awk -v k="$LOOKBACK" '{print $(NF-k)}')
-      if [ "$LAST" -ge "$PREV" ]; then
-        halt "pass $((N-1)) = $LAST violations, pass $((N-1-LOOKBACK)) = $PREV: no decline over $LOOKBACK passes"
+    if [ "$N" -ge $((2 * WIN)) ]; then
+      RECENT=$(echo "$C" | awk -v n="$WIN" '{for (i = NF - n + 1; i <= NF; i++) print $i}' | sort -n | head -1)
+      PRIOR=$(echo "$C"  | awk -v n="$WIN" '{for (i = NF - 2*n + 1; i <= NF - n; i++) print $i}' | sort -n | head -1)
+      if [ "$RECENT" -ge "$PRIOR" ]; then
+        halt "best of the last $WIN passes = $RECENT, best of the $WIN before = $PRIOR: no new minimum"
       fi
-      say "declining: $PREV -> $LAST over $LOOKBACK passes; flow continues"
+      say "improving: minimum $PRIOR -> $RECENT; latest $LAST; flow continues"
     fi
   fi
-  if ! flow_alive; then
-    say "the flow process is gone; watchdog exits"
+  if [ ! -f "$LOG" ]; then
+    say "the log is gone; watchdog exits"
+    exit 4
+  fi
+  if [ -z "$(find "$LOG" -mmin -12 2>/dev/null)" ]; then
+    say "the log has not changed for 12 minutes; watchdog exits"
     exit 4
   fi
 done

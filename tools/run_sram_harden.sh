@@ -56,14 +56,24 @@ ENGINE="$ENGINE" nohup bash tools/drt_watchdog.sh "runs/$RUN" "$LOG" \
 IMG=ghcr.io/librelane/librelane:3.1.0.dev8
 if [ "$ENGINE" = "podman" ]; then
   export PODMAN_IGNORE_CGROUPSV1_WARNING=1
-  podman run --rm --userns=keep-id \
+  # DETACHED on purpose: a previous run reached pass 17 and then died with
+  # EXIT=137 (SIGKILL) when the shell that launched it went away.  A detached
+  # container is owned by conmon, not by this script, so the flow survives the
+  # launcher; the script only *waits* on it.
+  podman rm -f "$RUN" > /dev/null 2>&1 || true
+  podman run -d --name "$RUN" --userns=keep-id \
     -v "$HOME:$HOME" \
     -e PDK_ROOT="$PDK_ROOT" \
     -w "$PWD" --network host --security-opt seccomp=unconfined \
     "$IMG" \
     python3 -m librelane --pdk-root "$PDK_ROOT" --pdk "$PDK" \
       --run-tag "$RUN" --force-run-dir "runs/$RUN" "${ARGS[@]}" \
-      src/config_merged.json > "$LOG" 2>&1
+      src/config_merged.json > /dev/null
+  # A reader, not the owner: if this dies the container keeps running.
+  setsid nohup podman logs -f "$RUN" > "$LOG" 2>&1 &
+  RC=$(podman wait "$RUN" 2>/dev/null | tail -1)
+  echo "EXIT=${RC:-unknown}" >> "$LOG"
+  podman rm -f "$RUN" > /dev/null 2>&1 || true
 else
   python -m librelane --pdk-root "$PDK_ROOT" --docker-no-tty --dockerized \
     --pdk-root "$PDK_ROOT" --pdk "$PDK" \
