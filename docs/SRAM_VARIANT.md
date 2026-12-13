@@ -66,3 +66,25 @@ store is 2,048 flops replaced by one macro.
 
 No GDS yet: the branch is synthesis-clean and test-clean, PnR is the
 remaining work.
+
+## Could a fourth engine fit?
+
+Area yes, architecture no (not on this branch):
+
+| Configuration | Area | vs core (1,208,000 um2) |
+|---|---|---|
+| 2 engines, flop store (shipped) | 712,741 um2 | 58.99% |
+| 3 engines, flop store | 1,226,966 um2 | 101.556% (no) |
+| 3 engines, SRAM (this branch) | 604,531 um2 | ~50% |
+| 4 engines, SRAM (estimate) | ~750,000-800,000 um2 | ~62-66% |
+
+Placement: four 702.83 x 74.87 um macros fit either stacked (300 um of
+height, ~79% density for the logic) or in a 2 x 2 grid (150 um of height,
+~57% density; 2 x 702.83 = 1406 um of the 1718 um core width).
+
+The blocker is the RTL/toolchain, not area: `route0..3` with source 3 =
+host, a 2-bit destination field, a 4-bit `dst_taken`/`br_en`, the `0x40`
+register base and the 3-engine pin-mux loop all assume three engines.
+A fourth engine needs a fifth source and a 3-bit destination, i.e. wider
+bridge/route registers and host-map changes.
+
