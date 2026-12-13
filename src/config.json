@@ -53,21 +53,21 @@
         "u_top.u_e0.u_store.u_macro": {
           "location": [
             20.16,
-            40.32
+            20.16
           ],
           "orientation": "FS"
         },
         "u_top.u_e1.u_store.u_macro": {
           "location": [
             20.16,
-            200.16
+            110.4
           ],
           "orientation": "FS"
         },
         "u_top.u_e2.u_store.u_macro": {
           "location": [
             20.16,
-            360.0
+            200.64
           ],
           "orientation": "FS"
         }
@@ -76,8 +76,11 @@
   },
   "PDN_MACRO_CONNECTIONS": [
     "u_top\\.u_e0\\.u_store\\.u_macro VPWR VGND VDD! VSS!",
+    "u_top\\.u_e0\\.u_store\\.u_macro VPWR VGND VDDARRAY! VSS!",
     "u_top\\.u_e1\\.u_store\\.u_macro VPWR VGND VDD! VSS!",
-    "u_top\\.u_e2\\.u_store\\.u_macro VPWR VGND VDD! VSS!"
+    "u_top\\.u_e1\\.u_store\\.u_macro VPWR VGND VDDARRAY! VSS!",
+    "u_top\\.u_e2\\.u_store\\.u_macro VPWR VGND VDD! VSS!",
+    "u_top\\.u_e2\\.u_store\\.u_macro VPWR VGND VDDARRAY! VSS!"
   ],
   "PDN_CFG": "dir::pdn_cfg.tcl",
   "EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER": true,
@@ -91,5 +94,7 @@
   ],
   "OPENROAD_THREADS": 4,
   "PL_ROUTABILITY_DRIVEN": true,
-  "DRT_OPT_ITERS": 1
+  "DRT_OPT_ITERS": 64,
+  "//drt": "Per-pass violation counts come from the router's own reports (DRT_SAVE_DRC_REPORT_ITERS=1), not the block-buffered log: see tools/drt_counts.py and the pass-10 progress gate in tools/drt_watchdog.sh.",
+  "DRT_SAVE_DRC_REPORT_ITERS": 1
 }
