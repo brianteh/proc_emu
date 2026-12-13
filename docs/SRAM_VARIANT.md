@@ -47,23 +47,22 @@ store is 2,048 flops replaced by one macro.
   `u_top.u_eN.u_store.u_macro`.
 - PDN: `pdn_cfg.tcl` + `Project.ExtendPowerStripes` (the reference
   project's IHP-SRAM recipe), `PDN_MACRO_CONNECTIONS` set for all three.
-- **Current blocker:** `OpenROAD.GlobalPlacement` fails with
-  `[GRT-0010] Instance _32622_ is not placed`, inside OpenROAD's
-  routability-driven Nesterov iteration (`GPL-0040`), with
-  `PL_TARGET_DENSITY_PCT` 40, 55 and 80. The three 702.83 x 74.87 um
-  macros at FS orientation occupy three full-width row bands (the macro is
-  exactly the core's width), so roughly a third of the core height is
-  unavailable to the placer.
-- **Rotating the macros does not work:** a 90-degree orientation (W) makes
-  the footprint 75 x 703 um and frees the rows, but the reference PDN
-  recipe's `Project.ExtendPowerStripes` assumes the macro's column
-  direction; the power-grid check then fails (`PSM-0069` on VPWR/VGND)
-  and the flow stops at GeneratePDN.
-- **Next levers:** use the narrower `RM_IHPSG13_1P_64x16_c2` macro (two
-  per engine, 40 words each bank) so a row band is not fully blocked;
-  or keep one 64x32 per engine and give the placer a real region/halo
-  (`PL_MACRO_HALO`, `MACRO_PLACEMENT`) so cells are never assigned to a
-  blocked row; or extend the PDN step to handle a rotated macro.
+- **GRT-0010 root cause (fixed):** the unplaced instance `_32622_` was an
+  `sg13cmos5l_IOPadOut16mA` **pad cell that ABC had mapped into the
+  netlist** — the IO liberty is read for timing, so technology mapping can
+  pick a pad cell for a buffer. It has no legal location, so GlobalPlacement
+  died. `EXTRA_EXCLUDED_CELLS = ["sg13cmos5l_IOPad*"]` keeps IO cells out of
+  synthesis; GlobalPlacement then passes.
+- **DRT-0418 (fixed):** the macro's pins are on **Metal2**, whose tracks are
+  offset 0, pitch **0.48 um**. Macro origins at (20, 110, 200) are off that
+  grid, so every pin reported "no pins on routing grid". Origins are now
+  multiples of 0.48: `(20.16, 20.16)`, `(20.16, 95.52)`,
+  `(20.16, 170.88)`, with ~0.5 um between rows.
+- **Routing:** the first unaligned attempt reached 4189 violations; the
+  aligned full flow is running (4 threads, routability-driven off).
+- **Next levers if DRT still does not converge:** reduce `DRT_OPT_ITERS`,
+  raise the gap between macro rows, or switch to the two 64x16 macros per
+  engine so no row is fully blocked.
 
 No GDS yet: the branch is synthesis-clean and test-clean, PnR is the
 remaining work.

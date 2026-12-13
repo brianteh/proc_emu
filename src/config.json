@@ -52,22 +52,22 @@
       "instances": {
         "u_top.u_e0.u_store.u_macro": {
           "location": [
-            20.0,
-            20.0
+            20.16,
+            20.16
           ],
           "orientation": "FS"
         },
         "u_top.u_e1.u_store.u_macro": {
           "location": [
-            20.0,
-            110.0
+            20.16,
+            95.52
           ],
           "orientation": "FS"
         },
         "u_top.u_e2.u_store.u_macro": {
           "location": [
-            20.0,
-            200.0
+            20.16,
+            170.88
           ],
           "orientation": "FS"
         }
@@ -88,5 +88,7 @@
   "EXTRA_EXCLUDED_CELLS": [
     "sg13cmos5l_IOPad*",
     "sg13cmos5l_IOPadIn*"
-  ]
+  ],
+  "OPENROAD_THREADS": 4,
+  "PL_ROUTABILITY_DRIVEN": false
 }
