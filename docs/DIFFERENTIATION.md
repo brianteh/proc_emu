@@ -72,6 +72,14 @@ Claims that can be checked in this repository, each with its evidence:
    cycle-exactly in `tools/golden.py`. Note: **having an SRAM is not unique**
    — the reference has one in v2 (256×32). The difference is the two-port
    arrangement and the prefetch, not the presence of a macro.
+5. **A translator, not only an emulator.** Because an endpoint is one engine
+   and the payload path is the crossbar, two endpoints plus two routes convert
+   protocol A to protocol B with **no host in the payload path** — so the same
+   die that emulates one protocol also *checks* one against another. A pass is
+   a byte-level differential test across a foreign protocol, which is the
+   cheapest way to prove a new protocol image works before any peer hardware
+   exists. Recorded in `docs/CAPABILITY_TRANSLATOR.md`; the wiring rules are
+   `docs/TRANSLATION_TOPOLOGY.md`.
 
 ## What we do **not** claim
 
@@ -83,7 +91,9 @@ Claims that can be checked in this repository, each with its evidence:
 - **No CRC-32, no parallel PHY.** The CRC LFSR is 16 bits, and the engines
   are 1-bit sequencers: MII/RMII are out of reach by construction
   (`docs/ARCH_REVIEW.md`, `docs/LIMITATIONS.md`).
-- **No USB device stack.** Packet-level reflexes only.
+- **No USB device stack.** Packet-level reflexes only. The signalling half
+  (a real J/K/SE0 pair) has a plan in `docs/USB_LS_PAIR_MODE.md`; the
+  transaction layer is not designed.
 - **No novelty claim on the ISA.** Action words, `POP_TX`/`PUSH_RX`,
   `WAIT_COND`, lanes — this lineage is public in the reference repository and
   we say so.

@@ -1,5 +1,9 @@
 # Architecture Proposal — Protocol Emulator ASIC
 
+> **Superseded — kept for history.** This was the v0 proposal; the implemented
+> design is in `src/`, the distilled decisions are in `ARCH_REVIEW.md`, and the
+> reading map is `docs/INDEX.md`.
+
 > Status: **DRAFT for decision** — v0 smoke design (fixed UART TX) is hardened
 > through the CMOS5L flow; this document decides what replaces it.
 > Constraints: 8×4 tiles (~32K logic cells), 24 digital pins (8 in / 8 out /

@@ -5,6 +5,12 @@
 > stores, 8-byte engine/host FIFOs, 60 MHz, 8×4 tile. The third engine and
 > the SRAM program store are intentionally not in this configuration; they
 > are the long-term path (see `docs/W4_PROGRESS.md`, F27/F39).
+>
+> **Configuration note.** This document describes the *2-engine harden of
+> record*. The working tree in `src/` builds the *3-engine SRAM* variant
+> (`docs/SRAM_VARIANT.md`, ≈50 % area). Both are true of their own
+> configuration; see `docs/INDEX.md` §"Which configuration are you reading
+> about?" before quoting a number.
 
 This document records what the configuration can and cannot do so the
 limitations are not discovered by a future protocol program.

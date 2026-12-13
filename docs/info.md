@@ -1,32 +1,60 @@
-<!---
-
-This file is used to generate your project datasheet. Please fill in the information below and delete any unused
-sections.
-
-You can also include images in this folder and reference them in the markdown. Each image must be less than
-512 kb in size, and the combined size of all images must be less than 1 MB.
--->
-
 ## How it works
 
-This is the **flow bring-up milestone** for a protocol emulator ASIC entry to the
-Jane Street / Tiny Tapeout competition: a UART transmitter (115200 baud, 8N1)
-that continuously sends an incrementing byte counter on `uo[0]`, straight from
-RTL with no fixed-function protocol blocks. It proves the full path — RTL →
-cocotb tests → LibreLane → CMOS5L GDS — before the programmable protocol
-engine replaces this fixed-function placeholder.
+A **microcoded protocol emulator**. Three isolated engine slices share 19
+digital pins and a byte crossbar. Each engine executes a 64-word, 32-bit
+microcode program from its own program store (an IHP two-port SRAM in this
+build) and drives one DATA/CLK/AUX pin group; UART, SPI, I²C, JTAG, SWD, PS/2,
+CAN and a low-speed USB packet reflex are **programs, not fixed-function
+blocks**. The RTL supplies only generic assists: line codecs (NRZ, NRZI,
+Manchester transmit), bit stuffing (USB, CAN), DPLL edge re-basing and a
+multi-polynomial CRC-16. The protocol itself is the program, so a protocol that
+did not exist at tape-out is loaded the same way as UART.
+
+A host SPI slave loads the programs and configuration and provides 8-byte
+TX/RX queues per engine, plus a 4×4 route table (`ROUTE0..3`, `BRIDGE_EN`) that
+moves one byte per destination per clock between engine queues and the host.
+Two endpoints plus two routes therefore convert protocol A to protocol B with
+no host in the payload path — the emulator is also a translator.
+
+There is no non-volatile memory on the die. At every power-up the host loads
+the program image, the configuration registers and the pin maps; the chip then
+runs without further host involvement.
+
+| Pin | Use |
+|---|---|
+| `ui_in[0..2]` | Host SPI: CS_N, SCLK, MOSI |
+| `ui_in[7..3]` | Engine virtual pins 0-4 (input only) |
+| `uio[7..0]` | Engine virtual pins 5-12 (bidirectional, optional open-drain) |
+| `uo_out[0]` | Host SPI MISO |
+| `uo_out[1]` | Host IRQ |
+| `uo_out[7..2]` | Engine virtual pins 13-18 (output only) |
+
+Bit periods are expressed in clock cycles, so the host selects them for the
+board's clock. The design closes timing at 60 MHz.
 
 ## How to test
 
-After reset release, capture `uo[0]` with a logic analyser or USB-UART adapter
-at **115200 baud, 8N1** (50 MHz design clock). The chip transmits byte `0x00`,
-then `0x01`, `0x02`, ... incrementing forever. Any standard serial terminal
-(e.g. `python -m serial.tools.miniterm`, 115200) shows the counter scrolling.
+1. Drive the host SPI in mode 0 with the 5-byte address-decoded transaction
+   described in `docs/HOST_INTERFACE.md`.
+2. Program an engine: write `PROG_ADDR`, stream 32-bit words through
+   `PROG_DATA`, write `BIT_PERIOD`, `CODEC_CFG`, `IN_MAP` and `OUT_MAP`, then
+   set `ENG_CTRL` to run.
+3. Watch the engine pins with a logic analyser; `uo_out[1]` raises the host IRQ
+   when a program requests it. `docs/MANUAL_TESTING.md` has the expected
+   waveforms for UART, SPI, I²C and USB-style traffic.
+4. For a no-host demonstration, preload the host TX queue, enable `BRIDGE_EN`
+   and one route, and read the received bytes back from the host RX queue —
+   `docs/W3_PROGRESS.md` records the SPI↔UART version of this.
 
-The cocotb test decodes the stream cycle-by-cycle and asserts the byte
-sequence, every data bit, and the stop bit.
+The RTL is verified by cycle-exact co-simulation against a Python reference
+model (`tools/golden.py`) for every engine program, by chip-top tests for the
+host bus, loader, bridge and zero-host path, and by gate-level simulation of
+the hardened netlist.
 
 ## External hardware
 
-None for this milestone. A USB-UART adapter on `uo[0]` (with the demo board's
-3.3 V I/O) shows the output.
+An SPI master at 3.3 V on the host pins: an RP2040/Pico (driver in
+`fpga/pico/`) or an FT232H. A logic analyser on the engine pins is enough to
+read any emulated protocol. Connecting a real peer only requires wiring the
+engine pins as that protocol expects; there are no fixed-function protocol
+pins to work around.

@@ -1,5 +1,9 @@
 # SRAM three-engine variant — status
 
+> Branch record for the **3-engine SRAM** configuration (≈50 % of the core),
+> not the shipped 2-engine flop harden (`LIMITATIONS.md`, `W4_PROGRESS.md`).
+> Map and configuration table: `docs/INDEX.md`.
+
 Branch: `feat/three-engine-sram` (off `main` at `d6b7d57`).
 
 ## What the variant is

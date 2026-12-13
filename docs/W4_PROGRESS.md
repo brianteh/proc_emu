@@ -1,5 +1,9 @@
 # Week-4 Progress — ASIC harden of record (no FPGA board)
 
+> **Configuration:** this record is the *2-engine flop* harden (712,741 µm² =
+> 58.99 %, WNS +1.2463 ns). The tree also carries the *3-engine SRAM* variant
+> (`SRAM_VARIANT.md`). See `docs/INDEX.md` before quoting a number.
+
 > 2026-12-12. There is no FPGA board yet, so Week 4 takes the ASIC path:
 > put the verified top behind the Tiny Tapeout wrapper, target 60 MHz on
 > the 8×4 tile, run the harden of record, gate-level simulation and the
