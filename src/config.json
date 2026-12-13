@@ -55,21 +55,21 @@
             20.16,
             40.32
           ],
-          "orientation": "S"
+          "orientation": "FS"
         },
         "u_top.u_e1.u_store.u_macro": {
           "location": [
             20.16,
             200.16
           ],
-          "orientation": "S"
+          "orientation": "FS"
         },
         "u_top.u_e2.u_store.u_macro": {
           "location": [
             20.16,
             360.0
           ],
-          "orientation": "S"
+          "orientation": "FS"
         }
       }
     }
