@@ -1,104 +1,74 @@
-# Setup and toolchain
+# Setup and toolchain — overview
 
-> 2026-12-13. What a new collaborator installs to run the suites, the flow and
-> the external decoders — and the honest state of this machine. Verification
-> architecture (what each suite proves): `docs/VERIFICATION.md`. Map:
-> `docs/INDEX.md`.
+> 2026-12-13. Pick the guide for your machine, then come back here for the
+> shared facts: the directory layout, what to install, the first run, and the
+> failures people actually hit. Verification architecture:
+> `docs/VERIFICATION.md`. Reading map: `docs/INDEX.md`.
 
-## 1. The split: Windows and WSL
+## 1. Pick your platform
 
-| Where | What runs |
-|---|---|
-| **Windows** | git, editor, `sigrok-cli` (decode converted dumps), optional GTKWave/PulseView, Vivado (FPGA bench only) |
-| **WSL (bash)** | Icarus/Verilator + cocotb suites, the assembler, golden model, LibreLane harden, GTKWave/fst2vcd |
-
-The repo scripts assume the WSL layout that `env.sh` encodes:
-
-```bash
-PDK_ROOT          = ~/ttsetup/pdk              # ihp-sg13cmos5l
-CIEL_PDK_ROOT     = ~/ttsetup/pdk/ciel/ihp-sg13/versions/<pinned hash>
-LIBRELANE_TAG     = 3.1.0.dev8
-venv              = ~/ttsetup/venv             # activated by env.sh
-OSS CAD Suite     = ~/tools/oss-cad-suite/bin   # iverilog, verilator, yosys, gtkwave
-working copy      = ~/asic/protoemu            # sync_wsl.sh target
-```
-
-`sync_wsl.sh` rsyncs `D:\asic_workspace\protocol_emulator_janestreet\ttihp-verilog-template`
-into `~/asic/protoemu`, excluding `.git`, `runs/`, `tt/`, `build/`. It uses
-`--delete`, so the Windows tree is the source of truth. If you move the repo,
-edit the two hard-coded paths in `sync_wsl.sh` and `tools/wave.sh`.
-
-## 2. What you need
-
-| Tool | Used for | Comes from |
+| Host | Step-by-step guide | What runs where |
 |---|---|---|
-| Git for Windows | clone/commit | git-scm.com |
-| WSL 2 + a distro | everything below | `wsl --install -d Ubuntu` |
-| Python 3.10+ | assembler, golden model, cocotb | distro package |
-| **OSS CAD Suite** | `iverilog`, `verilator`, `yosys`, `gtkwave` (`fst2vcd`) | YosysHQ `oss-cad-suite-build` release, linux-x64 tarball |
-| **cocotb 2.1.0** + pytest | the suites | `test/requirements.txt` |
-| **LibreLane + PDK** | harden, GL sim, precheck | `tt/` bootstrap + Docker/podman |
-| Docker Desktop *or* podman | the LibreLane container | image `ghcr.io/librelane/librelane:3.1.0.dev8` |
-| `sigrok-cli` | external decode (UART/SPI/I²C) | sigrok nightly installer (already on this Windows box) |
-| cocotbext-* (optional) | third-party VIP peers | `cocotbext-spi>=0.6.2`, `cocotbext-uart`, `cocotbext-i2c` |
-| Vivado (optional) | FPGA bench bitstream only | AMD |
+| **Windows 10/11** (no Linux/macOS machine) | `SETUP_WINDOWS.md` | flow and simulators in **WSL 2**; editing, dump decoding, Vivado on Windows |
+| **Linux** (Ubuntu/Debian/Fedora/Arch) | `SETUP_LINUX.md` | everything natively, one clone |
+| macOS | — | **untested.** The simulators and LibreLane are Linux tools; Docker Desktop + Homebrew may work, but nothing here was validated on it. Use a Linux VM or a Linux machine for the flow. |
 
-You do **not** need: a commercial simulator, UVM, a board, or a chip. A
-protocol-only change needs none of the flow tools.
+Both guides end in the same layout, so the commands below are identical
+afterwards.
 
-## 3. One-time setup (WSL)
+## 2. The layout every script assumes
 
-```bash
-# 0. work from the canonical tree on the Windows mount
-cd /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template
+| Path | Role | Set by |
+|---|---|---|
+| `~/asic/protoemu` | working copy where every script runs (`cd`s here) | `sync_wsl.sh` (Windows) or your clone (Linux) |
+| `~/ttsetup/venv` | Python venv, activated by `env.sh` | you |
+| `~/ttsetup/pdk` | IHP PDK (`PDK_ROOT`, pinned `CIEL_PDK_ROOT`) | the TT tool |
+| `~/tools/oss-cad-suite/bin` | `iverilog`, `verilator`, `yosys`, `gtkwave` | you |
+| `ghcr.io/librelane/librelane:3.1.0.dev8` | the harden image | Docker/podman |
 
-# 1. base packages
-sudo apt update && sudo apt install -y python3 python3-venv python3-pip rsync
+`env.sh` is the single place these are defined; source it (every script does)
+and do not duplicate the paths elsewhere.
 
-# 2. OSS CAD Suite (pick the current linux-x64 nightly)
-mkdir -p ~/tools && cd ~/tools
-#   download oss-cad-suite-linux-x64-<date>.tgz from
-#   https://github.com/YosysHQ/oss-cad-suite-build/releases  then:
-tar xzf oss-cad-suite-linux-x64-*.tgz
-#   env.sh adds ~/tools/oss-cad-suite/bin to PATH when it exists
+`sync_wsl.sh` mirrors a Windows checkout into `~/asic/protoemu` with
+`rsync --delete`. On native Linux there is no `/mnt/d`, so it exits 0 and the
+clone itself is the working copy; set `PROTOEMU_SRC` only if you keep a Windows
+mirror as well.
 
-# 3. Python environment (the one env.sh activates)
-python3 -m venv ~/ttsetup/venv
-source ~/ttsetup/venv/bin/activate
-pip install -r test/requirements.txt          # cocotb==2.1.0, pytest
+## 3. What you need
 
-# 4. optional: third-party VIP for the external cross-check
-pip install "cocotbext-spi>=0.6.2" cocotbext-uart cocotbext-i2c
+| Tool | Used for | Required? |
+|---|---|---|
+| git, Python 3.10+ | repo, assembler, golden model, cocotb | yes |
+| OSS CAD Suite (`iverilog`, `verilator`, `gtkwave`) | the suites, waveforms | yes (distro packages work but drift) |
+| cocotb 2.1.0 + pytest | the suites | yes — `test/requirements.txt` |
+| LibreLane + PDK + Docker/podman | harden, GL sim, precheck | only for `src/` changes |
+| sigrok-cli | external decode of UART/SPI/I²C dumps | recommended |
+| cocotbext-* | third-party VIP peers | optional |
+| Vivado | FPGA bench bitstream | optional |
 
-# 5. create the WSL working copy, then the flow packages
-bash sync_wsl.sh                              # -> ~/asic/protoemu
-cd ~/asic/protoemu
-uv pip install -r tt/requirements.txt librelane==3.1.0.dev8   # uv or pip
-```
-
-Then, for every session and after every sync:
-
-```bash
-bash sync_wsl.sh          # Windows tree -> ~/asic/protoemu (rsync --delete)
-source env.sh             # PDK, venv, OSS CAD Suite PATH, cd to the work copy
-```
-
-`env.sh` assumes the WSL working copy already exists; create it once with
-`bash sync_wsl.sh` before the first `source`.
+Not needed: a commercial simulator, UVM, a board, or a chip.
 
 ## 4. First run — what "working" looks like
 
-| Command | Expected |
-|---|---|
-| `bash tools/verify_w1w2.sh` | engine suites PASS, then `MUTANT KILLED` for each of the 4 datapath mutants, ending `ALL_MUTANTS_KILLED` |
-| `bash run_rtl_test.sh` | assembles every `programs/*.asm`, then the top suite PASS |
-| `bash tools/w3_build.sh` | both simulators, Week-3 mutants, synthesis probes |
-| `bash tools/wave.sh uart_tx` | `build/waves/uart_tx.icarus.fst`, opens GTKWave |
-| `python3 tools/fst_to_vcd.py build/waves/uart_tx.icarus.fst` | a VCD a decoder can read |
-| `sigrok-cli -i build/waves/uart_tx.icarus.vcd -I vcd --show` | channel list (run this on Windows, or install sigrok in WSL) |
+```bash
+cd ~/asic/protoemu
+source env.sh                  # prints "env ready: PDK=... librelane=..."
 
-Times: the two suites are minutes; mutants add a few more; the harden is hours
-and only needed when `src/` or `config.json` changes.
+bash tools/verify_w1w2.sh      # engine suites, then 4 mutants
+bash run_rtl_test.sh           # assembles every programs/*.asm, top suite
+bash tools/w3_build.sh         # both simulators, Week-3 mutants, synth probes
+bash tools/wave.sh uart_tx     # build/waves/uart_tx.icarus.fst + GTKWave
+python3 tools/fst_to_vcd.py build/waves/uart_tx.icarus.fst
+```
+
+| Command | Pass looks like |
+|---|---|
+| `verify_w1w2.sh` | suite PASS lines, `MUTANT KILLED` ×4, `ALL_MUTANTS_KILLED` |
+| `run_rtl_test.sh` | top suite PASS (host SPI, loader, bridge, translation, CPU port) |
+| `w3_build.sh` | both simulators PASS, `ALL_W3_MUTANTS_KILLED`, synth probes report |
+| `fst_to_vcd.py` | `... (dropped 59 parameter decls, 59 ids)` |
+
+Times: suites are minutes, mutants a few more, the harden is hours.
 
 ## 5. The flow (only when RTL or constraints change)
 
@@ -109,58 +79,64 @@ bash run_gl_test.sh         # gate level, IHP cell models
 bash run_precheck.sh        # KLayout checks, pinned venv
 ```
 
-`run_sram_harden.sh` runs the same image directly under podman
-(`ENGINE=podman`) if Docker Desktop is unstable; `ENGINE=docker` is the
-default. The image is `ghcr.io/librelane/librelane:3.1.0.dev8`; pull it once.
-`HARDEN_RESUME=1 HARDEN_FROM=<step>` restarts from a named step instead of
-repeating PnP.
+Podman instead of Docker Desktop: `ENGINE=podman bash tools/run_sram_harden.sh`.
+The image is `ghcr.io/librelane/librelane:3.1.0.dev8`; pull it once.
 
-## 6. Decoding dumps on Windows
+## 6. Decoding dumps
 
-`sigrok-cli` is installed at `C:\Program Files\sigrok\sigrok-cli\sigrok-cli.exe`
-and on the user `PATH` (new shells). `fst2vcd` lives in WSL
-(`apt install gtkwave`) and `tools/fst_to_vcd.py` wraps it. The exact decoder
-commands, the three clocks and the parameter-stripping trap are in
-`docs/EXTERNAL_CROSSCHECK.md`.
+`sigrok-cli` is a Windows install with its directory on the user `PATH`, or a
+distro package (`apt install sigrok-cli`) / AppImage on Linux. `fst2vcd` comes
+with GTKWave (WSL package or OSS CAD Suite) and `tools/fst_to_vcd.py` wraps it
+because raw `fst2vcd` output contains `$var parameter`, which sigrok rejects.
 
-## 7. Troubleshooting
+```bash
+python3 tools/fst_to_vcd.py build/waves/uart_tx.icarus.fst
+sigrok-cli -i build/waves/uart_tx.icarus.vcd -I vcd --show
+```
+
+Decoder commands, channel names and the three clocks: `docs/EXTERNAL_CROSSCHECK.md`.
+
+## 7. Troubleshooting (shared)
 
 | Symptom | Cause / fix |
 |---|---|
-| `iverilog: command not found` | OSS CAD Suite missing, or `env.sh` not sourced; check `~/tools/oss-cad-suite/bin` |
+| `iverilog: command not found` | OSS CAD Suite missing, or `env.sh` not sourced |
 | `ModuleNotFoundError: cocotb` | venv not active; `source ~/ttsetup/venv/bin/activate` |
 | `ImportError: cannot import name 'BaseClock'` | cocotb 2.x with old `cocotbext-spi`; use `>=0.6.2` or add the shim |
-| `fst2vcd: command not found` | `sudo apt install gtkwave` (or use OSS CAD Suite's copy) |
-| `env.sh: .../venv/bin/activate: No such file` | step 3 not done, or venv lives elsewhere — `env.sh` is the single place to change |
-| `rsync: No such file or directory` for `~/asic/protoemu` | run `bash sync_wsl.sh` once to create it |
-| Hardening hangs at 0 % CPU | Docker Desktop VM wedged; use `tools/run_sram_harden.sh` with `ENGINE=podman` |
-| `PDK_ROOT` / `CIEL_PDK_ROOT` mismatch | `run_gl_test.sh` exports the pinned CIEL path; do not override it with the raw `PDK_ROOT` for GL |
-| Shell scripts fail with `\r` | the checkout has CRLF; `.gitattributes` sets `eol=lf`, so `git rm --cached -r . && git reset --hard` (clean tree) — or `git config core.autocrlf false` and re-clone |
-| `sigrok` decodes nothing from a dump | raw `fst2vcd` output contains `$var parameter`; use `tools/fst_to_vcd.py` |
+| `fst2vcd: command not found` | `apt install gtkwave`, or use OSS CAD Suite's copy |
+| `env.sh: .../venv/bin/activate: No such file` | venv not created, or `HOME` differs from setup (sudo, container) |
+| `cd: .../asic/protoemu: No such file` | clone it there, or run `sync_wsl.sh` on Windows |
+| `LD_LIBRARY_PATH`/tool mismatch after an upgrade | re-extract OSS CAD Suite; do not mix distro and Suite binaries |
+| `docker: permission denied` | `usermod -aG docker` then a fresh login |
+| `sigrok` decodes nothing from a dump | raw `fst2vcd` output; use `tools/fst_to_vcd.py` |
+| Scripts fail with `\r` | CRLF checkout; `.gitattributes` pins `eol=lf` — clean re-checkout |
+
+Platform-specific traps (WSL mounts, Docker Desktop wedging, Wayland, disk)
+are in `SETUP_WINDOWS.md` §9 and `SETUP_LINUX.md` §9.
 
 ## 8. Minimal setup for protocol work
 
-To write and test a new protocol you need only: Python, OSS CAD Suite
-(`iverilog`), cocotb, and the repo. No PDK, no Docker, no harden.
+Python, OSS CAD Suite (`iverilog`), cocotb, the repo. No PDK, Docker or
+harden:
 
 ```bash
-bash sync_wsl.sh && source env.sh
+cd ~/asic/protoemu && source env.sh
 python3 tools/asm.py programs/my_proto.asm -o build/my_proto
 cd verif/engine && make SIM=icarus COCOTB_TEST_MODULES=test_mine
 ```
 
-Add the program to `programs/`, keep the test on `load_and_start` + `CoSim`
-(so all 17 observables are compared), and see `docs/VERIFICATION.md` §11.
+Keep the new test on `load_and_start` + `CoSim` so all 17 observables are
+compared; see `docs/VERIFICATION.md` §11.
 
 ## 9. State of this machine (2026-12-13)
 
 Checked, so nobody re-diagnoses it:
 
-- **Windows**: git, Python 3.14, `sigrok-cli` 0.8.0-git installed and on the
-  user `PATH`; no iverilog, no GTKWave.
+- **Windows**: git, Python 3.14, `sigrok-cli` 0.8.0-git on the user `PATH`;
+  no iverilog, no GTKWave.
 - **WSL Ubuntu 22.04**: `gtkwave`/`fst2vcd` installed; **no iverilog,
-  verilator or cocotb**, and no `~/asic/protoemu` working copy.
+  verilator or cocotb**, no `~/asic/protoemu` working copy yet.
 - **WSL Kali**: bare.
 
-So the suites cannot run on this machine yet. Steps 2-4 in §3 (OSS CAD Suite,
-venv + `requirements.txt`, sync) are the whole gap; the decoders already work.
+So the suites cannot run here until §3 of `SETUP_WINDOWS.md` is done; the
+decoders already work. On a Linux machine, follow `SETUP_LINUX.md` from §1.

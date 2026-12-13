@@ -64,7 +64,8 @@ path).
 `MANUAL_TESTING.md` (waveforms).
 
 **Setting up a machine**
-`SETUP.md` → `env.sh` → `sync_wsl.sh` → `tools/verify_w1w2.sh`.
+`SETUP.md` (choose the platform) → `SETUP_WINDOWS.md` or `SETUP_LINUX.md` →
+`env.sh` → `tools/verify_w1w2.sh`.
 
 **Changing the RTL or the flow**
 `W1_SYNTH.md` (why flops vs SRAM, engine count) → `W4_PROGRESS.md` (the harden
@@ -93,7 +94,9 @@ planning.
 | Document | Status | Contents |
 |---|---|---|
 | `LIMITATIONS.md` | record | The supported envelope of the 2-engine harden, and the list of what it cannot do |
-| `SETUP.md` | current | Toolchain (WSL, OSS CAD Suite, cocotb, LibreLane), the layout `env.sh` expects, first run, troubleshooting |
+| `SETUP.md` | current | Toolchain overview: the layout `env.sh` expects, requirements, first run, shared troubleshooting |
+| `SETUP_WINDOWS.md` | current | Windows 10/11 with no Linux/macOS machine: WSL 2, OSS CAD Suite, Docker Desktop/podman, Windows-side decoding, host traps |
+| `SETUP_LINUX.md` | current | Native Linux: packages per distro, the one clone path, simulators, container runtime, sigrok/GTKWave, distro traps |
 | `DIFFERENTIATION.md` | current | Prior-art sweep (13 competition repos, PIO/PRU, commercial bridges) and the claims this entry can defend |
 | `CAPABILITY_TRANSLATOR.md` | current | Emulator *and* translator from the same primitives; why translation is a byte-level differential test; verification ladder |
 | `ARCHITECTURE_PROPOSAL.md` | draft | The original v0 proposal; the fixed-function UART smoke design. Superseded, kept for history |
@@ -153,7 +156,7 @@ planning.
 | Area / timing / utilisation | `W4_PROGRESS.md`, `W4_MILESTONES.md`, `SRAM_VARIANT.md` |
 | Why is there no NVM / why load every power-up? | `info.md`, `HOST_INTERFACE.md` |
 | How do I check a protocol with an outside tool? | `EXTERNAL_CROSSCHECK.md` (sigrok, cocotbext, real hardware) |
-| How do I install the toolchain / why won't a suite run? | `SETUP.md` |
+| How do I install the toolchain / why won't a suite run? | `SETUP.md`, then `SETUP_WINDOWS.md` or `SETUP_LINUX.md` |
 | What does a test prove, and how do I add one? | `VERIFICATION.md` (§11 is the checklist) |
 | How do I know a test is not vacuous? | `VERIFICATION.md` §8 (mutants and refusals) |
 | Why does USB stop at one line? | `USB_LS_PAIR_MODE.md`, `EXTERNAL_CROSSCHECK.md` §USB |

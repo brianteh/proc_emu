@@ -3,7 +3,8 @@
 # Copies runs/wokwi/final/nl/<top>.nl.v into verif/top and runs the top suite
 # against the IHP CMOS5L standard-cell models.
 set -euo pipefail
-source /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template/env.sh
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$REPO/env.sh"
 export PDK_ROOT="$CIEL_PDK_ROOT"
 
 TOP_MODULE=$(./tt/tt_tool.py --pdk "$PDK" --print-top-module)

@@ -8,7 +8,8 @@
 # the first gate after detailed routing). Completed steps are loaded from
 # their state_out.json, so PnR is not repeated.
 set -euo pipefail
-source /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template/env.sh
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$REPO/env.sh"
 
 # The TT tool needs src/user_config.json, generated from src/config.json +
 # info.yaml. It is a WSL-side generated file and is excluded from sync.

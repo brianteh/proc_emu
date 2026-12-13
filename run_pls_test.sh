@@ -24,7 +24,8 @@
 # This is a spot check, not a sign-off gate: STA at three corners remains the
 # timing sign-off, and an SDF run only covers the vectors it executes.
 set -euo pipefail
-source /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template/env.sh
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$REPO/env.sh"
 export PDK_ROOT="$CIEL_PDK_ROOT"
 
 TOP_MODULE=$(./tt/tt_tool.py --pdk "$PDK" --print-top-module)

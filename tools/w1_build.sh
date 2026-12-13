@@ -6,7 +6,7 @@
 #   bash tools/w1_build.sh --synth    # + synthesis probe (yosys + CMOS5L)
 set -euo pipefail
 
-REPO=/mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$REPO/env.sh"
 
 cd ~/asic/protoemu

@@ -27,7 +27,7 @@ set -uo pipefail
 RUN=${1:-sram_g8}
 FROM=${2:-}
 ENGINE=${ENGINE:-docker}
-REPO=/mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 export PDK_ROOT="$HOME/ttsetup/pdk"
 export PDK=ihp-sg13cmos5l

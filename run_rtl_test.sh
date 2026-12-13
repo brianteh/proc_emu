@@ -2,7 +2,8 @@
 # RTL test of the real chip top (host SPI + engines + bridge), not the old
 # smoke design. Assembles the demo programs then runs the cocotb top suite.
 set -euo pipefail
-source /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template/env.sh
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$REPO/env.sh"
 
 cd "$HOME/asic/protoemu"
 # Every program the top suite loads.  The list used to be hand-written, so a

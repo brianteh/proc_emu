@@ -18,7 +18,8 @@ increment, planned in `docs/USB_LS_PAIR_MODE.md`.
 configuration each document describes, the conventions, and a "where to find X"
 lookup. The short path for a new collaborator:
 
-1. `docs/SETUP.md` — install the toolchain; this is the one to do first.
+1. `docs/SETUP.md` — install the toolchain; Windows and Linux each have a
+   step-by-step guide (`SETUP_WINDOWS.md`, `SETUP_LINUX.md`). Do this first.
 2. `docs/LIMITATIONS.md` — what the chip is, and what it is not.
 3. `docs/ISA.md` — the 32-bit microcode a protocol is written in (frozen v0).
 4. `docs/DATA_PATH.md` — how a byte moves: two FIFOs, the shifter, the crossbar.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Environment for the Tiny Tapeout IHP CMOS5L flow (WSL kali-linux).
+# Environment for the Tiny Tapeout IHP CMOS5L flow (WSL or native Linux).
 # Source this before any tt_tool.py / make / cocotb command:
-#   source /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template/env.sh
+#   source env.sh          (from the repo root; every script does this itself)
 
 export PDK_ROOT="$HOME/ttsetup/pdk"
 export PDK=ihp-sg13cmos5l
@@ -19,5 +19,10 @@ if [ -d "$HOME/tools/oss-cad-suite/bin" ]; then
   export PATH="$HOME/tools/oss-cad-suite/bin:$PATH"
 fi
 
-cd "$HOME/asic/protoemu"
+if [ -d "$HOME/asic/protoemu" ]; then
+  cd "$HOME/asic/protoemu"
+else
+  echo "env: no working copy at $HOME/asic/protoemu" >&2
+  echo "env:  Windows -> run sync_wsl.sh;  native Linux -> clone there" >&2
+fi
 echo "env ready: PDK=$PDK PDK_ROOT=$PDK_ROOT librelane=$LIBRELANE_TAG"

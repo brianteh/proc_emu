@@ -2,7 +2,8 @@
 # Run the Tiny Tapeout precheck locally against the hardened GDS.
 # For ihp-sg13cmos5l all checks are KLayout/Python (no Magic needed).
 set -euo pipefail
-source /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template/env.sh
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$REPO/env.sh"
 
 TOP_MODULE=$(./tt/tt_tool.py --pdk "$PDK" --print-top-module)
 echo "TOP_MODULE=$TOP_MODULE"
