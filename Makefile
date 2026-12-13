@@ -22,6 +22,7 @@
 #   make w3                      the full Week-3 build (both sims, mutants, synth)
 #   make verify                  Week-1/2 one-command re-verification
 #   make wave CASE=uart_tx      (WAVE_GUI=0 by default under nix)
+#   make flow-check             can the ASIC flow run here? (PDK/image/venv)
 #   make clean
 #
 # Everything runs in-tree; no ~/asic/protoemu copy is needed.
@@ -40,7 +41,7 @@ PROGRAMS := $(notdir $(basename $(wildcard programs/*.asm)))
 
 .DEFAULT_GOAL := help
 .PHONY: help asm engine top test one smoke emu board lint synth mutants w3 \
-        verify wave rtl-test results fmt clean check-tools
+        verify wave rtl-test results fmt clean check-tools flow-check
 
 help:
 	@sed -n '/^#   /p' $(MAKEFILE_LIST) | sed 's/^#   /  /'
@@ -150,6 +151,11 @@ w3: asm
 
 verify: asm
 	bash tools/verify_w1w2.sh $(if $(NO_SYNTH),--no-synth,) $(if $(NO_MUTANTS),--no-mutants,)
+
+# The four prerequisites of the GDS path fail late and expensively (a missing
+# PDK surfaces 40 minutes into a run), so check all of them up front.
+flow-check:
+	@bash tools/flow_check.sh $(if $(JSON),--json)
 
 rtl-test:
 	bash run_rtl_test.sh

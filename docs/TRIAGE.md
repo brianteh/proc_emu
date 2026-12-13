@@ -60,7 +60,7 @@ commands.
 |---|---|---|
 | PDK `ihp-sg13cmos5l` at `~/ttsetup/pdk` | harden, GL cell models, precheck, the IHP-liberty synth probe | multi-GB, fetched by the TT tool / `ciel` on first use |
 | `tt/` (Tiny Tapeout support tools) | `run_harden.sh`, `run_gl_test.sh`, `run_precheck.sh`, `run_config.sh` | **cloned on this machine** (`git clone --depth 1 …/tt-support-tools tt`, gitignored) |
-| a venv with `librelane==3.1.0.dev8` | `tt/tt_tool.py` (it imports `librelane_utils`) | `nix develop .#flow` has the tools, not that Python package |
+| a venv with `librelane==3.1.0.dev8` | `tt/tt_tool.py --create-user-config`, via the local `tt/librelane_utils.py` (which imports `klayout`) | `nix develop .#flow` has the tools, not that Python package |
 | `runs/wokwi/final/nl/<top>.nl.v` | `run_gl_test.sh` | produced by a completed harden |
 | `harden_artifacts/` | cited by `W4_PROGRESS.md` and `INDEX.md` | not in the tree; produced by a harden (`runs/` is gitignored) |
 | Vivado + a bitstream | `fpga/build.tcl` | optional: `make board` covers the self-test logic in sim |

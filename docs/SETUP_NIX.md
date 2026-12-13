@@ -163,16 +163,50 @@ bash run_rtl_test.sh                                 # must be green first
 bash run_harden.sh                                   # hours
 ```
 
-**B. A pinned venv on the host** (what `docs/SETUP_LINUX.md` §5 does):
+**B. A pinned venv on the host** (what `docs/SETUP_LINUX.md` §5 does).
+Use **Python 3.12**: `tt/requirements.txt` was pip-compiled for 3.13 and
+several pins have no 3.14 wheels. Verified on this host:
 
 ```bash
-nix develop .#flow
-uv venv --python 3.14 ~/ttsetup/venv && source ~/ttsetup/venv/bin/activate
-uv pip install -r test/requirements.txt "librelane==3.1.0.dev8"
+uv venv --python 3.12 ~/ttsetup/venv
+uv pip install --python ~/ttsetup/venv/bin/python \
+    -r tt/requirements.txt "librelane==3.1.0.dev8"
 ```
 
 `env.sh` activates `~/ttsetup/venv` automatically when it exists, so both
-paths keep working without edits.
+paths keep working without edits. The venv is needed even under path A:
+`run_harden.sh` starts with `tt_tool.py --create-user-config`, which imports
+`tt/librelane_utils.py` (via `klayout`) and resolves the flow version, so
+`librelane` must be importable *outside* the container even when the harden
+itself runs in one.
+
+### The PDK (one time, ~GBs, pinned commit)
+
+`env.sh` points `CIEL_PDK_ROOT` at the version dir the tt-gds-action
+precheck uses (commit `e73adb40`), and ciel stores by commit hash, so fetch
+**that** commit or the paths will not resolve:
+
+```bash
+~/ttsetup/venv/bin/ciel fetch --pdk ihp-sg13cmos5l \
+    --pdk-root "$HOME/ttsetup/pdk" e73adb4045731ddec21634146d536380057f6a26
+```
+
+`ciel fetch` installs without enabling; nothing needs `ciel enable`. The
+SRAM macro this variant instantiates is inside that tree
+(`libs.ref/sg13cmos5l_sram`), which is why a PDK fetched for a non-SRAM
+project is not enough.
+
+### Verify before you spend hours
+
+```bash
+make flow-check        # -> FLOW_READY, or names exactly what is absent
+make flow-check JSON=1 # {"ok": true, "checks": [...]}
+```
+
+It checks the four things that otherwise fail *late*: the venv's
+`librelane` version (must equal `LIBRELANE_TAG`), the PDK **and** the SRAM
+`.lib` under `CIEL_PDK_ROOT`, the container runtime plus the pinned image,
+and (informational only) the native tools for the `ENGINE=podman` path.
 
 ### What the flow still needs from outside the tree
 
@@ -183,7 +217,7 @@ scripts depend on files that are not in the repository:
 | Missing | Needed by | How to get it |
 |---|---|---|
 | `tt/` (Tiny Tapeout support tools) | all four scripts, `run_harden.sh` first thing | `git clone https://github.com/TinyTapeout/tt-support-tools tt` |
-| PDK `ihp-sg13cmos5l` at `~/ttsetup/pdk` | harden, GL cell models, precheck | fetched by the TT tool on first use (~GBs) |
+| PDK `ihp-sg13cmos5l` at `~/ttsetup/pdk` | harden, GL cell models, precheck | `ciel fetch` the pinned commit (§6 above), ~GBs |
 | `runs/wokwi/final/nl/<top>.nl.v` | `run_gl_test.sh` (gate level) | produced by a completed harden |
 | `harden_artifacts/` | cited by `W4_PROGRESS.md` / `INDEX.md` | produced by a completed harden (`runs/` is gitignored) |
 
