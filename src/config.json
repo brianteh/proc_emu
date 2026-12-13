@@ -55,21 +55,21 @@
             20.16,
             40.32
           ],
-          "orientation": "FS"
+          "orientation": "S"
         },
         "u_top.u_e1.u_store.u_macro": {
           "location": [
-            740.16,
-            40.32
+            20.16,
+            200.16
           ],
-          "orientation": "FS"
+          "orientation": "S"
         },
         "u_top.u_e2.u_store.u_macro": {
           "location": [
             20.16,
-            600.0
+            360.0
           ],
-          "orientation": "FS"
+          "orientation": "S"
         }
       }
     }
@@ -90,5 +90,6 @@
     "sg13cmos5l_IOPadIn*"
   ],
   "OPENROAD_THREADS": 4,
-  "PL_ROUTABILITY_DRIVEN": true
+  "PL_ROUTABILITY_DRIVEN": true,
+  "DRT_OPT_ITERS": 1
 }
