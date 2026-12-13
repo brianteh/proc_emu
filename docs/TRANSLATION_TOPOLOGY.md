@@ -6,6 +6,8 @@
 
 ## The picture
 
+One direction:
+
 ```text
 device A ──SPI──> [engine 0: SPI master] ─bridge─> [engine 1: UART TX] ──UART──> device B
 ```
@@ -13,14 +15,42 @@ device A ──SPI──> [engine 0: SPI master] ─bridge─> [engine 1: UART T
 The chip is in the middle. Each engine is one endpoint; the bridge moves
 bytes from engine 0's RX FIFO to engine 1's TX FIFO.
 
+Both directions at once (built and measured 2026-12-13):
+
+```text
+UART wire  ──> [E1 uart_rx] ──RX FIFO──> ROUTE1 ──> [E2 TX FIFO] ──> [E2 spi_slave_io] ──> MISO
+SPI MOSI   ──> [E2 spi_slave_io] ──RX FIFO──> ROUTE2 ──> [E0 TX FIFO] ──> [E0 uart_tx] ──> UART wire
+```
+
+E2 samples MOSI and drives MISO on the same SCK edges; the two UART arrows are
+the same physical wire, one direction each.
+
+Three engines, because **one program is one engine** — there is no
+multi-lane program format, so UART TX, UART RX and the SPI slave each need
+their own slice. The crossbar enables both sources at once (`BRIDGE_EN`
+bits 1 and 2), each destination has its own 8-deep TX FIFO, and the two
+routes use different sources *and* different destinations, which is the only
+combination the toolchain accepts.
+
+Measured by `test_translate_spi_uart_both_directions`
+(`verif/top/test_translate.py`, top suite 16/16): each round drives a byte
+into the UART wire and clocks one 1 MHz SPI frame; from that same frame MISO
+carried the UART byte (`0xA5`, `0x3C`) while the frame's MOSI byte (`0x5A`,
+`0xC3`) came out of the UART transmitter. Every MISO bit is also checked for
+`uio_oe`, so a released pin cannot pass as a driven one.
+
 ## The four rules
 
 1. **The chip must be the clock master on the side it receives from**, if
    that side is to be paced. For SPI that means **device A is the SPI
    slave** and the chip is the SPI master: the chip asserts CS and
    generates SCLK, so it alone decides when the next transaction starts.
-   All shipped SPI programs (`spi_master`, `spi_master_paced`,
+   All shipped SPI master programs (`spi_master`, `spi_master_paced`,
    `spi_master_rdy`) assume this.
+   **The corollary:** being able to *transmit* on a slave side does not
+   confer pacing. `spi_slave_io` sends MISO, but the master still owns
+   SCLK, so when that side is the producer the flow-control answer is
+   unchanged — the far end must pace itself or honour a ready line.
 2. **The chip sets both rates.** `BIT_PERIOD` on the SPI engine
    (`BP = 60 MHz / f_SCLK`, chosen from device A's `f_max`) and the baud
    on the UART engine (what device B expects). Both are set at load time,
@@ -37,11 +67,30 @@ bytes from engine 0's RX FIFO to engine 1's TX FIFO.
 
 | | Device A = SPI slave | Device A = SPI master |
 |---|---|---|
-| Chip role | SPI master | SPI **slave** — `programs/spi_slave.asm` (receive-only, mode 0) |
+| Chip role | SPI master | SPI **slave** — `programs/spi_slave_io.asm` (full duplex, mode 0); `spi_slave.asm` is the cheaper receive-only variant (21 vs 48 words, no MISO) |
 | Who sets SCLK | **the chip** | device A |
 | Can the chip pace A? | **yes** | **no** — A owns the clock |
 | Flow control | pacing or ready line | only A's firmware (ready/IRQ pin, bounded bursts) or rate matching |
-| Data envelope | any rate A supports | ≈5–10 MHz receive, ≈2–4 MHz full duplex |
+| Data envelope | any rate A supports | ~1.4 MHz duplex at BP 8 (1 MHz measured), ~1.5 MHz receive-only, ~2.5 MHz duplex at BP 4 |
+
+The envelope is the slave's *instruction* cost, not a transistor limit: one
+bit is `WAIT_COND` (~3 cycles of synchroniser + edge latency) plus the shifts
+themselves, so the master's half period must exceed roughly
+`3 + SHIFT_IN + SHIFT_OUT` cycles. `spi_slave_io` at BP 8 spends ~20 cycles
+per bit, hence a half period comfortably above 20 cycles at 60 MHz; BP 4
+halves the two shifts and raises the ceiling. Only the 1 MHz point has been
+measured end to end.
+
+## Both directions are not symmetric
+
+| Direction | Wire rates | Verdict |
+|---|---|---|
+| UART → SPI | ~11.5 kB/s in (BP 521), ~125 kB/s out at 1 MHz | safe; the SPI side idles |
+| SPI → UART | ~125 kB/s in, ~11.5 kB/s out | needs pacing or a ready line: 8 + 8 bytes ≈ 1.4 ms of buffer at that ratio |
+
+Same bridge, same 16-byte budget, opposite conclusion — because the UART
+cannot be back-pressured and the SPI slave's master will not slow down on
+its own.
 
 ## Which flow-control mechanism
 
@@ -64,9 +113,20 @@ bytes from engine 0's RX FIFO to engine 1's TX FIFO.
 
 Each engine has **3 drive slots** (`DATA`/`CLK`/`AUX`) and 3 input maps
 (`DIN`/`CIN`/`AIN`) over 19 shared vpins (0–4 input-only, 5–12
-bidirectional, 13–18 output-only). An SPI master uses all three drive
-slots, which is why a ready line usually goes on the consumer side (a UART
-transmitter uses only one).
+bidirectional, 13–18 output-only).
+
+| Role | Drive slots | Input maps |
+|---|---|---|
+| SPI master | 3 (`DATA` MOSI, `CLK` SCLK, `AUX` CS) | 1 (`DIN` MISO) |
+| SPI slave, receive-only | 0 | 3 (`DIN` MOSI, `CIN` SCLK, `AIN` CS) |
+| SPI slave, full duplex | 1 (`DATA` MISO) | 3 (as above) |
+| UART TX / RX | 1 | 1 |
+
+So a ready line usually goes on the **consumer** side: the master case has no
+drive slot left, while the full-duplex slave has two spare and the UART
+transmitter has two. The duplex slave releases MISO between frames
+(`SET_PINS ..., 0x00`), so a shared MISO bus sees the master's idle level
+there, not a driven one.
 
 ## What not to expect
 
@@ -77,3 +137,6 @@ transmitter uses only one).
 - A long pacing gap is fine for CS-framed SPI and an idling UART, but not
   for a device with a maximum CS-high time or a continuous-clock
   requirement.
+- MISO on the duplex slave is **not** tri-stated mid-frame: the idle pattern
+  is driven high (0xFF), so a master that expects a floating line during its
+  own turnaround sees a driven high instead.
