@@ -35,7 +35,7 @@ authoritative.
 | TT repository gate | `make -C test` | **2/2 PASS** (was: could not compile) |
 | RTL lint | `make lint` | no errors, warnings only |
 | Generic synthesis | `make synth` | elaborates; cell count in output |
-| Mutants (Week-2 + Week-3) | `make mutants` | see `build/logs/verify_w3.log` |
+| Mutants (Week-2 + Week-3) | `make mutants` | 4 + 4 killed; per-mutant logs in `build/logs/mutant_*.log`, `w3_mutant_*.log` |
 
 Not run here, and why: the harden/GL/precheck chain (§4), SDF/PLS, and the
 synthesised-cell probe against the real IHP liberty (`tools/w1_build.sh
@@ -77,8 +77,43 @@ chain is reproducible only after one harden on the same machine.
 | `test/README.md`, `docs/SETUP.md` §3 | `test/` is the template's cocotb bench | it was the *old smoke design's* bench; retargeted here (T2) |
 | `docs/LIMITATIONS.md` | "two engines, no third engine" | true of the 2-engine harden of record; the tree instantiates `u_e2` (SRAM variant). `INDEX.md` explains this — read it before quoting |
 | `test/requirements.txt` | `pytest==8.4.2` | nixpkgs ships 9.1.1; cocotb 2.1.0 is unaffected (nothing imports pytest directly) |
-| `fix_klayout_*.sh` (9 scripts at the root) | workarounds for a deb-extracted KLayout on WSL | unnecessary on nix: `nix develop .#flow` provides `klayout` 0.30.13, the version the precheck pin (`>=0.30.8,<0.31`) accepts. The shell was evaluated, not exercised, here |
+| `fix_klayout_*.sh` (8 scripts at the root) | workarounds for a deb-extracted KLayout on WSL | unnecessary on nix: `nix develop .#flow` provides `klayout` 0.30.13, the version the precheck pin (`>=0.30.8,<0.31`) accepts. The shell was evaluated, not exercised, here |
 | `.devcontainer/` | Ubuntu 24.04 + pip LibreLane | superseded by `flake.nix` for this host; kept for GitHub Codespaces users |
+
+## 5.1 Findings from the two read-only reviews, and what was done
+
+An independent roast and a code review of the branch were run after the
+first commit. Everything below was reproduced before changing anything.
+
+| # | Finding | Action |
+|---|---|---|
+| R1 | `test_emu.py` `_mask_for` returned the *value* where the caller needed a *mask*, so a `0` level could not clear a line: `EMU_DRIVE` never produced a start bit | fixed (mask + value); verified: driving `3C,C3` on vpin 3 now reaches `HOST_RX` as `0x3C,0xC3` |
+| R2 | the synthesis probes read `pe_engine.v` without `pe_sram_64x32.v` or `-DPE_SRAM_BEHAV`, so they could only pass on a machine *without* the PDK | fixed in `w1_build.sh` and `w3_build.sh` |
+| R3 | `w2_mutants.sh`/`w3_mutants.sh` passed `COCOTB_TEST_MODULES=test_usb` as an environment prefix, which the Makefile's own assignment overrides — so each mutant ran all 25 tests, not the 5 it targets | passed as a command-line assignment; the USB mutant now runs `TESTS=5` (5× faster) and the "which test kills it" claim is real |
+| R4 | `w3_mutants.sh` had no restore trap; an interrupt left mutated RTL in `src/` | trap + pre-run snapshot + byte-compare restore check in both mutant scripts |
+| R5 | a missing `results.xml` was scored as a *kill*, and there was no green baseline — a broken environment would report `ALL_MUTANTS_KILLED` | baseline run first; 99 = `MUTANT ERROR`, never a kill |
+| R6 | `make synth` piped yosys into `tail`, so its exit status was `tail`'s: it could not fail, and printed no count | writes `build/synth.log`, fails on yosys rc, prints the cell count (54472 today) |
+| R7 | `make w3` had no `asm` prerequisite while the chip-top suite loads programs `w3_build.sh` does not assemble | `w3: asm` |
+| R8 | test modules were a hard-coded list, so a new `test_*.py` was silently never run | discovered from `test_*.py` (excluding `test_emu` at the top) |
+| R9 | `make emu` forced `BP=16` on every engine and reported the program's `521` as the bit period | per-pin effective BP, `bp_forced` in the report, `BP=` empty means "native" |
+| R10 | `.sys` `pin_class` (open-drain) was never written to `PIN_CLASS` (0x0C) | applied from the manifest |
+| R11 | `EMU_DRIVE`/`EXT_IN`/`EXT_UIO`/`ARGS` documented but not forwarded by the Makefile | forwarded |
+| R12 | `nix/vivado.nix` named the wrapper `vivado-fhs`, so the documented `result/bin/vivado` did not exist | `name = "vivado"` |
+| R13 | the verdict block was not `tee`'d into the log, so `build/logs/verify_w3.log` ended at the last section with no result | verdict wrapped in `tee -a`; `ALL GREEN (synthesis skipped: no PDK)` when applicable |
+| R14 | `$(PWD)` in the suites does not follow `make -C`, so `make -C test` compiled the wrong tree | `$(CURDIR)` in `test/`, `verif/engine`, `verif/top`; `make -C test` now works |
+| R15 | tool version was unchecked; under cocotb 1.x the module/filter variables are ignored and every test runs | `check-tools` greps the installed `Makefile.inc` for `COCOTB_TEST_MODULES` (a version *string* check is unreliable: this packaging reports `0.0.0`) |
+
+Known and not addressed (deliberately, they are structural):
+
+- four independent UART/NRZI decoder copies (`verif/engine/harness.py`,
+  `verif/top/harness_top.py`, `test_usb.py`, `tools/usb_*_debug.py`);
+  consolidating them is a real change with its own risk, and `test_usb.py`'s
+  copy is independent on purpose.
+- the root-level WSL/KLayout archaeology (8 `fix_klayout_*.sh`, `wsl_setup.sh`,
+  `sync_wsl.sh`, `.devcontainer/`) is still in place; on nix it is dead weight.
+  `sync_wsl.sh` remains a no-op unless `/mnt/d` exists.
+- `tools/asm.py` now refuses a program longer than the 64-word store, but
+  nothing checks the per-engine FIFO depth or the 19-pin map at assembly time.
 
 ## 6. Where the development loop stands after this pass
 

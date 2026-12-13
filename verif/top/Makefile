@@ -12,8 +12,8 @@ GATES ?= no
 # carry specify blocks, so iverilog needs -gspecify to honour them.
 SDF_ANNOTATE ?= no
 
-SRC_DIR = $(PWD)/../../src
-TB = $(PWD)/tb_top.v
+SRC_DIR = $(CURDIR)/../../src
+TB = $(CURDIR)/tb_top.v
 
 ifeq ($(GATES),yes)
 SIM_BUILD = sim_build/gl
@@ -40,7 +40,9 @@ endif
 VERILOG_SOURCES += $(TB)
 
 TOPLEVEL = tb_top
-COCOTB_TEST_MODULES = test_top,test_translate,test_cpu_port,test_match
+# Discovered, not listed (test_emu is a bench, run only via `make emu`).
+COCOTB_TEST_MODULES := $(shell ls $(CURDIR)/test_*.py 2>/dev/null | \
+  sed 's|.*/||;s|\.py$$||' | grep -v '^test_emu$$' | paste -sd, -)
 
 export PYTHONPATH := $(PWD)/../../tools:$(PWD)$(if $(PYTHONPATH),:$(PYTHONPATH))
 

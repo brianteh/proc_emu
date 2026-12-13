@@ -18,6 +18,17 @@ bash "$REPO/sync_wsl.sh" >/dev/null
 LOGDIR=build/logs
 mkdir -p "$LOGDIR"
 
+# This script replaces files in src/ in place. w2_mutants restored from a
+# trap; this one historically did not, so an interrupt left mutated RTL
+# behind. Snapshot the tree and restore on any exit.
+SNAPSHOT=$(mktemp -d)
+cp src/*.v "$SNAPSHOT"/ 2>/dev/null
+restore_all() {
+  cp "$SNAPSHOT"/*.v src/ 2>/dev/null
+  rm -f src/*.w3orig src/*.orig
+}
+trap restore_all EXIT INT TERM
+
 fail_count() {
   local xml="$1"
   python3 - "$xml" <<'PY'
@@ -39,14 +50,14 @@ PY
 run_engine_usb() {
   local log="$LOGDIR/w3_mutant_engine.log"
   ( cd verif/engine && rm -rf sim_build results.xml && \
-    COCOTB_TEST_MODULES=test_usb make SIM=icarus ) > "$log" 2>&1
+    make SIM=icarus COCOTB_TEST_MODULES=test_usb ) > "$log" 2>&1
   fail_count verif/engine/results.xml
 }
 
 run_top() {
   local log="$LOGDIR/w3_mutant_top.log"
   ( cd verif/top && rm -rf sim_build results.xml && \
-    COCOTB_TEST_MODULES=test_top make SIM=icarus ) > "$log" 2>&1
+    make SIM=icarus COCOTB_TEST_MODULES=test_top ) > "$log" 2>&1
   fail_count verif/top/results.xml
 }
 
@@ -80,13 +91,26 @@ PY
   cp "$backup" "$file"
   rm -f "$backup"
   echo "  failed/errored tests: $fails   (log: $log)"
-  if [ "${fails:-0}" -ge 1 ]; then
+  if [ "${fails:-99}" -eq 99 ]; then
+    echo "MUTANT ERROR: $name — no results.xml (build or environment failure)"
+    exit 1
+  elif [ "${fails:-0}" -ge 1 ]; then
     echo "MUTANT KILLED: $name"
   else
     echo "MUTANT SURVIVED: $name — CHECK IS DEAD"
     exit 1
   fi
 }
+
+# Baseline: the unmutated suites must be green first, or every mutant below
+# is "killed" by a broken environment rather than by the check under test.
+echo "=== baseline: unmutated suites must be green ==="
+base_e=$(run_engine_usb); base_t=$(run_top)
+if [ "${base_e:-99}" -ne 0 ] || [ "${base_t:-99}" -ne 0 ]; then
+  echo "BASELINE NOT GREEN (engine=$base_e top=$base_t) — aborting"
+  exit 1
+fi
+echo "baseline: engine 0, top 0 failed tests"
 
 # 1. chaining off: the fixed-grid TX and no-DPLL RX tests must fail
 mutate "packet chaining disabled" src/pe_engine.v \
@@ -113,4 +137,12 @@ mutate "HOST_RX_DATA returns zero" src/pe_top.v \
   run_top
 
 echo "------------------------------------------------------------------"
+# Byte-identical to the starting tree, regardless of git state.
+for f in src/*.v; do
+  cmp -s "$f" "$SNAPSHOT/$(basename "$f")" || {
+    echo "SRC NOT RESTORED: $f — copying the baseline back"
+    cp "$SNAPSHOT/$(basename "$f")" "$f"
+  }
+done
+rm -rf "$SNAPSHOT"
 echo "ALL_W3_MUTANTS_KILLED"

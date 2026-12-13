@@ -28,7 +28,10 @@ if [ "${1:-}" = "--synth" ]; then
   echo "=== synthesis probe (yosys, CMOS5L worst-corner liberty) ==="
   cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}"
   LIB="$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_slow_1p08V_125C.lib"
-  [ -f "$LIB" ] || LIB=$(find "$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib" -name '*slow*.lib' 2>/dev/null | head -1)
+  # `|| true`: under `set -e` + `pipefail` a failing find (no PDK directory)
+  # would abort the script before the skip check below, turning a skip into
+  # a red run.
+  [ -f "$LIB" ] || LIB=$(find "$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib" -name '*slow*.lib' 2>/dev/null | head -1 || true)
   # The probe maps to the real standard cells, so it needs the PDK. On a
   # machine that only runs the RTL loop (no PDK, e.g. a fresh nix shell) this
   # is a skip, not a failure - and it says so by name, so a caller cannot
@@ -41,12 +44,16 @@ if [ "${1:-}" = "--synth" ]; then
   echo "lib: $LIB"
 
   echo "--- variant A: engine with 64-word FLOP program store ---"
-  yosys -p "read_verilog src/pe_engine.v; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB; write_verilog -noattr build/engine_synth.v" \
+  # pe_engine instantiates pe_sram_64x32 unconditionally; without the file
+  # and -DPE_SRAM_BEHAV, `synth -top pe_engine` dies at hierarchy -check on
+  # the unresolved PDK macro. That made these probes fail on every machine
+  # that actually had the PDK.
+  yosys -p "read_verilog -DPE_SRAM_BEHAV src/pe_sram_64x32.v src/pe_engine.v; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB; write_verilog -noattr build/engine_synth.v" \
       > build/synth_engine.log 2>&1 || { tail -30 build/synth_engine.log; exit 1; }
   grep -E "^\s+[0-9]+ cells|Chip area|sequential elements" build/synth_engine.log
 
   echo "--- variant B: engine core only (PROG_DEPTH=4, store cost removed) ---"
-  yosys -p "read_verilog src/pe_engine.v; chparam -set PROG_DEPTH 4 pe_engine; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB" \
+  yosys -p "read_verilog -DPE_SRAM_BEHAV src/pe_sram_64x32.v src/pe_engine.v; chparam -set PROG_DEPTH 4 pe_engine; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB" \
       > build/synth_core.log 2>&1 || { tail -30 build/synth_core.log; exit 1; }
   grep -E "^\s+[0-9]+ cells|Chip area|sequential elements" build/synth_core.log
   echo SYNTH_PROBE_OK

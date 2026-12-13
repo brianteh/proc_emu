@@ -86,14 +86,14 @@ top_verilator() {
 synth_top() {
   cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || return 1
   local lib="$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_slow_1p08V_125C.lib"
-  [ -f "$lib" ] || lib=$(find "$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib" -name '*slow*.lib' 2>/dev/null | head -1)
+  [ -f "$lib" ] || lib=$(find "$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib" -name '*slow*.lib' 2>/dev/null | head -1 || true)
   # Same rule as tools/w1_build.sh --synth: without the PDK liberty this probe
   # cannot run. It is a named skip, never a silent pass.
   if [ ! -f "$lib" ]; then
     echo "TOP_SYNTH_SKIPPED_NO_PDK"
     return 0
   fi
-  yosys -p "read_verilog src/pe_engine.v src/pe_sync.v src/spi_slave.v src/pe_top.v; synth -top pe_top -flatten; dfflibmap -liberty $lib; abc -liberty $lib; stat -liberty $lib" \
+  yosys -p "read_verilog -DPE_SRAM_BEHAV src/pe_sram_64x32.v src/pe_engine.v src/pe_sync.v src/spi_slave.v src/pe_top.v; synth -top pe_top -flatten; dfflibmap -liberty $lib; abc -liberty $lib; stat -liberty $lib" \
       > build/synth_top.log 2>&1 || { tail -30 build/synth_top.log; return 1; }
   grep -E "Chip area|sequential elements" build/synth_top.log | tail -2
 }
@@ -144,6 +144,7 @@ fi
 # ----------------------------------------------------------------- verdict
 echo ""
 echo "=================================================================="
+{
 echo " WEEK-3 VERDICT"
 echo "=================================================================="
 echo "  engine (Icarus)    ${ENG_I:-?}"
@@ -155,8 +156,10 @@ if [ "$RUN_MUTANTS" -eq 1 ]; then
   M3=$(sed -n '/WEEK-3 MUTANTS/,$p' "$LOG" | grep -c 'MUTANT KILLED')
   echo "  mutants            2b: ${M2} killed; W3: ${M3} killed"
 fi
+SYNTH_SKIP=0
 if [ "$RUN_SYNTH" -eq 1 ]; then
   if grep -q 'TOP_SYNTH_SKIPPED_NO_PDK' "$LOG"; then
+    SYNTH_SKIP=1
     echo "  top synth          SKIPPED (no PDK)"
   else
     echo "  top synth          $(grep 'Chip area' build/synth_top.log | tail -1 | sed 's/^ *//')"
@@ -164,8 +167,13 @@ if [ "$RUN_SYNTH" -eq 1 ]; then
 fi
 echo "  log                $PROTOEMU_REPO/$LOG"
 if [ "$FAILED" -eq 0 ]; then
-  echo "  RESULT             ALL GREEN"
+  if [ "$SYNTH_SKIP" -eq 1 ]; then
+    echo "  RESULT             ALL GREEN (synthesis skipped: no PDK)"
+  else
+    echo "  RESULT             ALL GREEN"
+  fi
 else
   echo "  RESULT             FAILURES PRESENT (see log)"
 fi
+} | tee -a "$LOG"
 exit "$FAILED"

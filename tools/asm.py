@@ -29,6 +29,8 @@ import re
 import sys
 from pathlib import Path
 
+PROG_DEPTH = 64  # src/pe_engine.v PROG_DEPTH / src/pe_top.v PROG_DEPTH
+
 OPCODES = {
     "NOP_DLY": 0x0, "WAIT_COND": 0x1, "SET_PINS": 0x2, "SHIFT_OUT": 0x3,
     "SHIFT_IN": 0x4, "SHIFT_IO": 0x5, "SHIFT_IMM": 0x6, "POP_TX": 0x7,
@@ -376,6 +378,18 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
 
     p = assemble(src)
+
+    # The program stores are 64 words (pe_engine.PROG_DEPTH, pe_top). There is
+    # no trap on overflow: a 65th word wraps in the store and the program
+    # misbehaves tens of cycles later, far from the cause. Refuse it here.
+    if len(p.words) > PROG_DEPTH:
+        raise SystemExit(
+            f"{src}: {len(p.words)} words exceed the {PROG_DEPTH}-word program "
+            f"store; the engine would wrap. Shorten the program or change "
+            f"PROG_DEPTH in src/pe_engine.v and src/pe_top.v together.")
+    if len(p.words) > PROG_DEPTH - 4:
+        print(f"asm: warning: {src} uses {len(p.words)}/{PROG_DEPTH} words",
+              file=sys.stderr)
 
     # .hex — $readmemh, 8 hex digits per word, depth-padded to multiple of 16
     depth = ((len(p.words) + 15) // 16) * 16

@@ -24,7 +24,9 @@
 { pkgs ? import <nixpkgs> { }, vivadoDir ? "/opt/Xilinx/Vivado/2024.1" }:
 
 pkgs.buildFHSEnv {
-  name = "vivado-fhs";
+  # The wrapper is $out/bin/<name>: this must be "vivado" for the documented
+  # ./result/bin/vivado invocations to exist.
+  name = "vivado";
 
   # The libraries Vivado links against on a stock Ubuntu install.
   targetPkgs =

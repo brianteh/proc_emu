@@ -99,6 +99,7 @@ fi
 # ------------------------------------------------------------------ verdict
 echo ""
 echo "=================================================================="
+{
 echo " VERDICT"
 echo "=================================================================="
 echo "  Icarus     TESTS=${ICARUS_TESTS:-?} PASS=${ICARUS_PASS:-?} FAIL=${ICARUS_FAIL:-?}"
@@ -115,8 +116,13 @@ if [ "$RUN_SYNTH" -eq 1 ]; then
 fi
 echo "  Log        $PROTOEMU_REPO/$LOG"
 if [ "$FAILED" -eq 0 ]; then
-  echo "  RESULT     ALL GREEN"
+  if [ "${SYNTH_SKIPPED:-0}" = 1 ]; then
+    echo "  RESULT     ALL GREEN (synthesis skipped: no PDK)"
+  else
+    echo "  RESULT     ALL GREEN"
+  fi
 else
   echo "  RESULT     FAILURES PRESENT (see log)"
 fi
+} | tee -a "$LOG"
 exit "$FAILED"

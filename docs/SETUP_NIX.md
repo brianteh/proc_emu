@@ -93,24 +93,38 @@ make emu PROG=uart_tx PUSH=A7,53 BP=16
 # a whole system: host SPI -> E0 UART TX -> wire -> E1 UART RX -> host SPI
 make emu SYS=systems/spi_uart_bridge.sys HOST=5A,A5,00 LOOPBACK=1 BP=16
 
-# drive 8N1 bytes onto a receive pin instead of loopback
-make emu PROG=uart_rx DRIVE=3,3C,C3 BP=16 CYCLES=4000
+# drive 8N1 bytes onto a receive pin instead of loopback (BP >= 32, see below)
+make emu SYS=systems/spi_uart_bridge.sys DRIVE=3,3C,C3 BP=64
+
+# make the bench a check: fail unless the decoded frames match
+make emu PROG=uart_tx PUSH=A7,53 EXPECT_FRAMES=A7,53
 ```
 
 | Variable | Meaning |
 |---|---|
 | `SYS=` | a `.sys` manifest (`systems/*.sys`); assembles and loads every engine, applies the `.bridge` routes |
 | `PROG=` / `ENG=` | one program stem and engine index |
-| `BP=` | bit period in clk cycles for every engine (default 16) |
+| `BP=` | bit period in clk cycles for every engine (default 16); `BP=` empty uses each program's own `.bit_period` |
 | `HOST=` | bytes for `HOST_TX`; needs a `.bridge 3 <dst>` route |
 | `PUSH=` | bytes for the engine TX FIFO (`reg base+0x9`) |
 | `DRIVE=<vpin>,<hex>…` | inject 8N1 frames on a vpin (0–12) |
 | `LOOPBACK=1` | jumper vpin 8 (`uio[3]`) to vpin 3 (`ui_in[6]`) |
 | `CYCLES=` | cycles after start (default `70 × BP`) |
+| `EXPECT_FRAMES=` | decoded TX bytes must equal this list, or the run fails |
+| `EXT_IN=` / `EXT_UIO=` | override the idle pull-up masks (hex) |
+| `EMU_OUT=` | also write the report JSON here |
 | `OUT=` | also write the report JSON here |
 
-The report carries `tx_frames` (decoded 8N1 per TX pin), `host_rx`, per-pin
-transition counts and every engine's pin map. The same run leaves
+The report carries `verdict` (`observed-only` unless `EXPECT_FRAMES` was
+given), `warnings` (e.g. a TX pin with no edges — the usual "engine idle,
+halted or mis-mapped"), `tx_frames` (decoded 8N1 per TX pin), `host_rx`,
+per-pin transition counts and every engine's pin map.
+
+**`DRIVE` needs `BP >= 32`.** The receive path samples through `pe_sync`'s
+2–3 cycle latency, which at small bit periods is most of a bit: at `BP=16`
+`0x3C` arrives as `0x9E`, at `BP=64` it is correct — the chip-top suite drives
+receive lines at `BP=64` for exactly this reason. The bench warns when a
+driven pin is below that. The same run leaves
 `verif/top/tb_top.fst` for `surfer`/`gtkwave`.
 
 Byte lists are hex (`A7,53,00`, `0xA7` also accepted).
@@ -229,6 +243,8 @@ are `make board` (self-test logic) and `fish`/`python fpga/host_spi.py
 | `make top` (Icarus) | **22/22 PASS** |
 | `make top SIM=verilator` | **22/22 PASS** — 23.5 s sim time vs 58.2 s on Icarus |
 | `make board` | `BOARD_SELFTEST_OK` |
+| `make emu … DRIVE=3,3C,C3 BP=64` | `host_rx` `[0x3C,0xC3]` through the bridge |
+| `make synth` | prints `54472 cells` (generic, no PDK); fails loudly on a yosys error |
 | `make emu PROG=uart_tx PUSH=A7,53` | frames `[0xA7, 0x53]` on vpin 8 |
 | `make emu SYS=systems/spi_uart_bridge.sys HOST=5A,A5,00 LOOPBACK=1` | TX `[0x5A,0xA5,0x00]`, `HOST_RX` `[0x5A,0xA5,0x00]` |
 | `make -C test` (TT repository gate) | **2/2 PASS** — it could not compile before this branch |

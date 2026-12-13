@@ -26,7 +26,14 @@ ENGINE=src/pe_engine.v
 LOGDIR=build/logs
 mkdir -p "$LOGDIR"
 cp "$ENGINE" "$ENGINE.orig"
-trap 'cp "$ENGINE.orig" "$ENGINE" 2>/dev/null; rm -f "$ENGINE.orig"' EXIT
+# A snapshot outside git, so the final check works even with uncommitted RTL.
+SNAPSHOT=$(mktemp -d)
+cp src/*.v "$SNAPSHOT"/ 2>/dev/null
+restore_all() {
+  cp "$ENGINE.orig" "$ENGINE" 2>/dev/null
+  rm -f "$ENGINE.orig"
+}
+trap restore_all EXIT INT TERM
 
 # apply_mutation <old> <new> [all]
 # Exits non-zero (aborting the whole run) unless the replacement actually
@@ -54,7 +61,7 @@ PY
 run_suite() {
   local log="$1"
   ( cd verif/engine && rm -rf sim_build results.xml && \
-    COCOTB_TEST_MODULES=test_usb make SIM=icarus ) > "$log" 2>&1
+    make SIM=icarus COCOTB_TEST_MODULES=test_usb ) > "$log" 2>&1
   python3 - <<'PY'
 # cocotb writes JUnit XML with no failures= attribute: a failed test is a
 # <testcase> that CONTAINS a <failure> or <error> child. Count those.
@@ -72,6 +79,22 @@ print(n)
 PY
 }
 
+# Run the UNMUTATED suite first: if the suite cannot even build or one test
+# is permanently erroring, every mutant below would be "killed" for the
+# wrong reason and the run would claim success.
+baseline_check() {
+  local log="$LOGDIR/mutant_baseline.log"
+  echo "=== baseline: the unmutated suite must be green first ==="
+  local fails
+  fails=$(run_suite "$log")
+  if [ "${fails:-99}" -ne 0 ]; then
+    echo "BASELINE NOT GREEN (failed/errored: $fails, log: $log)"
+    echo "every mutant would be 'killed' for the wrong reason — aborting"
+    exit 1
+  fi
+  echo "baseline: 0 failed tests (log: $log)"
+}
+
 mutate() {
   local name="$1" from="$2" to="$3" mode="${4:-one}"
   local log="$LOGDIR/mutant_$(echo "$name" | tr ' ' '_' | tr -cd 'A-Za-z0-9_').log"
@@ -86,13 +109,20 @@ mutate() {
   fails=$(run_suite "$log")
   cp "$ENGINE.orig" "$ENGINE"          # restore before judging
   echo "  failed/errored tests: $fails   (log: $log)"
-  if [ "${fails:-0}" -ge 1 ]; then
+  # 99 is run_suite's "no results.xml": a build/elaboration error, i.e. the
+  # environment is broken, not the mutant caught. Never report that as a kill.
+  if [ "${fails:-99}" -eq 99 ]; then
+    echo "MUTANT ERROR: $name — no results.xml (build or environment failure)"
+    exit 1
+  elif [ "${fails:-0}" -ge 1 ]; then
     echo "MUTANT KILLED: $name"
   else
     echo "MUTANT SURVIVED: $name — CHECK IS DEAD"
     exit 1
   fi
 }
+
+baseline_check
 
 # 1. USB stuffer threshold 6 -> 5: a stuff bit inserted one bit early
 mutate "USB stuff threshold off-by-one" \
@@ -116,4 +146,13 @@ mutate "destuffer threshold off-by-one" \
   all
 
 echo "------------------------------------------------------------------"
+# The suite must be byte-identical to where it started: a crashed or
+# interrupted run must not leave mutated RTL in the tree.
+for f in src/*.v; do
+  cmp -s "$f" "$SNAPSHOT/$(basename "$f")" || {
+    echo "SRC NOT RESTORED: $f — copying the baseline back"
+    cp "$SNAPSHOT/$(basename "$f")" "$f"
+  }
+done
+rm -rf "$SNAPSHOT"
 echo "ALL_MUTANTS_KILLED"

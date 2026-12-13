@@ -17,6 +17,8 @@
 #   make lint                    verilator lint of the RTL (fast, no sim)
 #   make synth                   yosys elaboration + generic area
 #   make mutants                 the planted-defect suites
+#   make smoke                   two tests, ~1 min: is the loop alive at all?
+#   make results                 suite verdicts from results.xml (JSON: --json)
 #   make w3                      the full Week-3 build (both sims, mutants, synth)
 #   make verify                  Week-1/2 one-command re-verification
 #   make wave CASE=uart_tx      (WAVE_GUI=0 by default under nix)
@@ -37,8 +39,8 @@ CYCLES ?=
 PROGRAMS := $(notdir $(basename $(wildcard programs/*.asm)))
 
 .DEFAULT_GOAL := help
-.PHONY: help asm engine top test one emu board lint synth mutants w3 verify \
-        wave rtl-test fmt clean check-tools
+.PHONY: help asm engine top test one smoke emu board lint synth mutants w3 \
+        verify wave rtl-test results fmt clean check-tools
 
 help:
 	@sed -n '/^#   /p' $(MAKEFILE_LIST) | sed 's/^#   /  /'
@@ -48,6 +50,10 @@ check-tools:
 	  echo "iverilog missing: run 'nix develop' (or source env.sh) first" >&2; exit 2; }
 	@python3 -c 'import cocotb' 2>/dev/null || { \
 	  echo "python cocotb missing: run 'nix develop' (or source env.sh) first" >&2; exit 2; }
+	@sh -c 'm=$$(cocotb-config --makefiles 2>/dev/null) || { \
+	    echo "cocotb-config missing: run inside the dev shell" >&2; exit 2; }; \
+	  grep -q COCOTB_TEST_MODULES "$$m/Makefile.inc" || { \
+	    echo "cocotb 1.x makefiles: this tree uses COCOTB_TEST_MODULES / COCOTB_TEST_FILTER (cocotb 2.x, pinned 2.1.0). Under 1.x those are ignored and every test runs." >&2; exit 2; }'
 
 # Assemble every program once. Idempotent and cheap (~1 s for 22 programs).
 asm: check-tools
@@ -64,11 +70,32 @@ top: asm
 
 test: engine top
 
+# The fastest useful signal that the whole loop works: assemble, one engine
+# test (RTL vs golden) and one chip-top test (host SPI). Two compiles, ~1 min.
+smoke: asm
+	@cd verif/engine && $(MAKE) -B SIM=$(SIM) \
+	  COCOTB_TEST_MODULES=test_engine COCOTB_TEST_FILTER=test_uart_tx_matches_golden
+	@cd verif/top && $(MAKE) -B SIM=$(SIM) \
+	  COCOTB_TEST_MODULES=test_top COCOTB_TEST_FILTER=test_top_id_and_registers
+	@python3 tools/results.py --strict
+
+# Suite verdicts from cocotb's own JUnit XML. Never greps logs.
+results:
+	@python3 tools/results.py $(if $(JSON),--json,)$(if $(STRICT), --strict,)
+
 # One test, one module. The build is still -B (cocotb re-verilates the
 # design in ~20 s), but only the named test runs.
 one: asm
 	@test -n "$(TEST)" || { echo "usage: make one MODULE=<module> TEST=<name> [SUITE=verif/engine]" >&2; exit 2; }
 	@cd $(SUITE) && $(MAKE) -B SIM=$(SIM) \
+	  COCOTB_TEST_MODULES=$(MODULE) COCOTB_TEST_FILTER=$(TEST)
+
+# Re-run an already-built test without re-elaborating the design: cocotb's
+# build is dependency-tracked, and only -B/`rm -rf sim_build` force a rebuild.
+# Use this while editing a test file; use `make one` when the RTL changed.
+retest:
+	@test -n "$(TEST)" || { echo "usage: make retest MODULE=<module> TEST=<name> [SUITE=verif/engine]" >&2; exit 2; }
+	@cd $(SUITE) && $(MAKE) SIM=$(SIM) \
 	  COCOTB_TEST_MODULES=$(MODULE) COCOTB_TEST_FILTER=$(TEST)
 
 # Chip emulation: load a system (or one program) into the whole chip, drive
@@ -83,6 +110,8 @@ emu: asm
 	 EMU_PROG="$(PROG)" EMU_ENG="$(ENG)" EMU_BP="$(BP)" \
 	 EMU_HOST="$(HOST)" EMU_PUSH="$(PUSH)" EMU_DRIVE="$(DRIVE)" \
 	 EMU_CYCLES="$(CYCLES)" EMU_LOOPBACK="$(LOOPBACK)" \
+	 EMU_EXT_IN="$(EXT_IN)" EMU_EXT_UIO="$(EXT_UIO)" \
+	 EMU_EXPECT_FRAMES="$(EXPECT_FRAMES)" \
 	 EMU_OUT="$(if $(OUT),$(abspath $(OUT)) )" \
 	 $(MAKE) -B SIM=$(SIM) \
 	   COCOTB_TEST_MODULES=test_emu COCOTB_TEST_FILTER=test_chip_emulation
@@ -91,7 +120,7 @@ emu: asm
 # IN_MAP and BIT_PERIOD round-trips) under iverilog. This is what LED2
 # proves on real hardware, without needing Vivado.
 board: check-tools
-	bash tools/board_selftest.sh
+	bash tools/board_selftest.sh $(ARGS)
 
 lint: check-tools
 	verilator --lint-only --timing -Wno-fatal -Wall \
@@ -103,18 +132,23 @@ lint: check-tools
 # slow liberty) is tools/w1_build.sh --synth and needs the PDK.
 synth: check-tools
 	@mkdir -p build
-	yosys -q -p "read_verilog -DPE_SRAM_BEHAV src/pe_engine.v src/pe_sram_64x32.v \
+	@yosys -p "read_verilog -DPE_SRAM_BEHAV src/pe_engine.v src/pe_sram_64x32.v \
 	  src/pe_sync.v src/spi_slave.v src/pe_top.v src/project.v; \
-	  synth -top tt_um_protoemu -flatten; stat" | tail -20
+	  synth -top tt_um_protoemu -flatten; stat" \
+	  > build/synth.log 2>&1 || { \
+	  echo "SYNTH FAILED — last lines:"; tail -30 build/synth.log; exit 1; }
+	@echo "SYNTH OK (generic cells, no PDK):"
+	@grep -E "^[[:space:]]+[0-9]+ cells|Number of cells" build/synth.log | tail -1 || true
+	@echo "  full log: build/synth.log"
 
 mutants: asm
 	bash tools/w2_mutants.sh
 	bash tools/w3_mutants.sh
 
-w3:
+w3: asm
 	bash tools/w3_build.sh $(if $(NO_SYNTH),--no-synth,) $(if $(NO_MUTANTS),--no-mutants,)
 
-verify:
+verify: asm
 	bash tools/verify_w1w2.sh $(if $(NO_SYNTH),--no-synth,) $(if $(NO_MUTANTS),--no-mutants,)
 
 rtl-test:

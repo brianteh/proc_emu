@@ -5,7 +5,7 @@
 SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
-SRC_DIR = $(PWD)/../src
+SRC_DIR = $(CURDIR)/../src
 # Every file info.yaml declares, not just the tt_um_* wrapper: project.v
 # instantiates pe_top, which needs the engines, the store and the SPI slave.
 PROJECT_SOURCES = project.v pe_top.v pe_engine.v pe_sram_64x32.v \
@@ -45,7 +45,7 @@ endif
 COMPILE_ARGS 		+= -I$(SRC_DIR)
 
 # Include the testbench sources:
-VERILOG_SOURCES += $(PWD)/tb.v
+VERILOG_SOURCES += $(CURDIR)/tb.v
 TOPLEVEL = tb
 
 # List test modules to run, separated by commas and without the .py suffix:

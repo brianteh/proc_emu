@@ -12,8 +12,10 @@
       ];
       forAll = f: nixpkgs.lib.genAttrs systems (system: f (import nixpkgs { inherit system; }));
 
-      # The suites are pinned to cocotb 2.1.0 (test/requirements.txt) and nixpkgs
-      # carries exactly that version, so no venv and no pip resolution step.
+      # The suites are pinned to cocotb 2.1.0 (test/requirements.txt). nixpkgs
+      # carries that version today; `make check-tools` refuses to run under
+      # anything but cocotb 2.x, so a `nix flake update` that moves it fails
+      # loudly instead of silently running every test with the wrong flag names.
       simPython =
         pkgs:
         pkgs.python3.withPackages (ps: with ps; [
@@ -31,6 +33,7 @@
           gtkwave # also provides fst2vcd
           surfer # fast waveform viewer (better than GTKWave for long traces)
           sigrok-cli # external UART/SPI/I2C decode of dumps
+          rsync # sync_wsl.sh, when a Windows mirror is configured
           verible
           gnumake
           gcc
@@ -81,8 +84,8 @@
       commonShellHook = pkgs: ''
         export PROTOEMU_REPO="''${PROTOEMU_REPO:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
         export PROTOEMU_NIX=1
-        # The repo's env.sh keys off these; nix supplies the tools, so no venv.
-        export PROTOEMU_SKIP_SYNC=1
+        # env.sh skips ~/ttsetup/venv; nix supplies cocotb itself.
+        export PROTOEMU_SKIP_VENV=1
         export PYTHONDONTWRITEBYTECODE=1
         # Verilator's generated makefile honours OBJCACHE: a re-run of the
         # same design (test edits, no RTL change) reuses the cached objects

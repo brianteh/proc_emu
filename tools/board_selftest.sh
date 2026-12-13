@@ -19,8 +19,10 @@
 set -uo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-cd "$REPO" || exit 1
 [ -f "$REPO/env.sh" ] && source "$REPO/env.sh" >/dev/null 2>&1
+# env.sh honours an inherited PROTOEMU_REPO and cd's there; this script must
+# still operate on the checkout it was invoked from.
+cd "$REPO" || exit 1
 
 DEBUG=""
 [ "${1:-}" = "--debug" ] && DEBUG="-DDEBUG"
