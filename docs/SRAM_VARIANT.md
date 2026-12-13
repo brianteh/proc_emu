@@ -56,13 +56,21 @@ store is 2,048 flops replaced by one macro.
 - **DRT-0418 (fixed):** the macro's pins are on **Metal2**, whose tracks are
   offset 0, pitch **0.48 um**. Macro origins at (20, 110, 200) are off that
   grid, so every pin reported "no pins on routing grid". Origins are now
-  multiples of 0.48: `(20.16, 20.16)`, `(20.16, 95.52)`,
-  `(20.16, 170.88)`, with ~0.5 um between rows.
-- **Routing:** the first unaligned attempt reached 4189 violations; the
-  aligned full flow is running (4 threads, routability-driven off).
+  multiples of 0.48.
+- **Congestion (the real killer):** stacking the three macros with ~0.5 um
+  gaps (to hit the grid) gave the middle/top macros no pin-escape channel:
+  detailed routing sat at **15.7 k violations** and removed only ~100 per
+  iteration (no convergence in 64). The earlier 15 um-gap stack was 4.2 k.
+- **Layout changed to 2 + 1:** `e0 (20.16, 40.32)`, `e1 (740.16, 40.32)`
+  in the bottom row with 40 um of pin-face margin, `e2 (20.16, 600.00)` at
+  the top with its pin edge facing ~485 um of open cell rows. Two macros
+  fit in one row (2 x 702.83 = 1406 um of the 1718 um core).
+- **Routability-driven placement is back on** (`PL_ROUTABILITY_DRIVEN` was
+  turned off while chasing GRT-0010; that cause is fixed by
+  `EXTRA_EXCLUDED_CELLS`).
 - **Next levers if DRT still does not converge:** reduce `DRT_OPT_ITERS`,
-  raise the gap between macro rows, or switch to the two 64x16 macros per
-  engine so no row is fully blocked.
+  or switch to `RM_IHPSG13_1P_64x16_c2` (six macros, ~350 um wide, two per
+  engine) so a full-width row is never blocked.
 
 No GDS yet: the branch is synthesis-clean and test-clean, PnR is the
 remaining work.
