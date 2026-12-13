@@ -14,6 +14,16 @@
 # A resume keeps the run directory: completed steps load from their
 # state_out.json, and an interrupted step is dropped so it keeps its
 # canonical stage number.
+#
+# WHICH STEP TO RESUME FROM: one that CHANGES THE NETLIST invalidates the
+# global-route guides, and resuming straight into DetailedRouting then dies
+# with
+#     [DRT-0218] Guide is not connected to design for net _NNNNN_
+# Antenna diode insertion is such a step, so after a crash in or after
+# RepairAntennas resume from OpenROAD.GlobalRouting (2026-12-13: resuming
+# from RepairAntennas failed exactly this way).  Resuming from
+# OpenROAD.GlobalRouting re-runs the guide-producing steps for the netlist
+# the flow actually has.
 set -uo pipefail
 RUN=${1:-sram_g8}
 FROM=${2:-}

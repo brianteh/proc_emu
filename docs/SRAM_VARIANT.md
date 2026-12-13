@@ -43,37 +43,61 @@ store is 2,048 flops replaced by one macro.
 - Lint: off for this variant (`RUN_LINTER = 0`); Verilator cannot find the
   PDK macro model, and the RTL is linted on `main`.
 - Floorplan: die 1724.16 x 710.64 um, core 1718.4 x 703.1 um.
-- Macro placement: three macros at (400, 120/250/380) FS, instances
-  `u_top.u_eN.u_store.u_macro`.
-- PDN: `pdn_cfg.tcl` + `Project.ExtendPowerStripes` (the reference
-  project's IHP-SRAM recipe), `PDN_MACRO_CONNECTIONS` set for all three.
+- Macro placement: **tight stack**, `e0 (20.16, 20.16)`, `e1 (20.16, 110.40)`,
+  `e2 (20.16, 200.64)`, all `FS` — 15.37 um channels, every origin a multiple
+  of 0.48 um. Instances `u_top.u_eN.u_store.u_macro`.
+- PDN: `pdn_cfg.tcl` + `Project.ExtendPowerStripes` (the reference project's
+  IHP-SRAM recipe), `PDN_MACRO_CONNECTIONS` ties **`VDD!`/`VSS!` and
+  `VDDARRAY!`/`VSS!`** for all three macros (the array supply was the open
+  `PDN-0189`).
 - **GRT-0010 root cause (fixed):** the unplaced instance `_32622_` was an
   `sg13cmos5l_IOPadOut16mA` **pad cell that ABC had mapped into the
   netlist** — the IO liberty is read for timing, so technology mapping can
   pick a pad cell for a buffer. It has no legal location, so GlobalPlacement
   died. `EXTRA_EXCLUDED_CELLS = ["sg13cmos5l_IOPad*"]` keeps IO cells out of
   synthesis; GlobalPlacement then passes.
-- **DRT-0418 (fixed):** the macro's pins are on **Metal2**, whose tracks are
-  offset 0, pitch **0.48 um**. Macro origins at (20, 110, 200) are off that
-  grid, so every pin reported "no pins on routing grid". Origins are now
-  multiples of 0.48.
-- **Congestion (the real killer):** stacking the three macros with ~0.5 um
-  gaps (to hit the grid) gave the middle/top macros no pin-escape channel:
-  detailed routing sat at **15.7 k violations** and removed only ~100 per
-  iteration (no convergence in 64). The earlier 15 um-gap stack was 4.2 k.
-- **Layout changed to 2 + 1:** `e0 (20.16, 40.32)`, `e1 (740.16, 40.32)`
-  in the bottom row with 40 um of pin-face margin, `e2 (20.16, 600.00)` at
-  the top with its pin edge facing ~485 um of open cell rows. Two macros
-  fit in one row (2 x 702.83 = 1406 um of the 1718 um core).
-- **Routability-driven placement is back on** (`PL_ROUTABILITY_DRIVEN` was
-  turned off while chasing GRT-0010; that cause is fixed by
-  `EXTRA_EXCLUDED_CELLS`).
-- **Next levers if DRT still does not converge:** reduce `DRT_OPT_ITERS`,
-  or switch to `RM_IHPSG13_1P_64x16_c2` (six macros, ~350 um wide, two per
-  engine) so a full-width row is never blocked.
+- **DRT-0418 is inherent, not the differentiator (measured).** The macro's
+  pins are on Metal2 (track pitch 0.48 um, offset 0) but their x positions are
+  not on that grid, so ~30 % of the 244 edge pins have no track through them
+  at any origin. Counting track hits per pin: **70.1 % here, 70.5 % for the
+  reference project's `1P_256x32` macro**, which routed to 0 violations. The
+  warning is therefore expected on this PDK's SRAM LEFs and moving the origin
+  cannot remove it.
+- **Congestion, measured four ways.** The number that separates a layout that
+  routes from one that does not is global-route resource usage (the reference
+  project gates at <= 67 %; its routed runs read <= 66.19 %):
+
+  | run | layout | GRT usage (total) | worst layer | DRT pass 0 |
+  |---|---|---|---|---|
+  | `sram_pnr2` | tight stack, 15.37 um | **64.16 %** | Metal3 83.9 % | **4,417** |
+  | `sram_full` | stack, 0.49 um | 55.83 % | Metal3 71.1 % | 15,700 |
+  | `sram_full2` | 2 + 1 rows | 66.52 % | Metal3 82.9 % | 12,286 -> 35,736 |
+  | `sram_fs` | `FS`, 85 um channels | 67.92 % | Metal3 89.5 % | 53,288 at 70 % (killed) |
+
+  Spreading the macros (2+1) and enlarging the channels both raised usage and
+  raised the violation count, so the tight stack is the layout of record.
+- **Pass 0 in the thousands is normal here, not a failure.** The reference
+  project's gate allows 45,000 at pass 0 and requires 5,000 by pass 3; its
+  runs started at 15k-38k and one shipped **32,674 -> 0**. Judging a layout by
+  a pass-0 target in the hundreds was wrong (this document said so once).
+- **Pass-10 gate** (`tools/drt_watchdog.sh`): the flow is stopped if the count
+  at pass 10 has not at least halved against pass 0, so a non-converging
+  layout costs ten passes instead of sixty-four. Counts come from the router's
+  own per-pass reports (`DRT_SAVE_DRC_REPORT_ITERS = 1`), because the step log
+  is block-buffered.
+- **Resuming: a netlist-changing step invalidates the guides.** Resuming from
+  `OpenROAD.RepairAntennas` (after a crash) died with
+  `[DRT-0218] Guide is not connected to design for net _NNNNN_` because the
+  antenna diodes changed the netlist after the guides were written. Resume
+  from `OpenROAD.GlobalRouting` instead; the script's header records it.
+- **Docker Desktop is the least reliable part of this flow**: `error waiting
+  for container: unexpected EOF` (EXIT=125) killed the run three times, at
+  global routing and twice in antenna repair. Each restart needs
+  `docker info` to come back UP before relaunching.
 
 No GDS yet: the branch is synthesis-clean and test-clean, PnR is the
 remaining work.
+
 
 ## Could a fourth engine fit?
 
