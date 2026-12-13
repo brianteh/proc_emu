@@ -71,7 +71,15 @@ then `make engine` (no `~/asic/protoemu`, no venv, no OSS CAD Suite).
 **Changing the RTL or the flow**
 `W1_SYNTH.md` (why flops vs SRAM, engine count) → `W4_PROGRESS.md` (the harden
 of record, GL, precheck) → `SRAM_VARIANT.md` (the three-engine branch and its
-routing pressure) → `src/config.json` → `harden_artifacts/`.
+routing pressure) → **`DRT_CONVERGENCE.md`** (why that harden plateaus, and the
+ranked experiments that could move it — read before spending hours) →
+`src/config.json` → `harden_artifacts/`.
+
+**Sniffing a bus nobody documented**
+`EDGE_CAPTURE.md` (the plan: record on chip, let the host classify it —
+**not built**) → `CAPABILITY_TRANSLATOR.md` (why emulator + bridge is also
+a translator) → `EXTERNAL_CROSSCHECK.md` (decode with somebody else's
+implementation).
 
 **Reviewing the entry / judging**
 `DIFFERENTIATION.md` → `CAPABILITY_TRANSLATOR.md` → `W4_MILESTONES.md` → the

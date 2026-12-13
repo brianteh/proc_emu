@@ -1,9 +1,10 @@
-# fpga/build.tcl — Vivado 2024.1 batch build for the A7-Lite (XC7Z010-CLG400).
+# fpga/build.tcl — Vivado 2024.1 batch build for the Z7-Lite (XC7Z010-CLG400).
 #
 #   vivado -mode batch -source fpga/build.tcl                  # self-test build
 #   vivado -mode batch -source fpga/build.tcl -tclargs full     # header build
 #
-# self-test (default) needs only J19/M18/N18 and drives the host SPI on-chip;
+# self-test (default) needs only N18/P15/U12 (clk50, led_heartbeat, led_status)
+# and drives the host SPI on-chip;
 # a steady LED2 means the hardened netlist works in the bitstream.
 #
 # full needs fpga/z7010_pins.csv filled in from the board's own 7010 schematic
