@@ -39,7 +39,7 @@ it); the assembler warns but permits it, the hardware makes it safe.
 | Op  | Mnemonic   | Datapath action | PC behavior |
 |-----|------------|-----------------|-------------|
 | 0x0 | NOP_DLY    | Idle; apply side-set | If COND=TIMER_EXPIRED wait IMM×BIT_PERIOD, else wait IMM cycles; then TARGET if COND else PC+1 |
-| 0x1 | WAIT_COND  | Stall until COND; IMM×BIT_PERIOD watchdog (0 = infinite) | COND true → rebase, PC+1; timeout → TARGET (halt w/ TIMEOUT_ERR if TARGET==PC) |
+| 0x1 | WAIT_COND  | Stall until COND; watchdog `IMM×BIT_PERIOD/2` cycles (half-bit units, so IMM=255 at BP=8 is 1020 cycles); 0 = infinite | COND true → rebase, PC+1; timeout → TARGET (halt w/ TIMEOUT_ERR if TARGET==PC) |
 | 0x2 | SET_PINS  | Drive DATA/CLK/AUX/SEC from IMM[7:0] (values + oe) | Unconditional TARGET (write TARGET=PC+1 for sequential) |
 | 0x3 | SHIFT_OUT  | Shift CNT=IMM[4:0] (0⇒32) bits, OSR→codec→DATA; auto-pulse CLK if CODEC_CFG enables | First bit lands AT the issue cycle, bit k at issue+k·BIT_PERIOD, completion at issue+CNT·BIT_PERIOD; then TARGET if COND else PC+1 |
 | 0x4 | SHIFT_IN   | Sample CNT bits, DATA→(destuffer/DPLL)→ISR | same (first sample at issue) |

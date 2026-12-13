@@ -647,3 +647,54 @@ async def test_translate_spi_uart_both_directions(dut):
     assert uart[:len(want_uart)] == want_uart, (
         f"UART sent {[hex(f) for f in uart[:4]]}, want "
         f"{[hex(u) for u in want_uart]}")
+
+
+@cocotb.test()
+async def test_translate_spi_slave_resyncs_after_abort(dut):
+    """A frame cut short must not corrupt the one after it.
+
+    Every per-bit wait in spi_slave_io.asm carries a watchdog (IMM=255, and
+    the watchdog is counted in half-bit units, so 1020 cycles at
+    BIT_PERIOD=8) whose target is RESYNC.  Without it a master that stops
+    clocking parks the lane in WAIT_COND for ever with no error, and the next
+    frame resumes at the wrong bit -- silently misaligned bytes.  This drives
+    a good frame, then three clocks and CS up, then a quiet gap longer than
+    the watchdog, then a second good frame, and requires exactly two
+    decodable bytes.
+    """
+    dut._log.info("SPI slave: resync after an aborted frame")
+    sim = await bring_up(dut)
+
+    await load_engine(sim, 0, "uart_tx", bp=UART_BP, ext_in=DUP_EXT)
+    await load_engine(sim, 2, "spi_slave_io", ext_in=DUP_EXT,
+                      maps={"DATA": DUP_MISO, "DIN": DUP_MOSI,
+                            "CIN": DUP_SCLK, "AIN": DUP_CS})
+    await spi_xfer(sim, 0x0A, 0x80 | 0, ext_in=DUP_EXT)   # ROUTE2: E2 -> E0
+    await spi_xfer(sim, 0x07, 0x04, ext_in=DUP_EXT)       # source 2 only
+    for eng in (0, 2):
+        await start_engine(sim, eng, ext_in=DUP_EXT)
+
+    await dup_spi_frame(sim, 0xA5)                 # a clean frame first
+    await dup_wait_uart(sim, 1)
+
+    lo_cs = DUP_EXT & ~(1 << DUP_CS)
+    for _ in range(12):                            # CS low, then only three
+        await sim.step(ext_in=lo_cs)               # clocks: the byte is
+    for _ in range(3):                             # abandoned mid-shift
+        for _ in range(DUP_HALF):
+            await sim.step(ext_in=lo_cs)
+        for _ in range(DUP_HALF):
+            await sim.step(ext_in=lo_cs | (1 << DUP_SCLK))
+    for _ in range(DUP_HALF):                      # CS high, mid-byte
+        await sim.step(ext_in=DUP_EXT)
+    for _ in range(2600):                          # > the 1020-cycle watchdog
+        await sim.step(ext_in=DUP_EXT)
+
+    await dup_spi_frame(sim, 0x5A)                 # the frame that must be whole
+    await dup_wait_uart(sim, 2)
+
+    uart = decode_uart(sim.uart_log, UART_BP)
+    dut._log.info("after abort: UART %s", [hex(f) for f in uart[:4]])
+    assert uart[:2] == [0xA5, 0x5A], (
+        f"UART decoded {[hex(f) for f in uart[:4]]}; the aborted frame must "
+        f"leave no byte and must not shift the next one")

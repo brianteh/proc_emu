@@ -81,6 +81,13 @@ per bit, hence a half period comfortably above 20 cycles at 60 MHz; BP 4
 halves the two shifts and raises the ceiling. Only the 1 MHz point has been
 measured end to end.
 
+The floor is set the other way, by the per-bit watchdog (IMM=255, and the
+watchdog counts half-bit units: `IMM × BIT_PERIOD / 2` = 1020 cycles at
+BP 8): a bit slower than ~59 kHz is indistinguishable from a stalled frame
+and ends it. Both ends are program constants, not RTL.
+
+
+
 ## Both directions are not symmetric
 
 | Direction | Wire rates | Verdict |
@@ -137,6 +144,16 @@ there, not a driven one.
 - A long pacing gap is fine for CS-framed SPI and an idling UART, but not
   for a device with a maximum CS-high time or a continuous-clock
   requirement.
-- MISO on the duplex slave is **not** tri-stated mid-frame: the idle pattern
-  is driven high (0xFF), so a master that expects a floating line during its
-  own turnaround sees a driven high instead.
+- MISO on the duplex slave is **released between frames** and driven high
+  (idle pattern 0xFF) only **while CS is asserted**.  A master that expects a
+  float during its own turnaround therefore sees one; a master mid-frame sees
+  a driven high, not a float.
+- **One SPI slave per CS.**  An idle frame *is* driven (`0xFF`), so two
+  slaves sharing one CS would fight (one pad high, one low).  Separate CS
+  lines, or the receive-only program, avoid it.
+- The per-bit watchdog in `spi_slave_io` sets a **minimum master clock**: one
+  bit must arrive within 2040 cycles (about 29 kHz at BP 8), because the
+  slave cannot distinguish a slow clock from a stalled frame.  An aborted
+  frame also needs CS high for longer than that before the next one, or the
+  retry continues the old bit count.
+
