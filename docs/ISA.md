@@ -210,6 +210,11 @@ LABEL:  MNEMONIC  TARGET_LABEL|., IMM, [COND], [DATA=0, CLK=1, AUX=Z, REBASE]
 - COND defaults to ALWAYS (or the mnemonic's natural condition).
 - Directives: `.eng`, `.bit_period`, `.codec`, `.crc_poly`, `.crc_ctrl`,
   `.crc_resid`, `.chain`, `.map`.
+- `.map <SLOT> <vpin>`: `0..18` are the chip's pins (`ui_in[3..7]`,
+  `uio[0..7]`, `uo_out[2..7]`); **31 means "no pin"** for a slot this program
+  does not use. Ids 19..30 are rejected: the RTL ties every id ≥ 19 to 0, so
+  such a map would read low forever with no error, and driving a slot mapped to
+  31 is a no-op the assembler warns about.
 - Output: `$readmemh` .hex for RTL sim, big-endian .bin for the RP2350 loader,
   plus a listing with resolved addresses for review.
 

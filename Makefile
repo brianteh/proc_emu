@@ -63,6 +63,7 @@ asm: check-tools
 	@set -e; for p in $(PROGRAMS); do \
 	  python3 tools/asm.py programs/$$p.asm -o build/$$p >/dev/null; done
 	@echo "asm: $(words $(PROGRAMS)) programs -> build/"
+	@python3 tools/asm_selftest.py
 
 engine: asm
 	@cd verif/engine && bash ../../tools/with_lock.sh verif-engine $(MAKE) -B SIM=$(SIM)

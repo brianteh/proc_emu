@@ -81,7 +81,7 @@ def parse_int(tok: str) -> int:
     return v
 
 
-def parse_sideset(bracketed: str) -> int:
+def parse_sideset(bracketed: str, used: set[str] | None = None) -> int:
     inner = bracketed.strip()[1:-1]
     val = 0
     for tok in inner.split(","):
@@ -100,6 +100,8 @@ def parse_sideset(bracketed: str) -> int:
             raise AsmError(f"unknown side-set pin '{k}'")
         if v not in PIN_ACTIONS:
             raise AsmError(f"unknown pin action '{v}'")
+        if used is not None:
+            used.add(k)
         val |= PIN_ACTIONS[v] << SIDE_KEYS[k]
     return val
 
@@ -115,6 +117,7 @@ class Program:
                     "map": {"DATA": 31, "CLK": 31, "AUX": 31,
                             "DIN": 31, "CIN": 31, "AIN": 31}}
         self.listing: list[str] = []
+        self.used_side_keys: set[str] = set()
 
 
 def strip_comment(line: str) -> str:
@@ -187,7 +190,23 @@ def assemble(path: Path) -> Program:
         if w is None:
             raise AsmError(f"internal: word {i} not encoded")
     validate_chain(p)
+    check_unbound(p, path)
     return p
+
+
+def check_unbound(p: Program, path: Path):
+    """Warn when a program drives a pin that maps to no pin.
+
+    `.map AUX 31` on an unused slot is the documented way to say "nothing
+    here". Driving that slot is a silent no-op: the RTL ties ids >= 19 to 0,
+    so the program still assembles, still simulates, and simply never moves a
+    pin. DATA/CLK/AUX are the slots a side-set can name; DIN/CIN/AIN are read
+    through IN_MAP and are not checked here.
+    """
+    for key in sorted(p.used_side_keys):
+        if p.cfg["map"].get(key) == 31:
+            print(f"asm: warning: {path.name} drives {key} but .map {key} is 31 "
+                  f"(no pin) -- that side-set has no effect", file=sys.stderr)
 
 
 def handle_directive(p: Program, text: str, lineno: int):
@@ -213,8 +232,13 @@ def handle_directive(p: Program, text: str, lineno: int):
         if slot not in p.cfg["map"]:
             raise AsmError(f"line {lineno}: unknown map slot '{parts[1]}'")
         vp = int(parts[2], 0)
-        if not (0 <= vp <= 31):
-            raise AsmError(f"line {lineno}: vpin out of range 0..31")
+        # 0..18 are the chip's pins (ui_in[3..7], uio[0..7], uo_out[2..7]);
+        # 31 is the documented "no pin" sentinel. Anything 19..30 is neither,
+        # and the RTL ties ids >= 19 to 0, so it would silently read low.
+        if vp != 31 and not (0 <= vp <= 18):
+            raise AsmError(
+                f"line {lineno}: vpin {vp} is not a pin (0..18) and is not "
+                f"the 'no pin' sentinel 31")
         p.cfg["map"][slot] = vp
     elif d == ".eng":
         p.cfg["eng"] = int(parts[1], 0)
@@ -279,7 +303,7 @@ def encode(p: Program, idx: int, text: str, lineno: int):
         if a.startswith("["):
             if mnem == "SET_PINS":
                 raise AsmError(f"line {lineno}: SET_PINS takes no side-set (use IMM bits)")
-            sideset = parse_sideset(a)
+            sideset = parse_sideset(a, p.used_side_keys)
         else:
             pos_args.append(a)
 
