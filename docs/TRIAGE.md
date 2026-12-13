@@ -101,6 +101,8 @@ first commit. Everything below was reproduced before changing anything.
 | R12 | `nix/vivado.nix` named the wrapper `vivado-fhs`, so the documented `result/bin/vivado` did not exist | `name = "vivado"` |
 | R13 | the verdict block was not `tee`'d into the log, so `build/logs/verify_w3.log` ended at the last section with no result | verdict wrapped in `tee -a`; `ALL GREEN (synthesis skipped: no PDK)` when applicable |
 | R14 | `$(PWD)` in the suites does not follow `make -C`, so `make -C test` compiled the wrong tree | `$(CURDIR)` in `test/`, `verif/engine`, `verif/top`; `make -C test` now works |
+| R16 | concurrent runs share one `sim_build`/`results.xml`, and one run deletes the other's verdict | `tools/with_lock.sh` flock in every caller (make targets, `w1_build`, `verify_w1w2`, mutant scripts, `w3_build`, `wave.sh`), and `make emu` |
+| R17 | CI installed cocotb + iverilog and ran only the two-register gate — the design's suites never ran in CI | `test.yaml` now runs `make asm && make smoke` |
 | R15 | tool version was unchecked; under cocotb 1.x the module/filter variables are ignored and every test runs | `check-tools` greps the installed `Makefile.inc` for `COCOTB_TEST_MODULES` (a version *string* check is unreliable: this packaging reports `0.0.0`) |
 
 Known and not addressed (deliberately, they are structural):

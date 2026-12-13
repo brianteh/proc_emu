@@ -28,7 +28,7 @@ PDK_LIBS_REF = $(PDK_ROOT)/$(PDK)/libs.ref
 VERILOG_SOURCES = $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_io/verilog/$(PDK_CELL_PREFIX)_io.v
 VERILOG_SOURCES += $(wildcard $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog/$(PDK_CELL_PREFIX)_udp.v)
 VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog/$(PDK_CELL_PREFIX)_stdcell.v
-VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
+VERILOG_SOURCES += $(CURDIR)/gate_level_netlist.v
 else
 SIM_BUILD = sim_build/rtl
 VERILOG_SOURCES = $(SRC_DIR)/pe_engine.v $(SRC_DIR)/pe_sram_64x32.v \
@@ -44,7 +44,7 @@ TOPLEVEL = tb_top
 COCOTB_TEST_MODULES := $(shell ls $(CURDIR)/test_*.py 2>/dev/null | \
   sed 's|.*/||;s|\.py$$||' | grep -v '^test_emu$$' | paste -sd, -)
 
-export PYTHONPATH := $(PWD)/../../tools:$(PWD)$(if $(PYTHONPATH),:$(PYTHONPATH))
+export PYTHONPATH := $(CURDIR)/../../tools:$(CURDIR)$(if $(PYTHONPATH),:$(PYTHONPATH))
 
 ifeq ($(SIM),verilator)
 # Append, do not reset: -DPE_SRAM_BEHAV (RTL) and -DGL_TEST (gates) above

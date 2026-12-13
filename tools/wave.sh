@@ -15,7 +15,7 @@
 #   bash tools/wave.sh --list                 # show the cases
 #
 # Outputs:
-#   ~/asic/protoemu/build/waves/<case>.<sim>.fst      (WSL)
+#   <repo>/build/waves/<case>.<sim>.fst                (WSL: under ~/asic/protoemu)
 #   <repo>/build/waves/<case>.<sim>.fst               (Windows, if repo on /mnt/d)
 #
 # The matching GTKWave save files live in verif/engine/waves/ and group the

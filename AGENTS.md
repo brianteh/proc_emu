@@ -34,6 +34,7 @@ Older WSL/Linux paths: `docs/SETUP_WINDOWS.md`, `docs/SETUP_LINUX.md`.
 | `make emu …` | seconds | "what does this program actually put on the pins?" |
 | `make board` | ~10 s | FPGA wrapper/self-test path |
 | `make synth` | ~20 s | does the RTL elaborate/synthesise at all (generic cells, no PDK) |
+| `make results` | instant | suite verdicts from `results.xml` (`JSON=1`, `STRICT=1`) |
 | `make mutants` | ~10 min | after changing anything a mutant is supposed to catch |
 | `make w3` / `make verify` | ~15 min | the full gate |
 | `make wave CASE=<case>` | ~1 min | you need to see a waveform |
@@ -61,9 +62,12 @@ returns in seconds. Batch RTL edits; do not micro-edit and re-run.
    run a green baseline first — a missing `results.xml` is `MUTANT ERROR`,
    never a kill.
 2. **`build/` and `sim_build/` are shared** by the two suites and by the
-   assembly step. Run suites sequentially, never two `make` invocations in
-   `verif/*` at once. `results.xml` is overwritten per run: a stale file is a
-   stale verdict.
+   assembly step. `results.xml` is overwritten per run: a stale file is a
+   stale verdict. Suite runs now take a per-directory `flock`
+   (`tools/with_lock.sh`, `.locks/verif-{engine,top}.lock`) in every caller
+   (make targets, `w1_build`, `verify_w1w2`, the mutant scripts, `w3_build`,
+   `wave.sh`), so a second run waits instead of deleting a verdict. It is a
+   wait, not a pass: a lock timeout fails the run.
 3. **`make emu` is a bench, not a proof.** `verif/top/test_emu.py` asserts
    nothing by design — it reports pins. A green cocotb line there means "the
    simulation finished", not "the behaviour is correct". Correctness lives in

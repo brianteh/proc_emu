@@ -262,6 +262,7 @@ configuration"); quote the count the run prints.
 | `git tree is dirty` on every `nix develop` | flake inputs are evaluated from the git tree; `git add` new files, or accept the warning |
 | `nix develop` is slow the first time | one-time substitution of the shell closure (~1 GB with `surfer`); afterwards it is a symlink |
 | `cocotb-config: command not found` | you are not in the shell (or `env.sh` prepended a non-nix venv — check `which python3`) |
+| A second run seems to hang | it is waiting on `.locks/verif-<suite>.lock`: suite runs are serialized on purpose (shared `sim_build`/`results.xml`). `LOCK_WAIT=<seconds>` bounds the wait |
 | Two cocotb versions | `~/ttsetup/venv` still on `PATH`: `PROTOEMU_SKIP_VENV=1 source env.sh`, or leave the shell and re-enter |
 | `iverilog` warnings differ from CI | CI uses `apt` iverilog 11/12, nix has 13.0; the suites run on both here |
 | `klayout` will not start | on nix use `nix develop .#flow` (KLayout 0.30.13, inside the precheck's pin); the `fix_klayout_*.sh` scripts are for the WSL deb-extracted binary and are not needed |

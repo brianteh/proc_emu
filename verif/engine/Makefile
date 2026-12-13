@@ -19,7 +19,7 @@ TOPLEVEL = tb_engine
 COCOTB_TEST_MODULES := $(shell ls $(CURDIR)/test_*.py 2>/dev/null | \
   sed 's|.*/||;s|\.py$$||' | paste -sd, -)
 
-export PYTHONPATH := $(PWD)/../../tools$(if $(PYTHONPATH),:$(PYTHONPATH))
+export PYTHONPATH := $(CURDIR)/../../tools$(if $(PYTHONPATH),:$(PYTHONPATH))
 
 # Verilator: needs --timing for the tb clock generator; set BEFORE the
 # include so cocotb's own COMPILE_ARGS (+ --prefix Vtop etc.) append to it.
