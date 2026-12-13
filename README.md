@@ -34,6 +34,9 @@ lookup. The short path for a new collaborator:
    next, ranked against the cost of a re-harden.
 9. `docs/EDGE_CAPTURE.md` — how to record an undescribed bus on chip and let
    the host CPU classify, decode or break it (plan, not built).
+10. `docs/DRT_CONVERGENCE.md` — why the SRAM harden plateaus at ~2.3 k
+    violations (98 % of them on Metal4, colliding with the power grid), and the
+    ranked list of changes that could actually move it.
 
 Two numbers look contradictory until you know the configurations: this tree
 builds the **three-engine SRAM** variant (`src/config.json`, ≈50 % of the core),

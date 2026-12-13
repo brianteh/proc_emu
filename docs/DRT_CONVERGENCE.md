@@ -1,0 +1,307 @@
+# DRT convergence — what the remaining violations are, and the change list
+
+> 2026-12-14. Written while `runs/sram_g8` is still routing, so nothing here has
+> been acted on yet. The point is to stop guessing: the run has plateaued with a
+> stable *composition* of violations, and that composition names the layer and
+> the geometry responsible.
+>
+> Related: `docs/SRAM_VARIANT.md` (the harden record), `src/pdn_cfg.tcl`,
+> `odb_stripes.py`, `src/config.json`.
+
+## 1. Where the run stands
+
+Resumed 21:31 on 12-13 from `OpenROAD.DetailedRouting`, detached podman
+container `sram_g8`, no watchdog gate. `DRT_OPT_ITERS = 64`,
+`DRT_SAVE_DRC_REPORT_ITERS = 1`.
+
+| iteration | violations |
+|---|---|
+| 0 | 16,197 |
+| 3 | 4,121 |
+| 15 | 2,926 |
+| 23 | 2,466 |
+| 32 | 2,283 |
+| 40 | 2,357 |
+| 41 | 3,642 (the 8-iteration rip-up) |
+| 42 | 2,565 |
+
+The trough falls 460, then 183, then **rises 74**. That is a plateau with a
+periodic rip-up on top of it, not convergence: extrapolated to iteration 64 it
+lands around 2,200–2,600, `47-checker-trdrc` fails, and no GDS is written.
+
+More iterations are therefore not the fix, and this document is the argument for
+what is.
+
+## 2. What is left, measured
+
+Iteration 40 (2,357 markers):
+
+| type | count |
+|---|---|
+| Short | 1,777 |
+| Metal Spacing | 580 |
+
+| layer | count |
+|---|---|
+| **Metal4** | **2,314 (98.2 %)** |
+| Metal3 | 27 |
+| Metal2 | 16 |
+
+Two shape facts matter more than the counts:
+
+- **43.7 %** of marker centres lie inside a macro footprint.
+- **698** of the Metal4 markers span more than 10 µm in Y — slivers running the
+  full height of a macro, not local tangle.
+
+A representative marker, verbatim from `drt-run-0/tt_um_protoemu.drc-40.rpt`:
+
+```
+violation type: Short
+	srcs: net:_11581_ net:VPWR
+	bbox = (48.3800, 115.1000) - (48.4050, 185.7400) on Layer Metal4
+```
+
+0.025 µm wide, 70.64 µm tall. Check it against the PDN: there is a VPWR stripe
+centred at x = 46.20, 4.42 µm wide, so its right edge is 48.41. The signal wire
+starts at 48.38 — **0.03 µm inside the power metal** — and it is on Metal4 track
+48.48, which is 0.07 µm from that edge.
+
+That is the whole failure class: signal wires placed on legal M4 tracks that are
+a hundredth of a micron too close to power metal whose edges are not on those
+tracks. There is no amount of rip-up that moves a track.
+
+## 3. The four structures that share Metal4
+
+| structure | geometry | source |
+|---|---|---|
+| Metal4 signal tracks | origin 0.48 µm, **pitch 0.48 µm**, vertical | `TRACKS X 480 DO 3591 STEP 480 LAYER Metal4` |
+| standard-cell PDN | single-layer vertical, `PDN_VPITCH=50`, `PDN_VWIDTH=2.1` | `src/pdn_cfg.tcl`, `PDN_MULTILAYER=False` |
+| extended stripes over the SRAM band | **4.42 µm wide, 8.84/17.68 µm pitch**, full core height: 56 stripes across x 20–723 | `odb_stripes.py` (`allocate_sram`), step `Project.ExtendPowerStripes` |
+| the SRAM's own M4 power columns | `VSS!`/`VDD!`/`VDDARRAY!` pins, 4.42 µm wide, 8.84 µm pitch; LEF `OBS` on Metal4 covers only **52 %** of the footprint | `RM_IHPSG13_2P_64x32_c2.lef` |
+
+And there is no escape layer: `RT_MAX_LAYER = Metal4`. TopMetal1 carries 0 µm of
+signal and 0 vias — it is not a routing layer in this flow.
+
+So over the macro x-band (41 % of the die width) roughly **half of the top signal
+layer is power metal**, and the channels between the three macros (15.37 µm tall)
+must fit their vertical signal wires into 4.42 µm gutters whose edges land
+between tracks.
+
+## 4. The change list
+
+Ordered by cost. Each is an experiment with a stated prediction; none is
+"increase an iteration count".
+
+| id | change | file / knob | re-run from | cost |
+|---|---|---|---|---|
+| **D4** | bias GRT away from Metal4 | `GRT_LAYER_ADJUSTMENTS = [0, 0, 0, 0.5, 0]` | `OpenROAD.GlobalRouting` | minutes to edit, 2–4 h to a verdict |
+| **D3** | keep a halo at macro edges | `GRT_MACRO_EXTENSION = 1` (one 6.3 µm GCell) | `OpenROAD.GlobalRouting` | same |
+| **D2** | block Metal4 over the macro footprints | `ROUTING_OBSTRUCTIONS`, or a local LEF with a full-bbox M4 `OBS` | `Odb.AddRoutingObstructions` / floorplan | 2–4 h |
+| **D1** | narrow the extended stripes to 2.1 µm | `odb_stripes.py` stripe width, new option | `OpenROAD.GeneratePDN` | 4–6 h + an IR check |
+| **D5** | make TopMetal1 a routing layer | `RT_MAX_LAYER = TopMetal1` | `OpenROAD.GlobalRouting` | 4–6 h, DRC-deck risk |
+| **D6** | accept this routed DEF as evidence and re-harden later | — | — | 0 |
+
+### D4 — bias the global router off Metal4 (do this first)
+
+`GRT_LAYER_ADJUSTMENTS` is `[0, 0, 0, 0, 0]`, indexed Metal1..TopMetal1, and each
+entry is a **0..1 reduction of edge capacity on that layer** (1 = most
+reduction), not a plain cost multiplier. So the Metal4 knob is the fourth entry:
+`[0, 0, 0, 0.5, 0]` halves M4's global-route capacity.
+
+The GRT report from the baseline run (step 41, iteration-0 guides) says what that
+is worth, and it is not what a congestion story would predict:
+
+| layer | resource | demand | usage | total congestion |
+|---|---|---|---|---|
+| Metal2 | 177,503 | 137,624 | **77.5 %** | 2,636 |
+| Metal3 | 226,190 | 191,741 | **84.8 %** | 7,352 |
+| Metal4 | 160,858 | 39,634 | **24.6 %** | 511 |
+| total | 564,551 | 368,999 | 65.4 % | 10,499 |
+
+Metal4 is the *empty* layer, and it is where 98 % of the DRC lands. So this is
+not a congestion problem at all: it is **per-wire exposure** — a wire on M4 is
+much more likely to hug a strap than a wire anywhere else. D4 then does not
+"relieve congestion", it **reduces the number of wires exposed to the strap
+tracks**, and the risk is obvious from the same table: M3 is at 84.8 % with 7,352
+congested GCell edges, so the wire it removes from M4 has nowhere comfortable to
+go.
+
+That makes D4 a *sensitive* test rather than a safe one, which is exactly what
+is wanted: if the DRC total collapses while GRT overflow stays tolerable, the
+exposure model is right; if overflow explodes, the design is short of routing
+resource overall and D5 is the honest answer.
+
+### D3 — a halo at the macro edges
+
+`GRT_MACRO_EXTENSION = 0` today, and it is measured in **GCells**, not µm: the
+default GCell here is 15 M3 pitches = **6.3 µm**. The channels between the three
+macros are 15.37 µm, so a halo of 1 from both sides consumes 12.6 µm of a
+15.37 µm channel — that is 82 % of the only lateral path across the macro band
+except going around x > 723. It is therefore the smallest possible non-zero
+setting, and it is expected to *hurt* GRT congestion in exchange for keeping
+guides off the macro edges.
+
+This is why D3 is worth running with a checkpoint: GRT reports its congestion in
+~10 minutes, long before DRT's 2.5 hours is paid.
+
+### D2 — stop routing over the macros at all
+
+43.7 % of markers are inside a macro footprint, on a layer where the LEF declares
+only the straps as obstruction. Two ways to close it:
+
+1. `ROUTING_OBSTRUCTIONS` (the `Odb.AddRoutingObstructions` step) with one
+   `(layer, llx, lly, urx, ury)` per macro — note `PDN_OBSTRUCTIONS` is **not**
+   this knob: `Odb.RemovePDNObstructions` deletes those again right after PDN.
+2. A project-local copy of the macro LEF whose Metal4 `OBS` is the full
+   `0,0 – 702.83,74.87` rectangle, pointed at from `MACROS` in
+   `src/config.json`.
+
+Either way the macro interior stops being available to the router. The gutters
+are only 48 % of the footprint, so the traffic has to go into the channels and
+onto M3 — where D4's philosophy (use M3, not M4) already points.
+
+### D1 — narrower stripes over the macro band
+
+`odb_stripes.py` redraws the tile grid's stripes at the SRAM column width
+(4.42 µm) across the whole macro band, which is what buys 50 % power coverage
+there. A `--stripe-width` option set to the tile grid's 2.1 µm would double the
+gutters to 6.74 µm and halve the power metal.
+
+Note that D4+D3 (§7) has since made the premise doubtful: a 4.42 µm gutter
+already holds about nine 0.48 µm tracks, so a gutter is not too narrow to avoid
+one bad track. D1 is now a *current-carrying* change with no clear DRC
+mechanism behind it.
+
+This is the one change that costs current: the wide stripes exist to carry the
+array column current down to every macro. Do not ship it without an IR/PDN
+check — `27-checker-powergridviolations` and the `PDN_CHECK_NODES` path are the
+existing gates.
+
+### D5 — TopMetal1 as a second routing layer
+
+The structural fix: a real layer above the power grid instead of sharing Metal4
+with it. `RT_MAX_LAYER` is `Metal4` because the ttihp configuration puts it
+there, and TopMetal1's minimum width/spacing (1.6 µm class) makes it a bus layer
+rather than a fine-pitch one. It also has to survive the DRC deck and the
+tapeout rules.
+
+Worth costing, not worth assuming: it changes what the design is routed on, not
+just how well.
+
+## 5. What would confirm or refute the diagnosis
+
+Written before the experiment; §7 has the outcome. The three predictions were:
+
+| observation after D4+D3 | reading |
+|---|---|
+| M4 markers drop by >50 %, total < 800, residual on M2/M3 | exposure model confirmed; continue with D2 |
+| total unchanged, M4 unchanged | markers are a grid-model artefact; go to D2, then D5 |
+| total falls but GRT overflow rises past ~70 % | the design is out of top-layer resource; D5 is the only answer |
+
+What actually happened was a fourth case: congestion rose to 69.98 % and the
+DRT count rose with it. That refutes the "reduce Metal4 exposure by moving the
+wire" reading and promotes the surgical version in §8.
+
+Keep `DRT_SAVE_DRC_REPORT_ITERS = 1` for all of it: the per-iteration reports are
+how this document was written, and `tools/drt_counts.py` turns them into the
+trend line.
+
+## 7. First experiment, run 2026-12-14: D4 + D3
+
+Stopped the plateaued run at iteration 45 of 64 (container `sram_g8`, no gate)
+after copying its log and per-iteration reports to
+`~/sram_g8_drt_evidence/`. Then, in `src/config.json`:
+
+```json
+"GRT_LAYER_ADJUSTMENTS": [0, 0, 0, 0.5, 0],
+"GRT_MACRO_EXTENSION": 1,
+```
+
+and resumed from `OpenROAD.GlobalRouting`.
+
+**GRT, 5 minutes in:**
+
+| layer | baseline: usage / congestion | D4+D3: usage / congestion |
+|---|---|---|
+| Metal2 | 77.53 % / 2,636 | 77.97 % / 2,914 |
+| Metal3 | 84.77 % / 7,352 | 87.16 % / **11,755** |
+| Metal4 | 24.64 % / 511 | 23.44 % / 674 |
+| total | 65.36 % / 10,499 | **69.98 % / 15,343** |
+
+| | baseline | D4+D3 | |
+|---|---|---|---|
+| M4 resource | 160,858 | 111,296 | −31 % (D3's halo, mostly) |
+| M4 demand | 39,634 | 26,089 | −34 % (D4, as designed) |
+
+Both knobs did exactly what they claim. The wire did move off Metal4 — and
+congestion rose 46 %, because the demand went onto Metal3, which was already at
+84.8 %.
+
+**DRT:** iteration 2, at 80 % of the pass, was still showing **23,738**
+violations, at ~12 minutes per iteration. The baseline at the same point was
+16,197 → 15,177 → **5,507**, at 2–4 minutes per iteration. Projected cost of
+letting it run: about 12 hours to a worse answer. Stopped at iteration 2 of 64;
+the log, the GRT record and both DRT reports are in
+`~/sram_g8_drt_evidence/d4d3_try/`.
+
+**Verdict.** The combination is worse, and D3 is the expensive half: the macro
+halo removed 31 % of the Metal4 resource (a 6.3 µm halo in a 15.37 µm channel is
+82 % of it) while buying nothing the router needed. More importantly, the
+result says something about the *axis*: on this design the detailed router's
+violation count tracks **GRT congestion**, not Metal4 wire count. D4 cut Metal4
+demand by a third and made the routing worse.
+
+## 8. Where the markers actually sit
+
+Measured against the 104 Metal4 straps of the PDN DEF, for every Metal4 marker
+in a mid-run baseline report (2,643 markers): the distance from the marker's
+x-edge to the nearest strap **edge**.
+
+| distance to nearest strap edge | markers |
+|---|---|
+| 0.0 µm | 785 |
+| 0.1 µm | 592 |
+| 0.2 µm | 131 |
+| 0.3 µm | 169 |
+| > 0.3 µm (starts inside a strap) | 966 |
+| **within 0.3 µm** | **1,677 / 2,643 = 63.5 %** |
+
+So it is not a capacity problem and not a subtle corner case: **about two
+thirds of the Metal4 markers are a signal shape sitting within a third of a
+micron of a power edge**, i.e. exactly one or two 0.48 µm tracks and one via
+enclosure per strap. The remaining third are shapes *inside* a strap.
+
+That points at a different, surgical fix than everything in §4: **inflate each
+drawn stripe by the wire half-width plus the Metal4 spacing (≈ 0.56 µm) as a
+routing obstruction**, so the one illegal track on each side is not offered to
+the router at all. It costs ~1.1 µm of an 8.84 µm pitch (12 % of the layer over
+the macro band) instead of D3's 31 %, and by construction it can only remove
+markers of the majority class.
+
+It has to be generated, not hand-written: 104 straps, so either a list in
+`ROUTING_OBSTRUCTIONS` or a few lines in the existing `odb_stripes.py` step that
+draws the stripes in the first place. See §9 for how it was left.
+
+## 9. Status
+
+| phase | state |
+|---|---|
+| plateau run | stopped at iteration 45/64, evidence kept |
+| D4 + D3 | **run, worse, stopped at DRT iteration 2** |
+| D4 alone | not run (D3 removed from the config; untested on its own) |
+| strap-clearance obstruction | not run — the evidence-backed next experiment |
+| D2 (block M4 over macros) | not run |
+| D1, D5 | not run |
+
+## 6. Cost and bookkeeping
+
+- D3/D4 need a GRT+DRT re-run only: ~2–4 h to a verdict on this core.
+- A PDN change (D1) or a layer change (D5) invalidates draft guides and must
+  restart from `OpenROAD.GeneratePDN` — 4–6 h, and remember that a
+  netlist-changing step invalidates guides entirely (resume from GRT, not DRT).
+- None of this touches the netlist. The routed image, whenever it closes, still
+  does not contain `MATCH`; that arrives only with a harden from synthesis. So
+  the routing experiments and the RTL batch (`docs/PRIMITIVES.md`,
+  `docs/EDGE_CAPTURE.md`) should be scheduled together, not one after the other.
+- What not to do: raise `DRT_OPT_ITERS` and hope. Forty iterations of evidence
+  say the floor stopped falling at 32 and rose at 40.
