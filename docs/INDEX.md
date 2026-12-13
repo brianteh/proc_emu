@@ -13,6 +13,10 @@ docs assume.
 
 ## Read this first (the first hour; skim 3 and 5)
 
+**To run anything, start with `SETUP.md`** — it lists the toolchain, the WSL
+layout `env.sh` expects, and what "working" looks like. The rest of this list
+is reading.
+
 | # | Document | Why |
 |---|---|---|
 | 1 | `LIMITATIONS.md` | What the chip actually is, and the honest list of what it is not |
@@ -53,10 +57,14 @@ doc.
 path).
 
 **Verifying something**
+`VERIFICATION.md` (the layers and what each one proves) →
 `verif/engine/Makefile` and `verif/top/Makefile` (how a suite is run) →
 `DATA_PATH.md` → `MADEUP_PROTOCOLS.md` (co-sim, then bridge translation) →
 `EXTERNAL_CROSSCHECK.md` (decode with somebody else's implementation) →
 `MANUAL_TESTING.md` (waveforms).
+
+**Setting up a machine**
+`SETUP.md` → `env.sh` → `sync_wsl.sh` → `tools/verify_w1w2.sh`.
 
 **Changing the RTL or the flow**
 `W1_SYNTH.md` (why flops vs SRAM, engine count) → `W4_PROGRESS.md` (the harden
@@ -85,6 +93,7 @@ planning.
 | Document | Status | Contents |
 |---|---|---|
 | `LIMITATIONS.md` | record | The supported envelope of the 2-engine harden, and the list of what it cannot do |
+| `SETUP.md` | current | Toolchain (WSL, OSS CAD Suite, cocotb, LibreLane), the layout `env.sh` expects, first run, troubleshooting |
 | `DIFFERENTIATION.md` | current | Prior-art sweep (13 competition repos, PIO/PRU, commercial bridges) and the claims this entry can defend |
 | `CAPABILITY_TRANSLATOR.md` | current | Emulator *and* translator from the same primitives; why translation is a byte-level differential test; verification ladder |
 | `ARCHITECTURE_PROPOSAL.md` | draft | The original v0 proposal; the fixed-function UART smoke design. Superseded, kept for history |
@@ -104,6 +113,7 @@ planning.
 | Document | Status | Contents |
 |---|---|---|
 | `MANUAL_TESTING.md` | current | Step-by-step runs, expected outputs, GTKWave layouts, per-signal checks |
+| `VERIFICATION.md` | current | The verification architecture: 17-signal cycle-exact co-sim, wire peers, chip-top suite, GL/SDF, outside decoders, 8 mutants, and what none of it proves |
 | `MADEUP_PROTOCOLS.md` | current | Three invented protocols (S5, A82, E5), cycle-exact co-sim, bridge translation, flow-control measurements |
 | `TRANSLATION_TOPOLOGY.md` | current | Rule sheet for A→B: who is master, who owns the clock, pacing vs ready line |
 | `FLOW_CONTROL_STAGES.md` | current | Options for rate mismatch, with costs; the 16-byte route budget and loss conditions |
@@ -143,6 +153,9 @@ planning.
 | Area / timing / utilisation | `W4_PROGRESS.md`, `W4_MILESTONES.md`, `SRAM_VARIANT.md` |
 | Why is there no NVM / why load every power-up? | `info.md`, `HOST_INTERFACE.md` |
 | How do I check a protocol with an outside tool? | `EXTERNAL_CROSSCHECK.md` (sigrok, cocotbext, real hardware) |
+| How do I install the toolchain / why won't a suite run? | `SETUP.md` |
+| What does a test prove, and how do I add one? | `VERIFICATION.md` (§11 is the checklist) |
+| How do I know a test is not vacuous? | `VERIFICATION.md` §8 (mutants and refusals) |
 | Why does USB stop at one line? | `USB_LS_PAIR_MODE.md`, `EXTERNAL_CROSSCHECK.md` §USB |
 | Where is the test for X? | `MANUAL_TESTING.md` and the `Makefile` in `verif/engine/`, `verif/top/` |
 

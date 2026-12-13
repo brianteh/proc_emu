@@ -18,13 +18,14 @@ increment, planned in `docs/USB_LS_PAIR_MODE.md`.
 configuration each document describes, the conventions, and a "where to find X"
 lookup. The short path for a new collaborator:
 
-1. `docs/LIMITATIONS.md` — what the chip is, and what it is not.
-2. `docs/ISA.md` — the 32-bit microcode a protocol is written in (frozen v0).
-3. `docs/DATA_PATH.md` — how a byte moves: two FIFOs, the shifter, the crossbar.
-4. `docs/CAPABILITY_TRANSLATOR.md` — emulator *and* translator, and why that is
+1. `docs/SETUP.md` — install the toolchain; this is the one to do first.
+2. `docs/LIMITATIONS.md` — what the chip is, and what it is not.
+3. `docs/ISA.md` — the 32-bit microcode a protocol is written in (frozen v0).
+4. `docs/DATA_PATH.md` — how a byte moves: two FIFOs, the shifter, the crossbar.
+5. `docs/VERIFICATION.md` — how anything here is proven, and what is not proven.
+6. `docs/CAPABILITY_TRANSLATOR.md` — emulator *and* translator, and why that is
    a byte-level differential test.
-5. `docs/MANUAL_TESTING.md` — run a suite and look at the pins.
-6. `docs/DIFFERENTIATION.md` — what is new here, and what is not claimed.
+7. `docs/DIFFERENTIATION.md` — what is new here, and what is not claimed.
 
 Two numbers look contradictory until you know the configurations: this tree
 builds the **three-engine SRAM** variant (`src/config.json`, ≈50 % of the core),

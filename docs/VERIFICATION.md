@@ -1,0 +1,204 @@
+# Verification architecture
+
+> 2026-12-13. How this design is tested, what each layer actually proves, and
+> what none of them prove. The rule the whole structure rests on: **two
+> implementations that must agree, and a wire that trusts neither.** Commands
+> and installation: `docs/SETUP.md`. A single test's behaviour:
+> `docs/MANUAL_TESTING.md`.
+
+## 1. The idea
+
+An emulator has no oracle unless you build one. A program that produces *some*
+waveform "looks right" only to the person who wrote it, so every claim here is
+checked one of four ways:
+
+1. **Differential co-simulation** — an independent Python model of the same ISA
+   (`tools/golden.py`) runs cycle for cycle beside the RTL, and any divergence
+   in any observable state aborts the test.
+2. **A wire peer that trusts neither** — the test decodes the pin with a third
+   implementation (a UART/NRZI/SPI peer written in the test), so two models
+   agreeing cannot hide a shared mistake in the frame itself.
+3. **Cross-simulator** — the same test runs on Icarus and Verilator; both must
+   agree, which catches simulator-specific behaviour.
+4. **Outside implementations** — `sigrok` decoders and third-party cocotb VIP
+   (`docs/EXTERNAL_CROSSCHECK.md`) check the *standard*, not our model.
+
+The same philosophy goes one level down: a **mutant** is a deliberately broken
+RTL, and if the suite still passes, the suite is the bug.
+
+## 2. The layers
+
+```text
+        programs/*.asm  ──asm.py──►  build/*.bin + config
+                                          │
+   ┌──────────────────────────────────────┴───────────────────────────────┐
+   │ L0  verif/engine   one pe_engine + pe_sync                          │
+   │     tb_engine.v  ↔  harness.py (WireWorld, CoSim)  ↔  tools/golden.py│
+   │     17 observables compared every cycle, both simulators            │
+   ├──────────────────────────────────────────────────────────────────────┤
+   │ L1  wire peers inside the tests: UART frame decoder, NRZI+destuff+   │
+   │     CRC, SPI mode-0 slave model, S5/A82/E5 peers                     │
+   ├──────────────────────────────────────────────────────────────────────┤
+   │ L2  verif/top  tt_um_protoemu = host SPI + register file + loader +  │
+   │     3 engines + bridge + pin resolver (harness_top.py models the host)│
+   ├──────────────────────────────────────────────────────────────────────┤
+   │ L3  tools/fst_to_vcd.py → sigrok-cli decoders; cocotbext VIP         │
+   ├──────────────────────────────────────────────────────────────────────┤
+   │ L4  run_harden.sh → runs/wokwi/final nl + GDS → run_gl_test.sh (cell  │
+   │     models, optional SDF) → run_precheck.sh (KLayout)                │
+   └──────────────────────────────────────────────────────────────────────┘
+```
+
+| Layer | Runs on | Proves | Cannot prove |
+|---|---|---|---|
+| L0 | cocotb + Icarus/Verilator | The RTL implements the ISA **exactly**, cycle for cycle, including FIFOs, CRC, sticky flags | That the ISA is the right protocol |
+| L1 | the test's own Python | The wire carries a valid frame for that protocol | Timing margins, electrical levels |
+| L2 | cocotb | Host bus, loader, routes, bridge, zero-host path work **together** | Anything about a real peer |
+| L3 | sigrok / cocotbext | The standard's framing (bit order, baud, stop bits, ACK, mode) | Our internal state; invented protocols |
+| L4 | LibreLane + KLayout + GL sim | The *hardened artefact* behaves like the RTL under cell delays | Manufactured silicon |
+
+## 3. L0 — the golden model
+
+`tools/golden.py` (926 lines) is a from-scratch implementation of
+`docs/ISA.md` in Python: the same state machine (`FETCH`, `EXEC`, `WAIT_DLY`,
+`WAIT_COND`, `SHIFT`, `POP_WAIT`, `HALTED`), the same FIFOs, codec, stuffer,
+DPLL and CRC. It knows nothing about Verilog.
+
+`verif/engine/harness.py` drives both sides one clock at a time:
+
+- `WireWorld` models the pin side: who drives which vpin, open-drain, pull-ups,
+  contention. This matters because the engine's input is the *resolved* bus,
+  not its own output.
+- `CoSim.step()` advances the RTL and the model, then calls `compare()`.
+- `compare()` checks **17 observables every cycle**: the three drive slots
+  (level + enable), `running`, `tx_count`, `rx_count`, five sticky flags,
+  `irq`, `pc`, `state`, `isr`, `osr`, `crc`. The first mismatch names the cycle
+  and the signal.
+
+That comparison is the load-bearing part: a test can pass its own assertions
+and still fail co-sim, which is exactly what catches a "works for this packet"
+implementation.
+
+Cross-simulator: every suite runs with `SIM=icarus` and `SIM=verilator`. Do not
+treat a green Icarus run as done; the two disagree on `always @*` sensitivity
+(the bridge freeze, finding F64, was one such case).
+
+## 4. L1 — peers that trust neither side
+
+Each protocol test also decodes the pin independently:
+
+- `test_engine.py` — `decode_uart_from_log()`, SPI mode-0 sample on the clock
+  edge, I²C START/ACK/STOP.
+- `test_usb.py` — `nrzi_decode_dpll()` with segment anchoring, a destuffer, and
+  `binascii.crc_hqx` as the CRC oracle.
+- `test_madeup.py` — behavioural peers for three invented protocols; the point
+  is that the peer was written from the protocol description, not from the RTL.
+
+If the RTL and `golden.py` share a mistake, these fail. That is the only reason
+they are worth writing.
+
+## 5. L2 — the chip top
+
+`verif/top` runs `tt_um_protoemu`, not a slice: the host SPI slave, register
+file, program loader, three engines, 4×4 bridge and pin resolver.
+`harness_top.py` bit-bangs the host SPI at pin level (`spi_xfer`), so the
+register map is exercised the way a Pico would exercise it.
+
+| Module | Focus |
+|---|---|
+| `test_top.py` | host SPI transactions, ID/status reads, loader, bridge movement, zero-host loop |
+| `test_translate.py` | protocol A → bridge → protocol B, all four sync/async combinations, rate mismatch |
+| `test_cpu_port.py` | an engine program acting as the host's byte path, full duplex |
+
+Top tests instantiate the real bridge, so they catch integration bugs the
+engine bench cannot: route-table mistakes, host/destination collisions, FIFO
+back-pressure ending in a silent drop.
+
+## 6. L3 — outside implementations
+
+`sigrok` decodes a converted dump (UART, SPI, I²C; `usb_signalling` needs a
+pair this build does not drive yet), and `cocotbext-*` can replace hand-written
+peers. Both are optional for a normal change but mandatory before claiming a
+protocol is "correct to the standard". Details and exact commands:
+`docs/EXTERNAL_CROSSCHECK.md`.
+
+## 7. L4 — the hardened artefact
+
+| Script | What it does |
+|---|---|
+| `run_rtl_test.sh` | assembles **every** `programs/*.asm`, then runs the top suite |
+| `run_harden.sh` | RTL → GDS through LibreLane (`LIBRELANE_TAG=3.1.0.dev8`), inside Docker or podman; `HARDEN_RESUME=1` resumes from `HARDEN_FROM` |
+| `run_gl_test.sh` | copies `runs/wokwi/final/nl/*.nl.v` in, runs the top suite against IHP cell models (`GATES=yes`); `run_pls_test.sh` adds SDF |
+| `run_precheck.sh` | packages the submission and runs the Tiny Tapeout KLayout precheck in its own pinned venv |
+
+The gate-level run is where a simulation-only design usually dies: the pin
+resolver and the bridge are combinational and long, and zero-delay simulation
+hid their real delay.
+
+## 8. Mutation and negative controls
+
+`tools/w2_mutants.sh` and `tools/w3_mutants.sh` plant defects and require the
+suite to go red:
+
+| Mutant | Which check must kill it |
+|---|---|
+| USB stuff threshold off-by-one | `test_usb_tx_*` (stuff-bit count) |
+| NRZI decode inverted | `test_usb_rx_good_packet` |
+| CRC feed inverted | TX CRC vs `crc_hqx`; RX verify |
+| Destuffer threshold off-by-one | `test_usb_rx_*` |
+| Packet chaining disabled | `test_usb_tx_chain_no_stretch` (bit grid) |
+| Bridge route 1 wrong enable | `test_translate_*` |
+| Host MISO/IRQ swapped | `test_top` register reads |
+| `HOST_RX_DATA` returns zero | `test_top` host RX path |
+
+Rules learned the hard way (F22) and enforced by the scripts: the mutation is
+applied by **verified exact-string replacement** (a pattern that does not occur
+aborts the run), and "killed" is read from `results.xml`, not by grepping the
+log — every passing run contains the text `FAIL=0`.
+
+Negative controls elsewhere: `tools/sysgen_selftest.py` proves the toolchain
+*refuses* illegal routes and pin maps; the corrupt-packet test asserts
+`sticky_crcerr` and a halt; the UART dump decoded at the wrong baud produces
+no data.
+
+## 9. What is proven, and what is not
+
+| Claim | Evidence | Not covered |
+|---|---|---|
+| RTL matches the ISA | 17-signal co-sim, two simulators | intention behind the ISA |
+| A protocol program produces a valid frame | wire peer + CRC oracle | electrical conformance |
+| Host, loader, bridge, routes work together | top suite | a real host's bus timing |
+| Translation A→B preserves bytes | `test_translate`, all 4 class pairs | behaviour beyond the 16-byte budget |
+| The hardened netlist behaves | GL sim, optional SDF | silicon |
+| The standard's framing | sigrok / cocotbext | invented protocols |
+| Timing closes | STA in the harden (`WNS`) | dynamic behaviour |
+| Tests are not vacuous | 8 mutants, refusals, corrupt inputs | mutants you did not think of |
+
+Not used, deliberately: UVM, a commercial simulator, formal property checking.
+Behavioural coverage is named tests plus the wire peers; there is no code
+coverage number, and none is quoted.
+
+## 10. Running it
+
+```bash
+# in WSL, after `source env.sh`
+bash tools/verify_w1w2.sh          # engine suites + 4 mutants + synth probe
+bash run_rtl_test.sh               # assemble every program, top suite
+bash run_harden.sh                 # GDS + STA  (hours; needs the image)
+bash run_gl_test.sh                # gate-level
+bash tools/wave.sh uart_tx         # one FST + GTKWave
+python3 tools/fst_to_vcd.py build/waves/uart_tx.icarus.fst
+sigrok-cli -i build/waves/uart_tx.icarus.vcd -I vcd --show
+```
+
+## 11. Adding a test
+
+1. Add the program to `programs/` and to `run_rtl_test.sh`'s assembly loop is
+   automatic (`programs/*.asm`); the engine bench loads from `build/`.
+2. Write the test against `load_and_start` + `CoSim` so every cycle is compared
+   — never against the RTL's pins alone.
+3. Add a wire peer for the frame, not just byte assertions.
+4. Run both simulators.
+5. If the change is to the datapath, add a mutant that the new test must kill.
+6. If the change is visible on the wire, add the `sigrok` decode to
+   `docs/EXTERNAL_CROSSCHECK.md` and run it once.

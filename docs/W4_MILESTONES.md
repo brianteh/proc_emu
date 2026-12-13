@@ -19,7 +19,7 @@
 | Antenna | 0 nets / 0 pins | metrics |
 | Gate-level sim | **5/5** on the hardened netlist | `run_gl_test.sh` |
 | Sign-off DRC (KLayout SG13CMOS5L) | **pass, 0 items** (deck 3,656.72 s) | `tt/precheck/reports/` |
-| Precheck | **10/10** | `results.md` |
+| Precheck | **10/10** | `run_precheck.sh` output |
 
 ## Timeline
 
