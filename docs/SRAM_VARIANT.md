@@ -80,11 +80,13 @@ store is 2,048 flops replaced by one macro.
   project's gate allows 45,000 at pass 0 and requires 5,000 by pass 3; its
   runs started at 15k-38k and one shipped **32,674 -> 0**. Judging a layout by
   a pass-0 target in the hundreds was wrong (this document said so once).
-- **Pass-10 gate** (`tools/drt_watchdog.sh`): the flow is stopped if the count
-  at pass 10 has not at least halved against pass 0, so a non-converging
-  layout costs ten passes instead of sixty-four. Counts come from the router's
-  own per-pass reports (`DRT_SAVE_DRC_REPORT_ITERS = 1`), because the step log
-  is block-buffered.
+- **Decline gate** (`tools/drt_watchdog.sh`): a fixed pass number is the wrong
+  test -- this design read 16,197 -> 15,177 -> 5,507 in three passes, so
+  "halved by pass 10" would have passed a layout that was still collapsing.
+  The gate now stops the flow only when the count has **not fallen over a
+  5-pass lookback**, and lets any declining run continue to
+  `DRT_OPT_ITERS = 64`. Counts come from the router's own per-pass reports
+  (`DRT_SAVE_DRC_REPORT_ITERS = 1`), because the step log is block-buffered.
 - **Resuming: a netlist-changing step invalidates the guides.** Resuming from
   `OpenROAD.RepairAntennas` (after a crash) died with
   `[DRT-0218] Guide is not connected to design for net _NNNNN_` because the

@@ -5,9 +5,9 @@
 # route on this design (GRT 64.2 %), rather than the spread layouts, which
 # measured worse (66.5 % / 67.9 %, and 12k-53k violations at pass 0).
 #
-# The gate (tools/drt_watchdog.sh) stops the flow at pass 10 if the violation
-# count has not at least halved against pass 0, so a layout that is not
-# converging costs ten passes instead of sixty-four.
+# The gate (tools/drt_watchdog.sh) stops the flow only when the violation count
+# has STOPPED FALLING over a lookback window -- a fixed pass number is the wrong
+# test, because a run can be at 16k, 15k, then 5k and still be converging.
 #
 #   tools/run_sram_harden.sh [run-tag] [resume-from-step]
 #
@@ -53,7 +53,7 @@ if [ -n "$FROM" ]; then
   LOG="$HOME/$RUN.resume.log"
 fi
 
-nohup bash tools/drt_watchdog.sh "runs/$RUN" "$LOG" 10 0.5 \
+nohup bash tools/drt_watchdog.sh "runs/$RUN" "$LOG" \
   > "$HOME/$RUN.watchdog.log" 2>&1 &
 
 python -m librelane --pdk-root "$PDK_ROOT" --docker-no-tty --dockerized \
