@@ -39,7 +39,7 @@ OP_SHIFT_IMM = 0x6
 OP_POP_TX = 0x7
 OP_PUSH_RX = 0x8
 OP_CRC_OP = 0x9
-OP_LINE_SPEC = 0xA
+OP_MATCH = 0xA
 OP_LOAD_CNT = 0xB
 OP_DEC_JNZ = 0xC
 OP_BR_BIT = 0xD
@@ -70,7 +70,7 @@ CODEC_NRZ, CODEC_NRZI, CODEC_MAN = 0, 1, 2
 class EngineModel:
     def __init__(self, prog, bit_period, in_map, fifo_depth=16,
                  prog_depth=None, codec=0,
-                 crc_poly=0, crc_ctrl=0, crc_resid=0):
+                 crc_poly=0, crc_ctrl=0, crc_resid=0, match=0xFF00):
         self.prog = list(prog) + [0] * (max(0, (prog_depth or 0) - len(prog)))
         self.bp = bit_period
         self.half = (bit_period + 1) >> 1
@@ -79,6 +79,8 @@ class EngineModel:
         self.cin = in_map.get("CIN", 31)
         self.ain = in_map.get("AIN", 31)
 
+        self.match_pat  = match & 0xFF
+        self.match_mask = (match >> 8) & 0xFF
         self.crc_poly = crc_poly
         w = crc_ctrl & 0x3F
         self.crc_w = 1 if w == 0 else min(w, 16)
@@ -692,19 +694,14 @@ class EngineModel:
                 self.state = FETCH
                 return
 
-            if op == OP_LINE_SPEC:
-                sym = imm & 0xF
-                if sym == 0:
-                    self.drv["data"] = (0, 1)
-                elif sym == 1:
-                    self.drv["data"] = (1, 1)
-                else:
-                    self.sticky_config = True
-                    self.running = False
-                    self.state = HALTED
-                    self.release_pins()
-                    return
-                self.pc = target if self._eval_cond(cond, pins) else (self.pc + 1)
+            if op == OP_MATCH:
+                # Masked 8-bit compare against the configured pattern.  imm[0]
+                # selects ISR[7:0] (0, received) or OSR[7:0] (1, sent).  The
+                # comparison is the branch condition, exactly as BR_BIT's bit
+                # test is; `branch when different` swaps the two targets.
+                byte = (self.osr & 0xFF) if (imm & 1) else (self.isr & 0xFF)
+                same = (byte & self.match_mask) == (self.match_pat & self.match_mask)
+                self.pc = target if same else (self.pc + 1)
                 self.state = FETCH
                 return
 

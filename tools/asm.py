@@ -32,7 +32,7 @@ from pathlib import Path
 OPCODES = {
     "NOP_DLY": 0x0, "WAIT_COND": 0x1, "SET_PINS": 0x2, "SHIFT_OUT": 0x3,
     "SHIFT_IN": 0x4, "SHIFT_IO": 0x5, "SHIFT_IMM": 0x6, "POP_TX": 0x7,
-    "PUSH_RX": 0x8, "CRC_OP": 0x9, "LINE_SPEC": 0xA, "LOAD_CNT": 0xB,
+    "PUSH_RX": 0x8, "CRC_OP": 0x9, "MATCH": 0xA, "LOAD_CNT": 0xB,
     "DEC_JNZ": 0xC, "BR_BIT": 0xD, "FLAG_SYNC": 0xE, "HALT_IRQ": 0xF,
 }
 
@@ -56,7 +56,7 @@ DEFAULT_COND = {
     "NOP_DLY": "ALWAYS", "WAIT_COND": None, "SET_PINS": "ALWAYS",
     "SHIFT_OUT": "ALWAYS", "SHIFT_IN": "ALWAYS", "SHIFT_IO": "ALWAYS",
     "SHIFT_IMM": "ALWAYS", "POP_TX": "ALWAYS", "PUSH_RX": "ALWAYS",
-    "CRC_OP": "ALWAYS", "LINE_SPEC": "ALWAYS", "LOAD_CNT": "ALWAYS",
+    "CRC_OP": "ALWAYS", "MATCH": "ALWAYS", "LOAD_CNT": "ALWAYS",
     "DEC_JNZ": None, "BR_BIT": "ALWAYS", "FLAG_SYNC": "ALWAYS",
     "HALT_IRQ": "ALWAYS",
 }
@@ -302,7 +302,7 @@ def encode(p: Program, idx: int, text: str, lineno: int):
         imm = parse_int(pos_args.pop(0))
     elif mnem not in ("HALT_IRQ",):
         if mnem in ("SHIFT_OUT", "SHIFT_IN", "SHIFT_IO", "POP_TX", "WAIT_COND",
-                    "NOP_DLY", "LOAD_CNT", "LINE_SPEC", "CRC_OP", "BR_BIT",
+                    "NOP_DLY", "LOAD_CNT", "MATCH", "CRC_OP", "BR_BIT",
                     "FLAG_SYNC", "SET_PINS"):
             raise AsmError(f"line {lineno}: {mnem} needs an IMM")
 

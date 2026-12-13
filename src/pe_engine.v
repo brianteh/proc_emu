@@ -94,7 +94,7 @@ module pe_engine #(
   localparam OP_POP_TX    = 4'h7;
   localparam OP_PUSH_RX   = 4'h8;
   localparam OP_CRC_OP    = 4'h9;
-  localparam OP_LINE_SPEC = 4'hA;
+  localparam OP_MATCH      = 4'hA;   // masked 8-bit compare (replaces LINE_SPEC)
   localparam OP_LOAD_CNT  = 4'hB;
   localparam OP_DEC_JNZ   = 4'hC;
   localparam OP_BR_BIT    = 4'hD;
@@ -134,6 +134,7 @@ module pe_engine #(
   localparam CFG_CRC_CTRL   = 4'h6;   // [5:0] width, [6] init ones, [7] feed
   localparam CFG_ENG_CTRL   = 4'h7;   // [0] start, [1] stop, [2] clear FIFOs
   localparam CFG_CRC_RESID  = 4'h8;
+  localparam CFG_MATCH      = 4'h2;   // [15:8] mask, [7:0] pattern
 
 
   reg [31:0] instr;
@@ -231,6 +232,7 @@ module pe_engine #(
   reg [15:0] bit_period;
   reg [15:0] codec_cfg;
   reg [15:0] crc_poly, crc_ctrl, crc_resid;
+  reg [7:0]  match_pat, match_mask;   // MATCH: masked 8-bit compare
 
   // decoded instruction fields
   wire [3:0]  f_op     = instr[31:28];
@@ -601,6 +603,8 @@ module pe_engine #(
       crc_poly       <= 16'd0;
       crc_ctrl       <= 16'd0;
       crc_resid      <= 16'd0;
+      match_pat      <= 8'd0;
+      match_mask     <= 8'hFF;   // definite compare until configured
       drv_data_lvl   <= 1'b0; drv_data_oe <= 1'b0;
       drv_clk_lvl    <= 1'b0;  drv_clk_oe  <= 1'b0;
       drv_aux_lvl    <= 1'b0;  drv_aux_oe  <= 1'b0;
@@ -631,6 +635,14 @@ module pe_engine #(
           end
           CFG_BIT_PERIOD: bit_period <= cfg_wdata;
           CFG_CODEC:      codec_cfg  <= cfg_wdata;
+          CFG_MATCH: begin
+            // {mask[15:8], pattern[7:0]}: an 8-bit masked compare.  A mask bit
+            // of 1 means "this bit must match"; 0 means don't care.  Reset
+            // value is mask=0xFF, pattern=0x00, so an unconfigured MATCH is a
+            // definite compare against zero, never a wildcard.
+            match_pat  <= cfg_wdata[7:0];
+            match_mask <= cfg_wdata[15:8];
+          end
           CFG_CRC_POLY:   crc_poly   <= cfg_wdata;
           CFG_CRC_CTRL:   crc_ctrl   <= (cfg_wdata[5:0] == 6'd0)
                                         ? {cfg_wdata[15:6], 6'd1}
@@ -931,23 +943,23 @@ module pe_engine #(
                 state <= S_FETCH;
               end
 
-              OP_LINE_SPEC: begin
-                case (f_imm[3:0])
-                  4'd0: begin drv_data_lvl <= 1'b0; drv_data_oe <= 1'b1; end
-                  4'd1: begin drv_data_lvl <= 1'b1; drv_data_oe <= 1'b1; end
-                  default: begin
-                    // SE0 / NLP / CAN symbols: increment 2c
-                    sticky_config <= 1'b1;
-                    running_q     <= 1'b0;
-                    running       <= 1'b0;
-                    state         <= S_HALTED;
-                    release_pins;
-                  end
-                endcase
-                if (f_imm[3:0] < 4'd2) begin
-                  pc    <= cond_true_r ? f_target : (pc + 8'd1);
-                  state <= S_FETCH;
-                end
+              OP_MATCH: begin
+                // Masked 8-bit compare against the pattern in CFG_MATCH.
+                // imm[0] selects the source byte: 0 = ISR[7:0] (received),
+                // 1 = OSR[7:0] (transmitted).  A 1 in match_mask means "this
+                // bit must agree"; 0 is a don't-care, so one register covers
+                // whole-byte matches and field matches (e.g. an address byte
+                // with a wildcard low nibble).
+                //
+                // The comparison IS the branch condition, as with BR_BIT:
+                // match -> TARGET, no match -> PC+1.  "Branch when NOT equal"
+                // is the same instruction with the two targets swapped.
+                if (((f_imm[0] ? osr[7:0] : isr[7:0]) & match_mask)
+                    == (match_pat & match_mask))
+                  pc <= f_target;
+                else
+                  pc <= pc + 8'd1;
+                state <= S_FETCH;
               end
 
               OP_LOAD_CNT: begin

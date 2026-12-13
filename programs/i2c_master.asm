@@ -22,7 +22,7 @@
 
 START:  SET_PINS  ., 0x0F            ; both lines released (idle high)
         NOP_DLY   ., 2, TIMER_EXPIRED
-        LINE_SPEC ., 0               ; START: SDA falls while SCL high
+        SET_PINS  ., 0x0E            ; START: SDA falls while SCL high
         NOP_DLY   ., 2, TIMER_EXPIRED
         SET_PINS  ., 0x0B            ; SCL low, SDA released
         SHIFT_IMM ., 0xA0            ; address 0x50, write
@@ -36,7 +36,7 @@ START:  SET_PINS  ., 0x0F            ; both lines released (idle high)
         BR_BIT    NAK, 0x60
         ; --- repeated START, read direction
         SET_PINS  ., 0x0D            ; SCL high, SDA released
-        LINE_SPEC ., 0               ; repeated START (SDA falls)
+        SET_PINS  ., 0x0E            ; repeated START (SDA falls)
         NOP_DLY   ., 2, TIMER_EXPIRED
         SET_PINS  ., 0x0B
         SHIFT_IMM ., 0xA1            ; address 0x50, read
@@ -50,11 +50,11 @@ START:  SET_PINS  ., 0x0F            ; both lines released (idle high)
         SET_PINS  ., 0x09             ; SDA low, SCL low
         SHIFT_IN  ., 1                ; 9th clock (sample ignored)
         SET_PINS  ., 0x0D             ; SCL high, SDA still low
-        LINE_SPEC ., 1                 ; STOP: SDA rises while SCL high
+        SET_PINS  ., 0x0F              ; STOP: SDA rises while SCL high
         NOP_DLY   ., 2, TIMER_EXPIRED
         NOP_DLY   DONE, 0, ALWAYS
 
-NAK:    LINE_SPEC ., 1                 ; try to STOP even on NAK
+NAK:    SET_PINS  ., 0x0F              ; try to STOP even on NAK
         SET_PINS  ., 0x0F
         NOP_DLY   ., 2, TIMER_EXPIRED
 DONE:   HALT_IRQ  ., 1

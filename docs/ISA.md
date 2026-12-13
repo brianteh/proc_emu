@@ -48,17 +48,28 @@ it); the assembler warns but permits it, the hardware makes it safe.
 | 0x7 | POP_TX     | OSR ← TX FIFO byte | FIFO empty: IMM=0 → stall; IMM≠0 → branch TARGET |
 | 0x8 | PUSH_RX    | RX FIFO (or bridge) ← ISR byte; RX_OVR sticky if full | PC+1 (or TARGET if COND) |
 | 0x9 | CRC_OP     | IMM[1:0]: 0=reset, 1=append/shift-out, 2=verify, 3=pause/resume feed | Verify fail → TARGET, else PC+1 |
-| 0xA | LINE_SPEC  | Emit symbol IMM[3:0]: 0=I²C START, 1=I²C STOP, 2=USB SE0(2 bit-times+J), 3=NLP, 4=CAN dominant/recessive bit | PC+1 when symbol completes |
+| 0xA | MATCH      | Masked 8-bit compare: `(imm[0] ? OSR : ISR)[7:0] & MASK` against `PATTERN & MASK`, both from config `+0x2 = {MASK[15:8], PATTERN[7:0]}` (reset: MASK=0xFF, PATTERN=0x00) | Match → TARGET, else PC+1 |
 | 0xB | LOAD_CNT   | LOOP_CNT ← IMM[7:0] | PC+1 |
 | 0xC | DEC_JNZ    | LOOP_CNT ← LOOP_CNT−1 | ≠0 → TARGET, else PC+1 |
 | 0xD | BR_BIT    | Test IMM-selected ISR/OSR bit vs IMM-selected expected level | Match → TARGET, else PC+1 |
 | 0xE | FLAG_SYNC  | IMM[2:0] selects flag 0..7; IMM[4:3]: 0=set, 1=clear, 2=wait-set, 3=wait-clear | Wait modes stall; then PC+1 |
 | 0xF | HALT_IRQ   | IMM=1 → halt (release pins per class); else assert host_irq and jump TARGET | as stated |
 
+**`LINE_SPEC` is retired.** It was opcode 0xA and its documentation promised
+five symbols (I²C START/STOP, USB SE0, NLP, CAN bit). In the RTL and in
+`tools/golden.py` only two ever existed — "drive DATA low" and "drive DATA
+high" — and values 2–15 halted the lane with `sticky_config`, releasing the
+pins. Those two behaviours are exactly `SET_PINS` with the DATA bits set, so
+`programs/i2c_master.asm` now writes `SET_PINS ., 0x0E` (SDA low, SCL held
+high) or `SET_PINS ., 0x0F` (SDA high, which on an open-drain pin is a
+release), and 0xA carries `MATCH` instead. Verified by
+`verif/top/test_match.py`.
+
 **Week-1 RTL scope** (engine-0, no codec/CRC yet): NOP_DLY, WAIT_COND, SET_PINS,
 SHIFT_OUT (NRZ), SHIFT_IN (NRZ, with REBASE), SHIFT_IO, SHIFT_IMM, POP_TX,
-PUSH_RX, LOAD_CNT, DEC_JNZ, BR_BIT, HALT_IRQ. CRC_OP / LINE_SPEC / FLAG_SYNC
-land with the primitives in Week 2.
+PUSH_RX, LOAD_CNT, DEC_JNZ, BR_BIT, HALT_IRQ. CRC_OP / FLAG_SYNC landed in
+Week 2; LINE_SPEC was replaced by MATCH in the generalisation pass
+(`docs/PRIMITIVES.md`).
 
 ## Condition codes
 

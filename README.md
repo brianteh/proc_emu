@@ -27,6 +27,9 @@ lookup. The short path for a new collaborator:
 6. `docs/CAPABILITY_TRANSLATOR.md` — emulator *and* translator, and why that is
    a byte-level differential test.
 7. `docs/DIFFERENTIATION.md` — what is new here, and what is not claimed.
+8. `docs/PRIMITIVES.md` — which hardware helpers generalise (the CRC is a
+   parameterised LFSR), which was dead (`LINE_SPEC` → `MATCH`), and what to add
+   next, ranked against the cost of a re-harden.
 
 Two numbers look contradictory until you know the configurations: this tree
 builds the **three-engine SRAM** variant (`src/config.json`, ≈50 % of the core),

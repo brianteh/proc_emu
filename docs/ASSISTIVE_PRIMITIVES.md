@@ -40,10 +40,12 @@ without a second timer.
   used for start/stop bits, inter-frame gaps and sampling offsets.
 - **`BR_BIT`** — branch on any `OSR` or `ISR` bit: bit-banging a byte out of
   the shift register without a codec.
+- **`MATCH`** — branch on a masked 8-bit compare of `ISR` (received) or `OSR`
+  (sent) against `{mask, pattern}` in config `+0x2`. Exact byte compare with
+  mask 0xFF, a field compare (address, wildcard nibble) with a partial mask, a
+  sync-word search in an undescribed protocol with 0x00. Replaces `LINE_SPEC`,
+  which only ever implemented "drive DATA low/high" (see `docs/PRIMITIVES.md`).
 - **`LOAD_CNT` / `DEC_JNZ`** — a byte loop counter (e.g. payload length).
-- **`LINE_SPEC`** — force the data line high/low, or emit a special symbol
-  (SE0/NLP/CAN) that stops the engine and sets `sticky_config` for anything
-  the line code cannot express.
 - **`SET_PINS` and side-sets** — set `DATA`/`CLK`/`AUX` level and output
   enable per instruction (`[DATA=LOW, CLK=TOG, AUX=Z, REBASE]`), including
   `REBASE` to restart the timed-delay origin.

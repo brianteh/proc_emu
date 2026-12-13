@@ -201,9 +201,9 @@ module pe_top (
   );
 
   // --------------------------------------------------- per-engine shadows
-  reg [15:0] sh0_1, sh0_3, sh0_4, sh0_5, sh0_6, sh0_7, sh0_8;
-  reg [15:0] sh1_1, sh1_3, sh1_4, sh1_5, sh1_6, sh1_7, sh1_8;
-  reg [15:0] sh2_1, sh2_3, sh2_4, sh2_5, sh2_6, sh2_7, sh2_8;
+  reg [15:0] sh0_1, sh0_2, sh0_3, sh0_4, sh0_5, sh0_6, sh0_7, sh0_8;
+  reg [15:0] sh1_1, sh1_2, sh1_3, sh1_4, sh1_5, sh1_6, sh1_7, sh1_8;
+  reg [15:0] sh2_1, sh2_2, sh2_3, sh2_4, sh2_5, sh2_6, sh2_7, sh2_8;
 
   reg [4:0] om0_d, om0_c, om0_a;
   reg [4:0] om1_d, om1_c, om1_a;
@@ -260,11 +260,11 @@ module pe_top (
       prog_wr1 <= 1'b0; prog_waddr1 <= 8'd0; prog_wdata1 <= 32'd0;
       prog_wr2 <= 1'b0; prog_waddr2 <= 8'd0; prog_wdata2 <= 32'd0;
 
-      sh0_1 <= 16'h7FFF; sh0_3 <= 16'd0; sh0_4 <= 16'd0; sh0_5 <= 16'd0;
+      sh0_1 <= 16'h7FFF; sh0_2 <= 16'hFF00; sh0_3 <= 16'd0; sh0_4 <= 16'd0; sh0_5 <= 16'd0;
       sh0_6 <= 16'd0; sh0_7 <= 16'd0; sh0_8 <= 16'd0;
-      sh1_1 <= 16'h7FFF; sh1_3 <= 16'd0; sh1_4 <= 16'd0; sh1_5 <= 16'd0;
+      sh1_1 <= 16'h7FFF; sh1_2 <= 16'hFF00; sh1_3 <= 16'd0; sh1_4 <= 16'd0; sh1_5 <= 16'd0;
       sh1_6 <= 16'd0; sh1_7 <= 16'd0; sh1_8 <= 16'd0;
-      sh2_1 <= 16'h7FFF; sh2_3 <= 16'd0; sh2_4 <= 16'd0; sh2_5 <= 16'd0;
+      sh2_1 <= 16'h7FFF; sh2_2 <= 16'hFF00; sh2_3 <= 16'd0; sh2_4 <= 16'd0; sh2_5 <= 16'd0;
       sh2_6 <= 16'd0; sh2_7 <= 16'd0; sh2_8 <= 16'd0;
 
       om0_d <= 5'd31; om0_c <= 5'd31; om0_a <= 5'd31;
@@ -299,6 +299,7 @@ module pe_top (
             3'd1: begin
               case (h_addr[3:0])
                 4'h1: begin cfg_wr0 <= 1; cfg_waddr0 <= 4'h1; cfg_wdata0 <= h_wdata[15:0]; sh0_1 <= h_wdata[15:0]; end
+                4'h2: begin cfg_wr0 <= 1; cfg_waddr0 <= 4'h2; cfg_wdata0 <= h_wdata[15:0]; sh0_2 <= h_wdata[15:0]; end
                 4'h3: begin cfg_wr0 <= 1; cfg_waddr0 <= 4'h3; cfg_wdata0 <= h_wdata[15:0]; sh0_3 <= h_wdata[15:0]; end
                 4'h4: begin cfg_wr0 <= 1; cfg_waddr0 <= 4'h4; cfg_wdata0 <= h_wdata[15:0]; sh0_4 <= h_wdata[15:0]; end
                 4'h5: begin cfg_wr0 <= 1; cfg_waddr0 <= 4'h5; cfg_wdata0 <= h_wdata[15:0]; sh0_5 <= h_wdata[15:0]; end
@@ -314,6 +315,7 @@ module pe_top (
             3'd2: begin
               case (h_addr[3:0])
                 4'h1: begin cfg_wr1 <= 1; cfg_waddr1 <= 4'h1; cfg_wdata1 <= h_wdata[15:0]; sh1_1 <= h_wdata[15:0]; end
+                4'h2: begin cfg_wr1 <= 1; cfg_waddr1 <= 4'h2; cfg_wdata1 <= h_wdata[15:0]; sh1_2 <= h_wdata[15:0]; end
                 4'h3: begin cfg_wr1 <= 1; cfg_waddr1 <= 4'h3; cfg_wdata1 <= h_wdata[15:0]; sh1_3 <= h_wdata[15:0]; end
                 4'h4: begin cfg_wr1 <= 1; cfg_waddr1 <= 4'h4; cfg_wdata1 <= h_wdata[15:0]; sh1_4 <= h_wdata[15:0]; end
                 4'h5: begin cfg_wr1 <= 1; cfg_waddr1 <= 4'h5; cfg_wdata1 <= h_wdata[15:0]; sh1_5 <= h_wdata[15:0]; end
@@ -329,6 +331,7 @@ module pe_top (
             3'd3: begin
               case (h_addr[3:0])
                 4'h1: begin cfg_wr2 <= 1; cfg_waddr2 <= 4'h1; cfg_wdata2 <= h_wdata[15:0]; sh2_1 <= h_wdata[15:0]; end
+                4'h2: begin cfg_wr2 <= 1; cfg_waddr2 <= 4'h2; cfg_wdata2 <= h_wdata[15:0]; sh2_2 <= h_wdata[15:0]; end
                 4'h3: begin cfg_wr2 <= 1; cfg_waddr2 <= 4'h3; cfg_wdata2 <= h_wdata[15:0]; sh2_3 <= h_wdata[15:0]; end
                 4'h4: begin cfg_wr2 <= 1; cfg_waddr2 <= 4'h4; cfg_wdata2 <= h_wdata[15:0]; sh2_4 <= h_wdata[15:0]; end
                 4'h5: begin cfg_wr2 <= 1; cfg_waddr2 <= 4'h5; cfg_wdata2 <= h_wdata[15:0]; sh2_5 <= h_wdata[15:0]; end
@@ -384,6 +387,7 @@ module pe_top (
         3'd1: begin
           case (h_addr[3:0])
             4'h1: h_rdata = {16'd0, sh0_1};
+            4'h2: h_rdata = {16'd0, sh0_2};
             4'h3: h_rdata = {16'd0, sh0_3};
             4'h4: h_rdata = {16'd0, sh0_4};
             4'h5: h_rdata = {16'd0, sh0_5};
@@ -403,6 +407,7 @@ module pe_top (
         3'd2: begin
           case (h_addr[3:0])
             4'h1: h_rdata = {16'd0, sh1_1};
+            4'h2: h_rdata = {16'd0, sh1_2};
             4'h3: h_rdata = {16'd0, sh1_3};
             4'h4: h_rdata = {16'd0, sh1_4};
             4'h5: h_rdata = {16'd0, sh1_5};
@@ -422,6 +427,7 @@ module pe_top (
         3'd3: begin
           case (h_addr[3:0])
             4'h1: h_rdata = {16'd0, sh2_1};
+            4'h2: h_rdata = {16'd0, sh2_2};
             4'h3: h_rdata = {16'd0, sh2_3};
             4'h4: h_rdata = {16'd0, sh2_4};
             4'h5: h_rdata = {16'd0, sh2_5};
