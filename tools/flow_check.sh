@@ -27,7 +27,11 @@ rows=()
 
 add() { # add <status> <name> <detail>
   rows+=("$1|$2|$3")
-  [ "$1" = OK ] || missing=1
+  # OPTIONAL is informational (the native tools a podman run could use);
+  # only MISSING blocks the flow, otherwise the default nix shell would
+  # always report NOT_READY despite a working dockerized path.
+  if [ "$1" = MISSING ]; then missing=1; fi
+  return 0
 }
 
 # 1. venv with librelane (tt_tool.py imports librelane_utils; the harden
