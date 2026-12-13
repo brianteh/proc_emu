@@ -69,6 +69,17 @@ commands.
 So the RTL→co-sim→check loop is complete and hermetic; the ASIC sign-off
 chain is reproducible only after one harden on the same machine.
 
+**Read `docs/DRT_CONVERGENCE.md` before assuming a harden produces a GDS.**
+As of 2026-12-14 the SRAM variant this tree instantiates is *plateaued*, not
+slow: DRT stalls at ~2,300 violations (98.2 % Metal4 shorts against `VPWR`),
+iteration 64 extrapolates to 2,200–2,600, `47-checker-trdrc` fails and no GDS
+is written. More iterations are not the fix, and one experiment (D4+D3) was
+run and made it worse (23,738 at iteration 2). The signed-off record
+(`9b9062f`) is the **2-engine flop variant**, not this one. A harden today
+therefore costs 2–4 h *to a verdict* — a routing experiment, not a deliverable.
+None of the routing experiments change the netlist, so RTL work and routing
+work can be scheduled together.
+
 ## 5. Documentation inconsistencies worth knowing
 
 | Where | Says | Reality |
