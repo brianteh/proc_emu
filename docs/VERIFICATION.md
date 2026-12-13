@@ -87,10 +87,10 @@ treat a green Icarus run as done; the two disagree on `always @*` sensitivity
 
 Each protocol test also decodes the pin independently:
 
-- `test_engine.py` — `decode_uart_from_log()`, SPI mode-0 sample on the clock
-  edge, I²C START/ACK/STOP.
-- `test_usb.py` — `nrzi_decode_dpll()` with segment anchoring, a destuffer, and
-  `binascii.crc_hqx` as the CRC oracle.
+- `test_engine.py` — `decode_uart()` (`tools/linecode.py`), SPI mode-0 sample
+  on the clock edge, I²C START/ACK/STOP.
+- `test_usb.py` — `nrzi_decode_segment()` with segment anchoring, a destuffer,
+  and `binascii.crc_hqx` as the CRC oracle (`tools/linecode.py`).
 - `test_madeup.py` — behavioural peers for three invented protocols; the point
   is that the peer was written from the protocol description, not from the RTL.
 

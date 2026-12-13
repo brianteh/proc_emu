@@ -317,37 +317,3 @@ class CoSim:
 
         w.advance_history(raw)
         self.cycle += 1
-
-
-def decode_uart_from_log(log, bit_period):
-    """Decode UART 8N1 LSB-first frames from a (cycle, level) TX log.
-    Wire timing produced by the ISA: start change at t0, bit k change at
-    t0 + bit_period + k*bit_period, stop at t0 + 9*bit_period + 2."""
-    frames = []
-    i = 0
-    n = len(log)
-    levels = [lvl for _, lvl in log]
-    while i < n - 1:
-        # find a falling edge (start bit)
-        if levels[i] == 1 and levels[i + 1] == 0:
-            start = i + 1
-            byte = 0
-            ok = True
-            for b in range(8):
-                idx = start + bit_period + b * bit_period + bit_period // 2
-                if idx >= n:
-                    ok = False
-                    break
-                if levels[idx]:
-                    byte |= 1 << b
-            if ok:
-                stop_idx = start + 9 * bit_period + bit_period // 2 + 2
-                if stop_idx < n and levels[stop_idx] == 1:
-                    frames.append(byte)
-                    # resume INSIDE this frame's stop bit so the next
-                    # frame's start edge (as early as +2 cycles later)
-                    # is not skipped over
-                    i = stop_idx
-                    continue
-        i += 1
-    return frames

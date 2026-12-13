@@ -40,8 +40,8 @@ from pathlib import Path
 
 import cocotb
 
-from harness_top import (bring_up, decode_uart, load_engine, spi_xfer,
-                         start_engine, uart_wave)
+from harness_top import (bring_up, load_engine, spi_xfer, start_engine)
+from linecode import decode_uart, uart_wave
 
 VPIN_NONE = 31
 

@@ -4,139 +4,21 @@ test_usb.py — USB-style NRZI / bit-stuffing / DPLL / CRC suites (2b).
 
 The wire checks here are deliberately independent of both the RTL and the
 golden model: the CRC oracle is binascii.crc_hqx (a third implementation),
-the NRZI codec and the stuffer are written from the USB spec, and the
+the NRZI codec and the stuffer are written from the USB spec
+(models now live in `tools/linecode.py`; still written from the spec, not from
+the RTL), and the
 residue the engine verifies against is derived from a serial-LFSR
 reference. Per the F9 rule, a green co-sim plus these checks is the only
 state that counts.
 """
 
-import binascii
-
 import cocotb
-from cocotb.clock import Clock
 
 from harness import CoSim, WireWorld, cfg_write, engine_start, \
     host_tx_push, load_and_start
-
-
-# ------------------------------------------------------- independent models
-def crc16_ccitt(data, init=0xFFFF):
-    """binascii's MSB-first non-reflected CRC-16 — the independent oracle."""
-    return binascii.crc_hqx(bytes(data), init)
-
-
-def serial_crc_residue(bits, poly=0x1021, width=16, init=0xFFFF):
-    """LFSR state after feeding data AND its received CRC bits — the
-    magic residue the engine's CRC_OP verify compares against."""
-    mask = (1 << width) - 1
-    crc = init
-    for b in bits:
-        fb = ((crc >> (width - 1)) & 1) ^ b
-        crc = ((crc << 1) & mask) ^ (poly if fb else 0)
-    return crc
-
-
-def bits_of(byte, msb=True):
-    return [(byte >> (7 - i)) & 1 for i in range(8)] if msb \
-        else [(byte >> i) & 1 for i in range(8)]
-
-
-def stuff_stream(bits):
-    """USB rule: after six consecutive 1s insert a 0."""
-    out = []
-    run = 0
-    for b in bits:
-        out.append(b)
-        run = run + 1 if b else 0
-        if run == 6:
-            out.append(0)
-            run = 0
-    return out
-
-
-def destuff_stream(bits):
-    """USB rule: the bit after six 1s is discarded (must be 0)."""
-    out = []
-    run = 0
-    i = 0
-    while i < len(bits):
-        b = bits[i]
-        if run == 6:
-            if b != 0:
-                raise ValueError("stuff error in stream")
-            run = 0
-            i += 1
-            continue
-        out.append(b)
-        run = run + 1 if b else 0
-        i += 1
-    return out
-
-
-def nrzi_encode(bits, start_level=1):
-    """0 = transition, 1 = hold. Per-bit line levels (caller stretches)."""
-    lvl = start_level
-    line = []
-    for b in bits:
-        if not b:
-            lvl ^= 1
-        line.append(lvl)
-    return line
-
-
-def nrzi_decode_levels(levels, bp, start_level=1):
-    """Decode per-cycle NRZI levels into logical bits, sampling each bit
-    period at its center (for gap-free wire segments)."""
-    bits = []
-    prev = start_level
-    nbits = len(levels) // bp
-    for k in range(nbits):
-        lvl = levels[k * bp + bp // 2]
-        bits.append(1 if lvl == prev else 0)
-        prev = lvl
-    return bits
-
-
-def nrzi_decode_dpll(levels, bp, start_level=1, max_bits=64):
-    """Segment-anchored NRZI decode — how a transition-tolerant receiver
-    sees the wire: every level change is a 0 bit; between transitions, a
-    held segment of length L carries (L - bp) // bp ones. Absorbs the
-    2-4 cycle bit-period stretch the engine's inter-instruction gaps add
-    (a real receiver would need the USB-week chaining mode; recorded in
-    docs/W2_PROGRESS.md)."""
-    bits = []
-    prev = start_level
-    seg_start = 0
-    n = len(levels)
-    k = 0
-    while k < n and len(bits) < max_bits:
-        if levels[k] != prev:
-            ones = max(0, (k - seg_start - bp) // bp)
-            bits += [1] * int(ones)
-            bits.append(0)
-            prev = levels[k]
-            seg_start = k
-        k += 1
-    if len(bits) < max_bits and n > seg_start:
-        # final held segment
-        ones = max(0, (n - seg_start - bp) // bp)
-        bits += [1] * int(ones)
-    return bits[:max_bits]
-
-
-def nrzi_decode_grid(levels, start, bp, nbits, start_level=1):
-    """Fixed-grid NRZI decode: sample at start + k*bp + bp//2. This is the
-    receiver model that would FAIL if packet chaining left any 2-4 cycle
-    inter-instruction stretch (the F19 finding)."""
-    bits = []
-    prev = start_level
-    for k in range(nbits):
-        idx = start + k * bp + bp // 2
-        assert idx < len(levels), "packet truncated"
-        lvl = levels[idx]
-        bits.append(1 if lvl == prev else 0)
-        prev = lvl
-    return bits
+from linecode import (bits_of, crc16_ccitt, destuff_stream, nrzi_encode,
+                      nrzi_decode_grid, nrzi_decode_segment,
+                      serial_crc_residue, stuff_stream)
 
 
 # ------------------------------------------------------------------ tests
@@ -173,9 +55,9 @@ async def test_usb_tx_matches_golden(dut):
             break
     assert start is not None, "no packet start edge found on the wire"
     pkt_levels = levels[start:start + 72 * BP]
-    # segment-anchored decode (see nrzi_decode_dpll): tolerates the
+    # segment-anchored decode (see nrzi_decode_segment): tolerates the
     # engine's inter-instruction gap stretch, catches the stuffed bits
-    bits = nrzi_decode_dpll(pkt_levels, BP, start_level=1, max_bits=44)
+    bits = nrzi_decode_segment(pkt_levels, BP, start_level=1, max_bits=44)
     data = destuff_stream(bits)
     sync = data[:8]
     pid = int("".join(str(b) for b in data[8:16]), 2)

@@ -12,8 +12,8 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, RisingEdge
 
-from harness_top import (TopSim, decode_uart, load_engine, spi_xfer,
-                         start_engine, uart_wave)
+from harness_top import TopSim, load_engine, spi_xfer, start_engine
+from linecode import decode_uart, uart_wave
 
 
 async def bring_up(dut):

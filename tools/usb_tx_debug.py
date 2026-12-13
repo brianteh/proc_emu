@@ -1,45 +1,20 @@
 #!/usr/bin/env python3
 """usb_tx_debug.py — golden-model-only dry run of usb_tx; decodes the
-driven line with the same transition-anchored model as the test."""
+driven line with the re-arming-counter NRZI model
+(`linecode.nrzi_decode_counter`, NOT the segment-anchored decode the
+cocotb wire check uses — see the linecode module docstring for why the two
+differ)."""
 
-import binascii
 import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from golden import EngineModel  # noqa: E402
+from linecode import (bits_of, crc16_ccitt, nrzi_decode_counter,  # noqa: E402
+                      stuff_stream)
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
-
-
-def crc16_ccitt(data, init=0xFFFF):
-    return binascii.crc_hqx(bytes(data), init)
-
-
-def nrzi_decode_dpll(levels, bp, start_level=1, max_bits=64):
-    bits = []
-    prev = start_level
-    k = 0
-    n = len(levels)
-    next_hold = None
-    while k < n and len(bits) < max_bits:
-        if levels[k] != prev:
-            prev = levels[k]
-            bits.append(0)
-            next_hold = k + bp
-            k += 1
-            continue
-        if next_hold is not None and k >= next_hold:
-            bits.append(1)
-            next_hold = k + bp
-        k += 1
-    return bits
-
-
-def bits_of(byte):
-    return [(byte >> (7 - i)) & 1 for i in range(8)]
-
 
 words = [int(w, 16) for w in (BUILD / "usb_tx.hex").read_text().split()]
 cfg = json.loads((BUILD / "usb_tx.cfg.json").read_text())
@@ -67,19 +42,8 @@ for i in range(1, len(levels)):
         break
 print("start:", start)
 pkt = levels[start:start + 72 * BP]
-bits = nrzi_decode_dpll(pkt, BP, start_level=1, max_bits=48)
+bits = nrzi_decode_counter(pkt, BP, start_level=1, max_bits=48)
 print("decoded:", "".join(str(b) for b in bits))
-
-# expected raw (stuffed) wire bits for comparison
-def stuff_stream(bs):
-    out, run = [], 0
-    for b in bs:
-        out.append(b)
-        run = run + 1 if b else 0
-        if run == 6:
-            out.append(0)
-            run = 0
-    return out
 
 crc = crc16_ccitt([PID, PAYLOAD])
 exp = bits_of(0x01) + bits_of(PID) + bits_of(PAYLOAD) + \

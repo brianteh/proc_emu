@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from golden import EngineModel  # noqa: E402
+from linecode import uart_wave  # noqa: E402
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
 
@@ -18,16 +19,7 @@ BP = 16
 m = EngineModel(words, BP, {"DIN": cfg["map"]["DIN"], "CIN": cfg["map"]["CIN"],
                             "AIN": cfg["map"]["AIN"]}, prog_depth=len(words))
 
-
-def frame_wave(byte):
-    bits = [0] + [(byte >> b) & 1 for b in range(8)] + [1]
-    wave = []
-    for b in bits:
-        wave += [b] * BP
-    return wave
-
-
-stim = [1] * (4 * BP) + frame_wave(0x3C) + [1] * (2 * BP)
+stim = [1] * (4 * BP) + uart_wave(0x3C, BP) + [1] * (2 * BP)
 
 # pe_sync replica, calibrated against the RTL (see test_engine.py):
 # engine at rise m consumes raw_(m-2), edges against raw_(m-3)

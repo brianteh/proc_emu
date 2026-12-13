@@ -24,8 +24,8 @@ Two claims are measured here, not inferred:
 
 import cocotb
 
-from harness_top import (bring_up, decode_uart, load_engine, spi_xfer,
-                         start_engine, uart_wave)
+from harness_top import (bring_up, load_engine, spi_xfer, start_engine)
+from linecode import decode_uart, uart_wave
 
 CPU_CLK, CPU_MOSI, CPU_CS = 0, 1, 2       # engine vpins -> ui_in[3..5]
 CPU_MISO = 5                              # uio[0]

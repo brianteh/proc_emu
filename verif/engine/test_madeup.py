@@ -21,6 +21,7 @@ import cocotb
 
 from harness import (CoSim, WireWorld, engine_start, host_tx_push,
                      load_and_start)
+from linecode import async8n2_wave, decode_async8n2, decode_uart
 
 
 class Sync5Peer:
@@ -141,42 +142,6 @@ async def test_madeup_sync5_paced_stops_at_rx_full(dut):
         "RX FIFO overflowed: pacing did not prevent the drop")
     assert len(model.rx) == DEPTH
     assert int(dut.sticky_config.value) == 0
-
-
-def decode_async8n2(log, bp):
-    """Decode A82 (8 data LSB first, two stop bits) from a (cycle, level) log."""
-    levels = [lvl for _, lvl in log]
-    frames = []
-    i, n = 0, len(levels)
-    while i < n - 1:
-        if levels[i] == 1 and levels[i + 1] == 0:
-            start = i + 1
-            byte = 0
-            ok = True
-            for b in range(8):
-                idx = start + bp + b * bp + bp // 2
-                if idx >= n:
-                    ok = False
-                    break
-                if levels[idx]:
-                    byte |= 1 << b
-            if ok:
-                s1 = start + 9 * bp + bp // 2
-                s2 = start + 10 * bp + bp // 2
-                if s1 < n and s2 < n and levels[s1] == 1 and levels[s2] == 1:
-                    frames.append(byte)
-                    i = s2
-                    continue
-        i += 1
-    return frames
-
-
-def async8n2_wave(byte, bp):
-    bits = [0] + [(byte >> b) & 1 for b in range(8)] + [1, 1]
-    wave = []
-    for b in bits:
-        wave += [b] * bp
-    return wave
 
 
 @cocotb.test()
@@ -507,8 +472,6 @@ async def test_madeup_sync5_gen_rdy_waits(dut):
 async def test_uart_tx_rdy_keeps_8n1(dut):
     """uart_tx_rdy: the decoded wire is still standard 8N1, and READY is
     high while idle, low while a frame is on the line."""
-    from harness import decode_uart_from_log
-
     dut._log.info("uart_tx_rdy (8N1 unchanged)")
     BP = 16
     words, cfg, model = await load_and_start(dut, "uart_tx_rdy", BP)
@@ -528,7 +491,7 @@ async def test_uart_tx_rdy_keeps_8n1(dut):
         if int(dut.drv_aux_lvl.value) == 0:
             low = True
 
-    frames = decode_uart_from_log(sim.tx_pin_log, BP)
+    frames = decode_uart(sim.tx_pin_log, BP)
     assert frames[:len(sent)] == sent, (
         f"decoded {[hex(f) for f in frames]}, sent {[hex(s) for s in sent]}")
     assert low, "READY never dropped while a UART frame was on the line"

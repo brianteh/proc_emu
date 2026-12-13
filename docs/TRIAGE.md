@@ -114,14 +114,11 @@ first commit. Everything below was reproduced before changing anything.
 | R14 | `$(PWD)` in the suites does not follow `make -C`, so `make -C test` compiled the wrong tree | `$(CURDIR)` in `test/`, `verif/engine`, `verif/top`; `make -C test` now works |
 | R16 | concurrent runs share one `sim_build`/`results.xml`, and one run deletes the other's verdict | `tools/with_lock.sh` flock in every caller (make targets, `w1_build`, `verify_w1w2`, mutant scripts, `w3_build`, `wave.sh`), and `make emu` |
 | R17 | CI installed cocotb + iverilog and ran only the two-register gate — the design's suites never ran in CI | `test.yaml` now runs `make asm && make smoke` |
+| R18 | 21 line-code helpers existed in up to three copies each, and **two different NRZI decoders shared the name `nrzi_decode_dpll`** (one segment-anchored, one re-arming counter: they disagree, 1 vs 2 ones for a held segment) | all models moved to `tools/linecode.py`, still cocotb-free and RTL-free (the F9 independence rule survives the move); the two decoders kept separate as `nrzi_decode_segment` / `nrzi_decode_counter`; dead `nrzi_decode_levels` deleted; `tools/linecode_selftest.py` pins the 8N1 `+2`, the 8N1-vs-8N2 asymmetry and the segment-vs-counter divergence |
 | R15 | tool version was unchecked; under cocotb 1.x the module/filter variables are ignored and every test runs | `check-tools` greps the installed `Makefile.inc` for `COCOTB_TEST_MODULES` (a version *string* check is unreliable: this packaging reports `0.0.0`) |
 
 Known and not addressed (deliberately, they are structural):
 
-- four independent UART/NRZI decoder copies (`verif/engine/harness.py`,
-  `verif/top/harness_top.py`, `test_usb.py`, `tools/usb_*_debug.py`);
-  consolidating them is a real change with its own risk, and `test_usb.py`'s
-  copy is independent on purpose.
 - the root-level WSL/KLayout archaeology (8 `fix_klayout_*.sh`, `wsl_setup.sh`,
   `sync_wsl.sh`, `.devcontainer/`) is still in place; on nix it is dead weight.
   `sync_wsl.sh` remains a no-op unless `/mnt/d` exists.

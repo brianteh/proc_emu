@@ -139,7 +139,8 @@ small RTL addition (a differential codec mode emitting J/K/SE0) *and* program
 work — it is not program-only, as `docs/DIFFERENTIATION.md:94` already says
 ("No USB device stack. Packet-level reflexes only"). The implementation plan
 is `docs/USB_LS_PAIR_MODE.md`. Until then
-`nrzi_decode_dpll` in `verif/engine/test_usb.py` is the check, and it is ours.
+`nrzi_decode_segment` in `tools/linecode.py` (used by
+`verif/engine/test_usb.py`) is the check, and it is ours.
 
 Two harmless messages appear on stderr and are not failures: "Suspiciously
 low overall change rate" (the dump is a 1 ps timescale because `fst2vcd` writes

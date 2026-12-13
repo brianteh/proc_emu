@@ -18,7 +18,8 @@ self-timed, applies MATCH, and drives the verdict on uo_out[2].
 
 import cocotb
 
-from harness_top import bring_up, load_engine, spi_xfer, start_engine, uart_wave
+from harness_top import bring_up, load_engine, spi_xfer, start_engine
+from linecode import uart_wave
 
 PROBE_IN = 3          # vpin 3 = ui_in[6], the byte being probed
 VERDICT = 13          # vpin 13 = uo_out[2]

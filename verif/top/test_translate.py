@@ -21,11 +21,9 @@ the existing top tests exercise; vpin 3 (ui_in[6]) carries received data.
 """
 
 import cocotb
-from harness_top import bring_up
-from cocotb.triggers import FallingEdge, RisingEdge
 
-from harness_top import (TopSim, async8n2_wave, decode_async8n2, decode_uart,
-                         load_engine, spi_xfer, start_engine, uart_wave)
+from harness_top import TopSim, bring_up, load_engine, spi_xfer, start_engine
+from linecode import async8n2_wave, decode_async8n2, decode_uart, uart_wave
 
 RX_VP = 3                                    # ui_in[6]
 

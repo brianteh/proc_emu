@@ -14,10 +14,10 @@ full duplex, I2C write-then-read with a clock stretch.
 import os
 
 import cocotb
-from cocotb.clock import Clock
 
-from harness import (CoSim, WireWorld, cfg_write, decode_uart_from_log,
-                     engine_start, host_tx_push, load_and_start)
+from harness import (CoSim, WireWorld, engine_start,
+                     host_tx_push, load_and_start)
+from linecode import decode_uart, uart_wave
 
 
 @cocotb.test()
@@ -51,7 +51,7 @@ async def test_uart_tx_matches_golden(dut):
     while sim.cycle < target_cycles + 11 * BP:
         await sim.step()
 
-    frames = decode_uart_from_log(sim.tx_pin_log, BP)
+    frames = decode_uart(sim.tx_pin_log, BP)
     dut._log.info(f"decoded frames: {[hex(f) for f in frames]}")
     assert frames[:3] == [0xA7, 0x53, 0x00], (
         f"expected [a7, 53, 00] on the wire, got {[hex(f) for f in frames]}"
@@ -77,22 +77,15 @@ async def test_uart_rx_matches_golden(dut):
 
     # Stimulus: two frames, then a false-start glitch (a low pulse
     # shorter than half a bit), then a third frame. Each bit lasts BP
-    # cycles.
-    def frame_wave(byte):
-        bits = [0] + [(byte >> b) & 1 for b in range(8)] + [1]
-        wave = []
-        for b in bits:
-            wave += [b] * BP
-        return wave
-
+    # cycles (uart_wave is the 8N1 encoder from tools/linecode.py).
     stim = []
     stim += [1] * (4 * BP)            # idle
-    stim += frame_wave(0x3C)          # frame 1
+    stim += uart_wave(0x3C, BP)       # frame 1
     stim += [1] * (2 * BP)            # inter-frame idle
-    stim += frame_wave(0xC3)          # frame 2
+    stim += uart_wave(0xC3, BP)       # frame 2
     stim += [1] * (2 * BP)
     stim += [0] * (BP // 4) + [1] * (2 * BP)   # false start
-    stim += frame_wave(0x5A)          # frame 3 follows the glitch
+    stim += uart_wave(0x5A, BP)       # frame 3 follows the glitch
     stim += [1] * (6 * BP)
 
     sim = CoSim(dut, world, model)

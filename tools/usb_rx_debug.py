@@ -1,53 +1,18 @@
 #!/usr/bin/env python3
 """usb_rx_debug.py — golden-model-only dry run of usb_rx against the exact
-test stimulus timing (harness pe_sync replica). Self-contained."""
+test stimulus timing (harness pe_sync replica). The line-code helpers come
+from tools/linecode.py, the same ones the cocotb test uses."""
 
-import binascii
 import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from golden import EngineModel  # noqa: E402
+from linecode import (bits_of, crc16_ccitt, nrzi_encode,  # noqa: E402
+                      serial_crc_residue, stuff_stream)
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
-
-
-def crc16_ccitt(data, init=0xFFFF):
-    return binascii.crc_hqx(bytes(data), init)
-
-
-def serial_crc_residue(bits, poly=0x1021, width=16, init=0xFFFF):
-    mask = (1 << width) - 1
-    crc = init
-    for b in bits:
-        fb = ((crc >> (width - 1)) & 1) ^ b
-        crc = ((crc << 1) & mask) ^ (poly if fb else 0)
-    return crc
-
-
-def bits_of(byte):
-    return [(byte >> (7 - i)) & 1 for i in range(8)]
-
-
-def stuff_stream(bits):
-    out, run = [], 0
-    for b in bits:
-        out.append(b)
-        run = run + 1 if b else 0
-        if run == 6:
-            out.append(0)
-            run = 0
-    return out
-
-
-def nrzi_encode(bits, start_level=1):
-    lvl, line = start_level, []
-    for b in bits:
-        if not b:
-            lvl ^= 1
-        line.append(lvl)
-    return line
 
 
 words = [int(w, 16) for w in (BUILD / "usb_rx.hex").read_text().split()]
