@@ -59,6 +59,12 @@ matters:
 - `docs/info.md` is the datasheet text shown on the chip page.
 - `test/` is the template's own cocotb bench; **this project's suites live in
   `verif/`** (engine and chip top), as mapped in `docs/INDEX.md`.
+- **Provenance.** This project began from the Tiny Tapeout Verilog template
+  (Apache-2.0). The template's 67 commits were removed when the repository
+  history was re-rooted on 2026-12-13, so the commit authors no longer include
+  the template maintainers; the licence, the SPDX headers and the file layout
+  it provided are unchanged. Hashes cited in the week records are mapped in
+  `docs/HISTORY.md`.
 - Upstream: [tinytapeout.com](https://tinytapeout.com),
   [FAQ](https://tinytapeout.com/faq/),
   [local hardening guide](https://www.tinytapeout.com/guides/local-hardening/).

@@ -122,6 +122,7 @@ planning.
 | `W4_PROGRESS.md` | record | Week 4: TT wrapper, the 60 MHz harden of record, flop-vs-SRAM, GL, precheck, F32-F48 |
 | `W4_MILESTONES.md` | record | One-page timeline with the numbers each milestone rests on |
 | `ARCH_REVIEW.md` | record | Review of `idea_1..7`; the decisions that shaped the ISA and the engine count |
+| `HISTORY.md` | current | Old→new commit-hash map for the 2026-12-13 history re-root |
 
 ### Datasheet
 
@@ -169,6 +170,10 @@ Rules the documents follow, and you should too:
 3. **A cycle-exact claim means `tools/golden.py` agrees**, not "it looked right".
 4. **A test that cannot fail is not a test.** The self-tests include refusals
    (`sysgen_selftest.py`) and negative controls.
+5. **Commit hashes in the week records predate the 2026-12-13 history
+   re-root** (the template's commits were removed). `docs/HISTORY.md` maps each
+   cited hash to its current equivalent; search by subject if a hash is
+   missing.
 
 ## Repository layout
 
