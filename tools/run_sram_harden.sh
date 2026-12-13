@@ -50,8 +50,16 @@ if [ -n "$FROM" ]; then
   ARGS+=(--from "$FROM")
 fi
 
-ENGINE="$ENGINE" nohup bash tools/drt_watchdog.sh "runs/$RUN" "$LOG" \
-  > "$HOME/$RUN.watchdog.log" 2>&1 &
+# The trend gate is OPT-IN (GATE=1).  By default the flow is left alone to run
+# all DRT_OPT_ITERS passes: the count can rise for a pass or two while DRT rips
+# up and re-routes, and stopping on that throws away hours.
+if [ "${GATE:-0}" = "1" ]; then
+  ENGINE="$ENGINE" nohup bash tools/drt_watchdog.sh "runs/$RUN" "$LOG" \
+    > "$HOME/$RUN.watchdog.log" 2>&1 &
+else
+  echo "gate: disabled (set GATE=1 to arm the trend gate)" \
+    >> "$HOME/$RUN.watchdog.log"
+fi
 
 IMG=ghcr.io/librelane/librelane:3.1.0.dev8
 if [ "$ENGINE" = "podman" ]; then
