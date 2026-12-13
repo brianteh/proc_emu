@@ -30,6 +30,8 @@ lookup. The short path for a new collaborator:
 8. `docs/PRIMITIVES.md` — which hardware helpers generalise (the CRC is a
    parameterised LFSR), which was dead (`LINE_SPEC` → `MATCH`), and what to add
    next, ranked against the cost of a re-harden.
+9. `docs/EDGE_CAPTURE.md` — how to record an undescribed bus on chip and let
+   the host CPU classify, decode or break it (plan, not built).
 
 Two numbers look contradictory until you know the configurations: this tree
 builds the **three-engine SRAM** variant (`src/config.json`, ≈50 % of the core),
