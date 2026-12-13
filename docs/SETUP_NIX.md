@@ -220,11 +220,20 @@ Reference numbers, so a run that disagrees is a run to investigate:
 | `make synth PDK=1` | `tt_um_protoemu` **860,889 µm²** (50.66 % sequential), IHP slow corner, SRAM behavioural |
 
 `make synth PDK=1` maps to the PDK's standard cells instead of generic ones —
-the same mapping the harden's first step does. It is an **area estimate, not a
-netlist**: `PE_SRAM_BEHAV` turns the 64×32 macro into flops, so the macro's
-real area and its Metal4 obstruction (the subject of
-`docs/DRT_CONVERGENCE.md`) are absent from both numbers. Treat 271 k/861 k as
-"how many real cells, and do they fit", not as a replacement for a harden.
+a sanity check that the RTL maps at all, **not** an area prediction:
+
+- `PE_SRAM_BEHAV` turns the 64×32 macro into flops, so this is the
+  *flop-store* configuration, and the macro's real area (3 × 52,621 µm²) plus
+  its Metal4 obstruction (`docs/DRT_CONVERGENCE.md`) are absent.
+- Plain `yosys synth` + `abc` is also **~30 % optimistic**: LibreLane's own
+  synthesis of the same 3-engine flop store is **1,226,966 µm²**
+  (`docs/SRAM_VARIANT.md`), against 860,889 µm² here — buffering, upsizing and
+  the flow's abc script are what the difference buys.
+- The harden record for *this* tree (3 engines, SRAM) is **604,531 µm²** =
+  446,668 logic + 157,863 macro, which is neither number below.
+
+So: 271 k / 861 k answer "did it map, and roughly how big" — do not compare
+them to 604 k, and do not conclude a fourth engine fits (or doesn't) from them.
 
 ### What the flow still needs from outside the tree
 
