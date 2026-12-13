@@ -55,7 +55,8 @@ ENGINE="$ENGINE" nohup bash tools/drt_watchdog.sh "runs/$RUN" "$LOG" \
 
 IMG=ghcr.io/librelane/librelane:3.1.0.dev8
 if [ "$ENGINE" = "podman" ]; then
-  podman run --rm --user 1000:1000 \
+  export PODMAN_IGNORE_CGROUPSV1_WARNING=1
+  podman run --rm --userns=keep-id \
     -v "$HOME:$HOME" \
     -e PDK_ROOT="$PDK_ROOT" \
     -w "$PWD" --network host --security-opt seccomp=unconfined \
