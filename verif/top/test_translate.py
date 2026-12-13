@@ -21,7 +21,7 @@ the existing top tests exercise; vpin 3 (ui_in[6]) carries received data.
 """
 
 import cocotb
-from cocotb.clock import Clock
+from harness_top import bring_up
 from cocotb.triggers import FallingEdge, RisingEdge
 
 from harness_top import (TopSim, async8n2_wave, decode_async8n2, decode_uart,
@@ -64,22 +64,6 @@ def attach_s5(sim, specs):
 
     sim.on_step = tick
     return [p for p, _ in peers]
-
-
-async def bring_up(dut):
-    clock = Clock(dut.clk, 10, unit="ns")
-    cocotb.start_soon(clock.start())
-    await FallingEdge(dut.clk)
-    dut.rst_n.value = 0
-    dut.ui_in.value = 0
-    dut.uio_in.value = 0
-    for _ in range(6):
-        await RisingEdge(dut.clk)
-    await FallingEdge(dut.clk)
-    dut.rst_n.value = 1
-    for _ in range(4):
-        await RisingEdge(dut.clk)
-    return TopSim(dut)
 
 
 class S5Slave:

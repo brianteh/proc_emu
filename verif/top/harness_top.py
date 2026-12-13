@@ -16,6 +16,8 @@ import json
 import os
 from pathlib import Path
 
+import cocotb
+from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -133,6 +135,23 @@ async def spi_xfer(sim, cmd, data=None, read=False,
     for _ in range(4):
         await sim.step(ext_in, ext_uio, loopback)
     return miso if read else None
+
+
+async def bring_up(dut):
+    """Reset the DUT and hand back a TopSim on the falling edge."""
+    clock = Clock(dut.clk, 10, unit="ns")
+    cocotb.start_soon(clock.start())
+    await FallingEdge(dut.clk)
+    dut.rst_n.value = 0
+    dut.ui_in.value = 0
+    dut.uio_in.value = 0
+    for _ in range(6):
+        await RisingEdge(dut.clk)
+    await FallingEdge(dut.clk)
+    dut.rst_n.value = 1
+    for _ in range(4):
+        await RisingEdge(dut.clk)
+    return TopSim(dut)
 
 
 def in_map(cfg):

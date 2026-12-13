@@ -24,6 +24,7 @@ didn't exist at tape-out — are firmware, not silicon.
 | `docs/FLOW_CONTROL_STAGES.md` | Options for rate mismatch: program flow control (stage 0), depth, SRAM, third-engine shim — with costs, risks, the 16-byte route capacity, the conditions for a lossless translation and the reference-project comparison |
 | `docs/TRANSLATION_TOPOLOGY.md` | One-page rule sheet: for a protocol A → protocol B translation, who must be master/slave, who sets the clock, when to use pacing vs a ready line |
 | `docs/DIFFERENTIATION.md` | Prior-art sweep (competition entries, PIO/PRU, commercial bridges) and the claims this branch can defend — plus what it explicitly does not claim |
+| `docs/CPU_PORT.md` | The CPU's own byte port on engine pins (`programs/cpu_port.asm`): interface, rate against the host register bus, measurements, and the ten limitations that decide how it can be wired |
 | `docs/HOST_INTERFACE.md` | The host SPI slave: one address-decoded register bus over the three engines — what it can load/configure/route and what it cannot touch |
 | `docs/ASSISTIVE_PRIMITIVES.md` | Catalogue of the RTL helpers a new protocol can be built from (`CODEC_CFG`, `SHIFT_*`, `WAIT_COND`, `BR_BIT`, side-sets, stuffer/DPLL/CRC) and their limits |
 | `docs/MADEUP_PROTOCOLS.md` | Three invented protocols (S5, A82, E5), the cycle-exact co-sim suite, and bridge translation tests with measured drop behaviour |

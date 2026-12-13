@@ -1,0 +1,106 @@
+# The CPU port — a byte path on engine pins
+
+> 2026-12-13. `programs/cpu_port.asm`: the CPU gets a mode-0 SPI slave on
+> engine pins, full duplex, with a READY line. Built to fix one measured
+> problem: the host register bus is a *control* path, 5 bytes of wire per
+> payload byte.
+
+## Why it exists
+
+The host SPI bus is address-decoded: one access is `{R/W,A[6:0]}` plus four
+data bytes = **40 wire bits per payload byte**. At the tested 7.5 MHz SCLK
+that is 187 kB/s raw and **94 kB/s** once the CPU also polls `TX_STATUS`
+before each push (it must — a push into a full FIFO is dropped silently).
+`docs/HOST_INTERFACE.md` already calls it "control-rate, not streaming".
+
+The CPU port charges **8 wire bits per byte** on engine pins instead.
+
+## Interface
+
+```text
+CPU_CLK   ──> vpin 0  (ui_in[3])     engine input  CIN
+CPU_MOSI  ──> vpin 1  (ui_in[4])     engine input  DIN
+CPU_CS    ──> vpin 2  (ui_in[5])     engine input  AIN
+CPU_MISO  <── vpin 5  (uio[0])       engine output DATA
+READY     <── vpin 13 (uo_out[2])    engine output AUX   (high = FIFO has room)
+```
+
+The CPU sees an ordinary **SPI mode 0 slave**, so any MCU's SPI master drives
+it and READY is one GPIO input. Nothing about it is proprietary.
+
+Reading the FIFO state from the CPU side, if a driver wants it as well:
+engine `RX_STATUS` (`base + 0xC`) is `{16'd0, head[15:8], 2'd0, count[5:1],
+full[0]}` — note the fields are **not** where the host-facing `HOST_RX_STATUS`
+puts them, a trap a driver will hit once (`test_cpu_port_ready_follows_the_rx_fifo`
+had to be corrected for it).
+
+## What it costs
+
+| Resource | Cost |
+|---|---|
+| Engines | **1 of 3** — leaves one for wire TX and one for wire RX |
+| Pins | 5 of the 19 engine vpins (3 in, 2 out) |
+| Program store | 54 of 64 words |
+| RTL | **none** — no re-harden, no precheck risk; it is a program |
+| Boot | still the host SPI (program load + configuration) |
+
+With eng0 = CPU port, eng1 = wire TX, eng2 = wire RX, the crossbar carries
+both directions at once (`ROUTE0: E0 RX → E1 TX`, `ROUTE2: E2 RX → E0 TX`) —
+the same arrangement the bidirectional SPI↔UART test proves.
+
+## Rate
+
+One bit is `WAIT_COND` (~3 cycles) + `SHIFT_IN` (BIT_PERIOD) + `SHIFT_OUT`
+(BIT_PERIOD). At the tested `BIT_PERIOD = 4` and a 16-cycle bit (SCLK
+3.75 MHz) a frame is ~152 cycles:
+
+| Path | Wire bits/byte | Per direction |
+|---|---|---|
+| host register bus (7.5 MHz, polled) | 40 | **94 kB/s** |
+| CPU port (3.75 MHz SCLK) | 8 | **~395 kB/s** |
+
+Measured by `test_cpu_port_full_duplex`, which prints cycles/frame. The port
+is therefore ~4× the control bus, and still leaves the **wire** as the
+bottleneck (~100–150 kB/s for a bit-banged link), which is where it belongs.
+
+## Verified
+
+| Test | What it shows |
+|---|---|
+| `test_cpu_port_full_duplex` | both directions in one frame: MISO carried the bytes queued for the CPU (`0xC3`, `0x3C`) while the byte clocked in (`0xA5`, `0x5A`) was transmitted by *another engine* via the bridge |
+| `test_cpu_port_ready_follows_the_rx_fifo` | READY low after the 8-deep RX FIFO fills with no consumer; high again after a drain plus one frame |
+
+## Limitations — read this before wiring it up
+
+1. **READY is per-frame, not live.** The engine has no conditional side-set,
+   so the level is computed once, after `PUSH_RX` and before CS is released,
+   and held while waiting for the next CS. The CPU must sample it *after* the
+   previous frame and before asserting CS — which is when a master looks at a
+   ready line anyway.
+2. **Host-side pops do not update READY.** Draining the FIFO through the host
+   bus (`RX_DATA`) is invisible to the engine; the level corrects itself only
+   at the end of the next frame. The test measures exactly that.
+3. **One frame of slack.** A byte may start after the FIFO became full, because
+   READY lags by a frame. With 8 entries and a wire several times slower than
+   this port it is unreachable in practice, but it is slack, not a guarantee.
+4. **Overflow is invisible.** The engine raises `sticky_rxovr`, but `pe_top`
+   leaves `st_ro0/1/2` **unconnected** — no status bit, no host register. An
+   overrun shows up as a missing byte. Fixing it is a one-line RTL change plus
+   a register-map entry (Stage 1 in `FLOW_CONTROL_STAGES.md`), and would mean
+   a re-harden.
+5. **Serial only, 3 bits wide at most.** An engine sees 3 inputs and drives 3
+   outputs; it cannot sample a parallel bus, and two engines cannot merge into
+   one byte because the bridge moves bytes. A nibble port needs RTL.
+6. **The CPU must own the clock and honour READY.** The chip cannot pace a CPU
+   that ignores its ready line; it can only report.
+7. **Clock floor.** Per-bit waits carry a watchdog (IMM=255, half-bit units =
+   510 cycles at BP 4). A bit slower than ~118 kHz is indistinguishable from a
+   stall, and an aborted frame needs CS high for longer than 510 cycles before
+   the next one, or the retry continues the old bit count.
+8. **No integrity check.** The port moves raw bytes; there is no CRC or
+   framing. Integrity belongs to the wire protocol or the CPU.
+9. **It does not make the host bus faster.** Bulk *reads* still need this port;
+   `RX_DATA` at 94 kB/s remains the bootstrap and debug path.
+10. **An engine spent is an engine unavailable.** With a bidirectional wire
+    link, all three engines are in use: there is no spare for a third
+    protocol at run time.
