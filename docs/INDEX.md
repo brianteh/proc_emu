@@ -107,6 +107,7 @@ planning.
 |---|---|---|
 | `ISA.md` | frozen v0 | Instruction word, side-set, all 16 opcodes, conditions, config registers, loader contract |
 | `ASSISTIVE_PRIMITIVES.md` | current | The catalogue a new protocol is built from: codec, stuffer, DPLL, CRC, side-sets, conditions — and their limits |
+| `PRIMITIVES.md` | current | Review of the same primitives: what generalises (parameterised CRC), what was dead (LINE_SPEC → MATCH), ranked additions against a re-harden |
 | `DATA_PATH.md` | current | End-to-end byte movement with cycle counts and RTL line references |
 | `HOST_INTERFACE.md` | current | The SPI slave, the 7-bit register map, what it can load/configure and what it cannot touch |
 | `SRAM_VARIANT.md` | record | The three-engine branch: area, routing, DRC pressure, the fourth-engine estimate |
