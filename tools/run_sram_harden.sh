@@ -1,32 +1,32 @@
 #!/usr/bin/env bash
-# SRAM program-store variant: RTL -> GDS, with a pass-10 detailed-routing gate.
-#
-# Layout (2026-12-13): the tightly stacked macros that measured the best global
-# route on this design (GRT 64.2 %), rather than the spread layouts, which
-# measured worse (66.5 % / 67.9 %, and 12k-53k violations at pass 0).
-#
-# The gate (tools/drt_watchdog.sh) stops the flow only when the violation count
-# has STOPPED FALLING over a lookback window -- a fixed pass number is the wrong
-# test, because a run can be at 16k, 15k, then 5k and still be converging.
+# SRAM program-store variant: RTL -> GDS.
 #
 #   tools/run_sram_harden.sh [run-tag] [resume-from-step]
 #
-# A resume keeps the run directory: completed steps load from their
-# state_out.json, and an interrupted step is dropped so it keeps its
-# canonical stage number.
+# ENGINE=docker (default) runs LibreLane's --dockerized wrapper; ENGINE=podman
+# runs the same image directly, with no Docker Desktop VM in the path.  Podman
+# exists because the Docker Desktop Linux VM died seven times mid-flow
+# (error waiting for container: unexpected EOF) with memory, disk and API
+# polling all ruled out; containers then run on the WSL2 kernel itself.
+#
+# Layout (2026-12-13): the tightly stacked macros that measured the best
+# global route on this design (GRT 64.2 %), rather than the spread layouts,
+# which measured worse (66.5 % / 67.9 %).
+#
+# The gate (tools/drt_watchdog.sh) stops the flow only when the violation
+# count has STOPPED FALLING over a lookback window -- a fixed pass number is
+# the wrong test, because this design read 16,197 -> 15,177 -> 5,507 and was
+# still converging.
 #
 # WHICH STEP TO RESUME FROM: one that CHANGES THE NETLIST invalidates the
 # global-route guides, and resuming straight into DetailedRouting then dies
-# with
-#     [DRT-0218] Guide is not connected to design for net _NNNNN_
-# Antenna diode insertion is such a step, so after a crash in or after
-# RepairAntennas resume from OpenROAD.GlobalRouting (2026-12-13: resuming
-# from RepairAntennas failed exactly this way).  Resuming from
-# OpenROAD.GlobalRouting re-runs the guide-producing steps for the netlist
-# the flow actually has.
+# with [DRT-0218] Guide is not connected to design.  Antenna diode insertion
+# is such a step, so after a crash in or after RepairAntennas resume from
+# OpenROAD.GlobalRouting.
 set -uo pipefail
 RUN=${1:-sram_g8}
 FROM=${2:-}
+ENGINE=${ENGINE:-docker}
 REPO=/mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template
 
 export PDK_ROOT="$HOME/ttsetup/pdk"
@@ -34,13 +34,11 @@ export PDK=ihp-sg13cmos5l
 source "$HOME/ttsetup/venv/bin/activate"
 cd "$HOME/asic/protoemu" || exit 1
 
-# D: (canonical) -> WSL copy the flow runs in.  A resume must not re-copy a run
-# directory, and sync_wsl.sh excludes runs/.
 bash "$REPO/sync_wsl.sh"
 ./tt/tt_tool.py --pdk "$PDK" --no-docker --create-user-config
 
 mkdir -p "runs/$RUN"
-LOG="$HOME/$RUN.log"
+LOG="$HOME/$RUN.$ENGINE.log"
 ARGS=()
 if [ -n "$FROM" ]; then
   for d in runs/$RUN/[0-9][0-9]-*/; do
@@ -50,14 +48,25 @@ if [ -n "$FROM" ]; then
     fi
   done
   ARGS+=(--from "$FROM")
-  LOG="$HOME/$RUN.resume.log"
 fi
 
-nohup bash tools/drt_watchdog.sh "runs/$RUN" "$LOG" \
+ENGINE="$ENGINE" nohup bash tools/drt_watchdog.sh "runs/$RUN" "$LOG" \
   > "$HOME/$RUN.watchdog.log" 2>&1 &
 
-python -m librelane --pdk-root "$PDK_ROOT" --docker-no-tty --dockerized \
-  --pdk-root "$PDK_ROOT" --pdk "$PDK" \
-  --run-tag "$RUN" --force-run-dir "runs/$RUN" "${ARGS[@]}" \
-  src/config_merged.json > "$LOG" 2>&1
+IMG=ghcr.io/librelane/librelane:3.1.0.dev8
+if [ "$ENGINE" = "podman" ]; then
+  podman run --rm --user 1000:1000 \
+    -v "$HOME:$HOME" \
+    -e PDK_ROOT="$PDK_ROOT" \
+    -w "$PWD" --network host --security-opt seccomp=unconfined \
+    "$IMG" \
+    python3 -m librelane --pdk-root "$PDK_ROOT" --pdk "$PDK" \
+      --run-tag "$RUN" --force-run-dir "runs/$RUN" "${ARGS[@]}" \
+      src/config_merged.json > "$LOG" 2>&1
+else
+  python -m librelane --pdk-root "$PDK_ROOT" --docker-no-tty --dockerized \
+    --pdk-root "$PDK_ROOT" --pdk "$PDK" \
+    --run-tag "$RUN" --force-run-dir "runs/$RUN" "${ARGS[@]}" \
+    src/config_merged.json > "$LOG" 2>&1
+fi
 echo "EXIT=$?" >> "$LOG"
