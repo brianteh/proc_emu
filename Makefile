@@ -16,6 +16,7 @@
 #   make board                   FPGA self-test build, simulated (no Vivado)
 #   make lint                    verilator lint of the RTL (fast, no sim)
 #   make synth                   yosys elaboration + generic area
+#   make synth PDK=1             same, mapped to IHP cells (real area)
 #   make mutants                 the planted-defect suites
 #   make smoke                   two tests, ~1 min: is the loop alive at all?
 #   make results                 suite verdicts from results.xml (JSON: --json)
@@ -131,15 +132,33 @@ lint: check-tools
 
 # Generic yosys elaboration and cell count. The pinned-corner probe (IHP
 # slow liberty) is tools/w1_build.sh --synth and needs the PDK.
+# `make synth` is the cheap elaboration check (generic cells). `make synth PDK=1`
+# maps to the real IHP standard-cell library instead, which is what the harden's
+# first step does and the only local stand-in for it: the SRAM macro stays
+# behavioural (PE_SRAM_BEHAV), so this is a cell-area estimate, not a netlist.
 synth: check-tools
 	@mkdir -p build
-	@yosys -p "read_verilog -DPE_SRAM_BEHAV src/pe_engine.v src/pe_sram_64x32.v \
-	  src/pe_sync.v src/spi_slave.v src/pe_top.v src/project.v; \
-	  synth -top tt_um_protoemu -flatten; stat" \
-	  > build/synth.log 2>&1 || { \
-	  echo "SYNTH FAILED — last lines:"; tail -30 build/synth.log; exit 1; }
-	@echo "SYNTH OK (generic cells, no PDK):"
-	@grep -E "^[[:space:]]+[0-9]+ cells|Number of cells" build/synth.log | tail -1 || true
+	@. ./env.sh >/dev/null 2>&1; \
+	 LIB="$${CIEL_PDK_ROOT}/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_slow_1p08V_125C.lib"; \
+	 if [ -n "$(PDK)" ]; then \
+	   [ -f "$$LIB" ] || { echo "SYNTH: PDK=1 but no liberty at $$LIB"; echo "       (make flow-check says whether the PDK is fetched)"; exit 1; }; \
+	   yosys -p "read_verilog -DPE_SRAM_BEHAV src/pe_engine.v src/pe_sram_64x32.v \
+	     src/pe_sync.v src/spi_slave.v src/pe_top.v src/project.v; \
+	     synth -top tt_um_protoemu -flatten; dfflibmap -liberty $$LIB; \
+	     abc -liberty $$LIB; stat -liberty $$LIB" \
+	     > build/synth.log 2>&1 || { \
+	     echo "SYNTH FAILED — last lines:"; tail -30 build/synth.log; exit 1; }; \
+	   echo "SYNTH OK (IHP sg13cmos5l slow_1p08V_125C cells; SRAM behavioural):"; \
+	   grep -E "Chip area|sequential elements" build/synth.log | tail -2; \
+	 else \
+	   yosys -p "read_verilog -DPE_SRAM_BEHAV src/pe_engine.v src/pe_sram_64x32.v \
+	     src/pe_sync.v src/spi_slave.v src/pe_top.v src/project.v; \
+	     synth -top tt_um_protoemu -flatten; stat" \
+	     > build/synth.log 2>&1 || { \
+	     echo "SYNTH FAILED — last lines:"; tail -30 build/synth.log; exit 1; }; \
+	   echo "SYNTH OK (generic cells, no PDK — pass PDK=1 for cell areas):"; \
+	   grep -E "^[[:space:]]+[0-9]+ cells|Number of cells" build/synth.log | tail -1 || true; \
+	 fi
 	@echo "  full log: build/synth.log"
 
 mutants: asm

@@ -208,6 +208,24 @@ It checks the four things that otherwise fail *late*: the venv's
 `.lib` under `CIEL_PDK_ROOT`, the container runtime plus the pinned image,
 and (informational only) the native tools for the `ENGINE=podman` path.
 
+### Measured on this host (nixos 26.11, Ryzen 7 5800H, 15 GB)
+
+Reference numbers, so a run that disagrees is a run to investigate:
+
+| Command | Result |
+|---|---|
+| `nix develop .#flow` | openroad 26Q3, yosys 0.71, klayout 0.30.14, magic 8.3.703, netgen 6.2.2605, uv 0.13.10 |
+| `ciel fetch …` | 1.0 GB at `~/ttsetup/pdk/ciel/ihp-sg13/versions/e73adb40…/` |
+| `make verify` | engine 25/25 Icarus, 25/25 Verilator, 4 mutants killed, `SYNTH_PROBE_OK` — `pe_engine` **271,624 µm²** (49.74 % sequential) |
+| `make synth PDK=1` | `tt_um_protoemu` **860,889 µm²** (50.66 % sequential), IHP slow corner, SRAM behavioural |
+
+`make synth PDK=1` maps to the PDK's standard cells instead of generic ones —
+the same mapping the harden's first step does. It is an **area estimate, not a
+netlist**: `PE_SRAM_BEHAV` turns the 64×32 macro into flops, so the macro's
+real area and its Metal4 obstruction (the subject of
+`docs/DRT_CONVERGENCE.md`) are absent from both numbers. Treat 271 k/861 k as
+"how many real cells, and do they fit", not as a replacement for a harden.
+
 ### What the flow still needs from outside the tree
 
 A fresh clone **cannot** run `run_harden.sh`, `run_gl_test.sh`,
