@@ -121,6 +121,15 @@ LSB mode it occupies `isr[7:8-k]`.
 driven bit is the MSB in MSB mode (byte at the top of the OSR) or the LSB in
 LSB mode (byte at the bottom).
 
+**`POP_TX` uses BOTH fields, on opposite paths.** With a byte available the PC
+follows `COND` (`ALWAYS` takes `TARGET`), so a non-blocking pop is
+`POP_TX ., 0` (target = PC+1) or `POP_TX T, imm, NEVER` (byte -> OSR and
+continue at PC+1). Only the EMPTY case reads `IMM`: `IMM=0` stalls inside the
+instruction, `IMM≠0` jumps to `TARGET`. Writing `POP_TX T, 1` with the default
+`ALWAYS` therefore jumps to `T` *with* a byte loaded — the starvation path is
+entered exactly when the FIFO is not empty. `programs/spi_slave_io.asm` is the
+first program to use this path; it uses `POP_TX IDLE_TX, 1, NEVER`.
+
 **Auto-clock (CODEC_CFG[7:6] ≠ 0), mode-0 phasing:** data changes at the
 falling edge (bit start), the peer is sampled at the rising edge (bit mid,
 +HALF). The clock idles low and returns low at the final start tick, which

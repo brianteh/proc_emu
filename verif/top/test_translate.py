@@ -25,7 +25,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, RisingEdge
 
 from harness_top import (TopSim, async8n2_wave, decode_async8n2, decode_uart,
-                         load_engine, spi_xfer, start_engine)
+                         load_engine, spi_xfer, start_engine, uart_wave)
 
 RX_VP = 3                                    # ui_in[6]
 
@@ -520,3 +520,130 @@ async def test_translate_spi_slave_to_uart(dut):
     assert frames[:len(sent)] == sent, (
         f"UART decoded {[hex(f) for f in frames[:4]]}, sent "
         f"{[hex(b) for b in sent]}")
+
+
+# ---------------------------------------------------------------------------
+# BIDIRECTIONAL: SPI <-> UART, both directions in flight at the same time.
+#
+# spi_slave.asm is receive-only, so until now the SPI side could only be a
+# source.  programs/spi_slave_io.asm adds the transmit half (MISO), and with
+# three engines the two directions no longer have to share one:
+#
+#   E0 uart_tx        UART TX wire (vpin 8 = uio[3], the harness's uart_log)
+#   E1 uart_rx        UART RX wire (vpin 0 = ui_in[3])
+#   E2 spi_slave_io   MISO vpin 5 (uio[0]), MOSI vpin 1, SCLK vpin 2,
+#                     CS vpin 3
+#
+#   ROUTE1: E1 RX -> E2 TX   (a byte on the UART appears on MISO)
+#   ROUTE2: E2 RX -> E0 TX   (a byte clocked in on MOSI appears on the UART)
+#
+# Two routes, two sources, two destinations: the crossbar carries both at
+# once, which is the claim this test measures rather than infers.
+
+DUP_RX, DUP_MOSI, DUP_SCLK, DUP_CS = 0, 1, 2, 3   # engine vpins (ui_in[3..6])
+DUP_MISO = 5                                      # uio[0]
+DUP_EXT = (1 << DUP_RX) | (1 << DUP_CS)           # idle: RX high, CS high
+UART_BP = 16                                      # E0 transmitter, fast sim
+DUP_HALF = 30                                     # SCLK half period, 1 MHz
+
+
+async def dup_uart_in(sim, byte, bp=64):
+    """Drive one 8N1 frame onto the UART RX wire.
+
+    bp=64 for the receiver: its sample points are absolute, and the SRAM
+    program store adds one fetch cycle (docs/SRAM_VARIANT.md)."""
+    wave = [1] * (2 * bp) + uart_wave(byte, bp) + [1] * (2 * bp)
+    base = DUP_EXT & ~(1 << DUP_RX)
+    for lvl in wave:
+        await sim.step(ext_in=base | (lvl << DUP_RX))
+
+
+async def dup_wait_tx(sim, eng, limit=60):
+    """Wait until an engine's TX FIFO holds a byte (the bridge delivered)."""
+    base = 0x10 + 0x10 * eng
+    for _ in range(limit):
+        st = await spi_xfer(sim, base + 0xB, read=True, ext_in=DUP_EXT)
+        if st & 0x1F:
+            return
+    raise AssertionError(f"engine {eng}: no byte reached its TX FIFO")
+
+
+async def dup_spi_frame(sim, mosi_byte):
+    """One mode-0 frame at DUP_HALF.  MISO is sampled a few cycles after
+    each rising edge -- where a real master samples it, and before the
+    slave replaces it with the next bit."""
+    lo_cs = DUP_EXT & ~(1 << DUP_CS)
+    for _ in range(12):                      # CS setup: POP_TX + SHIFT_OUT
+        await sim.step(ext_in=lo_cs)
+    got = 0
+    undriven = 0
+    mask = 1 << (DUP_MISO - 5)
+    for k in range(7, -1, -1):
+        lo = lo_cs | (((mosi_byte >> k) & 1) << DUP_MOSI)
+        hi = lo | (1 << DUP_SCLK)
+        for _ in range(DUP_HALF):
+            await sim.step(ext_in=lo)
+        for _ in range(6):
+            await sim.step(ext_in=hi)
+        if not (sim.uio_oe & mask):
+            undriven += 1
+        got = (got << 1) | ((sim.uio_out & mask) >> (DUP_MISO - 5))
+        for _ in range(DUP_HALF - 6):
+            await sim.step(ext_in=hi)
+    for _ in range(12):                      # CS high ends the frame
+        await sim.step(ext_in=DUP_EXT)
+    assert undriven == 0, f"MISO was released on {undriven} of 8 bits"
+    return got
+
+
+async def dup_wait_uart(sim, n, limit=8000):
+    for _ in range(limit):
+        await sim.step(ext_in=DUP_EXT)
+        if len(decode_uart(sim.uart_log, UART_BP)) >= n:
+            return
+
+
+@cocotb.test()
+async def test_translate_spi_uart_both_directions(dut):
+    """SPI slave <-> UART bridge, both directions at once.
+
+    Round k puts a byte on the UART wire and expects it on MISO, while the
+    same frame's MOSI byte must come out of the UART transmitter.  The two
+    routes are enabled together, so neither direction is staged after the
+    other."""
+    dut._log.info("bidirectional SPI <-> UART bridge")
+    sim = await bring_up(dut)
+
+    await load_engine(sim, 0, "uart_tx", bp=UART_BP, ext_in=DUP_EXT)
+    await load_engine(sim, 1, "uart_rx", bp=64, ext_in=DUP_EXT,
+                      maps={"DIN": DUP_RX})
+    await load_engine(sim, 2, "spi_slave_io", ext_in=DUP_EXT,
+                      maps={"DATA": DUP_MISO, "DIN": DUP_MOSI,
+                            "CIN": DUP_SCLK, "AIN": DUP_CS})
+
+    await spi_xfer(sim, 0x09, 0x80 | 2, ext_in=DUP_EXT)   # ROUTE1: E1 -> E2
+    await spi_xfer(sim, 0x0A, 0x80 | 0, ext_in=DUP_EXT)   # ROUTE2: E2 -> E0
+    await spi_xfer(sim, 0x07, 0x06, ext_in=DUP_EXT)       # sources 1 and 2
+
+    for eng in (0, 1, 2):
+        await start_engine(sim, eng, ext_in=DUP_EXT)
+
+    rounds = [(0xA5, 0x5A), (0x3C, 0xC3)]      # (UART in -> MISO, MOSI out)
+    miso = []
+    for uart_byte, spi_byte in rounds:
+        await dup_uart_in(sim, uart_byte)      # UART -> E1 RX -> E2 TX
+        await dup_wait_tx(sim, 2)
+        miso.append(await dup_spi_frame(sim, spi_byte))   # MISO + MOSI at once
+        await dup_wait_uart(sim, len(miso))    # E2 RX -> E0 TX -> wire
+
+    uart = decode_uart(sim.uart_log, UART_BP)
+    dut._log.info("MISO %s  UART %s",
+                  [hex(m) for m in miso], [hex(f) for f in uart[:4]])
+    want_miso = [u for u, _ in rounds]
+    want_uart = [s for _, s in rounds]
+    assert miso == want_miso, (
+        f"MISO carried {[hex(m) for m in miso]}, want "
+        f"{[hex(u) for u in want_miso]}")
+    assert uart[:len(want_uart)] == want_uart, (
+        f"UART sent {[hex(f) for f in uart[:4]]}, want "
+        f"{[hex(u) for u in want_uart]}")

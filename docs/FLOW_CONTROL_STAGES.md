@@ -376,6 +376,55 @@ USB jitter and short protocol turnarounds, **not** a sustained mismatch.
 Cost is a full harden + DRC/LVS/precheck re-run for a bench-grade benefit;
 only do it if the host path is measurably jittery.
 
+## Measured: both directions at once (2026-12-13)
+
+A byte-level bridge is only *bidirectional* if two routes run together. That
+is now built and measured, not inferred from the crossbar.
+
+**The SPI side had to become a transmitter.** `programs/spi_slave.asm` is
+receive-only ("MISO is not driven"). `programs/spi_slave_io.asm` (48 words)
+adds the transmit half: MISO is presented by `SHIFT_OUT ., 1` — MSB-first, so
+each call drives `OSR[31]` and shifts left — issued *after* the sample it
+follows, ~10 cycles after one rising edge and ~20 before the next. The bit
+period (8) is only the shifts' completion spacing; the master still owns the
+clock.
+
+Two program-level choices decide whether this works at all:
+
+- **`POP_TX` inside the frame, not at the top of the loop.** A byte that
+  arrived while the previous frame was still on the wire must be the one the
+  next frame sends.
+- **`POP_TX ..., 1, NEVER`** so a frame is clocked in even when the TX FIFO is
+  empty (idle pattern 0xFF). Without it the bridge only works while both
+  directions have data — and `POP_TX`'s two fields steer opposite paths, which
+  is written up in [`ISA.md`](ISA.md#opcodes).
+
+**The measurement** — `test_translate_spi_uart_both_directions`
+(`verif/top/test_translate.py`), 16/16 in the top suite:
+
+```text
+E0 uart_tx        UART TX (vpin 8 = uio[3])
+E1 uart_rx        UART RX (vpin 0 = ui_in[3])
+E2 spi_slave_io   MISO vpin 5 (uio[0]), MOSI vpin 1, SCLK vpin 2, CS vpin 3
+ROUTE1: E1 RX -> E2 TX        ROUTE2: E2 RX -> E0 TX      BRIDGE_EN = 0b110
+```
+
+Each round drives a UART byte in, waits on E2's `TX_STATUS` until the bridge
+has delivered it, then clocks one 1 MHz SPI frame and checks both directions
+from that same frame: MISO carries the UART byte (`0xA5`, `0x3C`) while the
+frame's MOSI bytes (`0x5A`, `0xC3`) appear on the UART wire, decoded by the
+unchanged 8N1 decoder. Every MISO bit is also checked for `uio_oe`, so a
+released pin cannot pass as a driven one. The byte pairs are bit-reversals of
+each other, so swapping the two routes is caught.
+
+**What this does not change.** The deficit invariant of this document still
+governs each direction separately: the UART side is ~11.5 kB/s at BP 521, the
+SPI slave ~125 kB/s at 1 MHz SCLK, so UART→SPI is safe and SPI→UART needs the
+master to pace (8 + 8 bytes of buffer ≈ 1.4 ms at that ratio) or a ready line
+toward the peer. `sticky_rxovr` latches on an RX overflow but is not yet
+host-visible (Stage 1), so a loss shows up as a missing byte, not a flag.
+
+
 ## Stage 3 — SRAM program store (the capacity path)
 
 - 256 × 32 per engine instead of 64 × 32 flops; core-only estimate
