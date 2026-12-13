@@ -32,6 +32,19 @@
 ; means "continue at PC+1 with the byte, jump to the idle pattern when empty".
 ; An idle transmitter presents 0xFF (MISO held high) while CS is asserted.
 ;
+; ACK IN BAND.  A master that reads MISO back gets a status byte per frame:
+;   * any value other than 0xFF -- the byte was accepted (and is the peer's
+;     data byte);
+;   * 0xFF -- NOT accepted: either the RX FIFO is full at frame start (the
+;     receiver is the slow side) or nothing was queued to send.
+; The 0xFF case is one instruction: `NOP_DLY IDLE_TX, 0, RX_FULL` on entry.
+; That is the whole ACK mechanism -- no extra pin and no extra wire, and the
+; master already captures the returned byte in its own RX FIFO (spi_master's
+; SHIFT_IO + PUSH_RX).  The sender learns per frame whether the far end took
+; the byte; the *dropped* byte is still gone, so a retry needs the sender to
+; keep a copy.  PUSH_RX on a full FIFO is a no-op here (the engine drops it
+; and sets its unconnected sticky flag), so IDLE_TX's shared tail is safe.
+;
 ; ABORT / RESYNC.  Every per-bit wait carries a watchdog (IMM=255) whose
 ; target is RESYNC.  The watchdog is in HALF-BIT units (dly_timed = IMM x
 ; BIT_PERIOD / 2), so at BIT_PERIOD=8 it is 1020 cycles.  Without it a master
@@ -64,7 +77,8 @@
 
 START:   SET_PINS  ., 0x00                 ; release every slot
 LOOP:    WAIT_COND ., 0, AUX_IN_0          ; frame starts (CS low)
-         POP_TX    IDLE_TX, 1, NEVER       ; this frame's byte, or idle
+         NOP_DLY   IDLE_TX, 0, RX_FULL     ; receiver full -> 0xFF = NACK
+         POP_TX    IDLE_TX, 1, NEVER       ; nothing queued -> 0xFF
          SHIFT_OUT ., 1                    ; MISO bit 7
 BIT7:    WAIT_COND RESYNC, 255, CLK_RISE
          SHIFT_IN  ., 1                    ; sample MOSI bit 7

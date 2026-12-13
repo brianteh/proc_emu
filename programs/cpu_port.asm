@@ -31,6 +31,17 @@
 ;     an 8-deep FIFO and a wire several times slower than this port, that
 ;     slack is never reached in practice.
 ;
+; OVR (the CLK drive slot, vpin 14) makes the drop VISIBLE, without RTL.
+; sticky_rxovr exists inside the engine but pe_top leaves st_ro0/1/2
+; unconnected, so nothing outside the core can see it; and the third engine
+; cannot help either -- engines share only bytes through the bridge, and an
+; overflow happens exactly when that byte path is blocked.  So the port
+; drives the FIFO state out on a pin instead: OVR high with READY low means
+; "the RX FIFO was full at the end of the last frame, so a byte was (or is
+; about to be) dropped".  Non-sticky by construction: it clears by itself as
+; soon as a frame ends with room.  Cost is two SET_PINS immediates, no
+; instructions, so the bit loop is untouched.
+;
 ; ABORT / RESYNC.  Every per-bit wait carries a watchdog (IMM=255, counted in
 ; HALF-BIT units: IMM x BIT_PERIOD / 2 = 510 cycles at BIT_PERIOD=4).  A CPU
 ; that stops clocking or releases CS mid-byte is abandoned without a
@@ -48,13 +59,13 @@
 .bit_period 4
 .codec 0x10              ; [4]=MSB-first; no auto-clock (CPU owns the clock)
 .map DATA 5              ; CPU_MISO
-.map CLK  31
+.map CLK  14             ; OVR (uo_out[3]): RX FIFO full as of the last frame
 .map AUX  13             ; READY (uo_out[2], output-only)
 .map DIN  1              ; CPU_MOSI
 .map CIN  0              ; CPU_CLK
 .map AIN  2              ; CPU_CS, active low
 
-START:   SET_PINS  LOOP, 0x30              ; all released, READY high
+START:   SET_PINS  LOOP, 0x38              ; released, READY high, OVR low
 LOOP:    WAIT_COND ., 0, AUX_IN_0          ; CPU asserts CS
          POP_TX    IDLE_TX, 1, NEVER       ; byte for the CPU, or 0xFF
          SHIFT_OUT ., 1                    ; MISO bit 7
@@ -82,11 +93,11 @@ BIT1:    WAIT_COND RESYNC, 255, CLK_RISE
 BIT0:    WAIT_COND RESYNC, 255, CLK_RISE
          SHIFT_IN  ., 1                    ; sample MOSI bit 0
 DONE:    PUSH_RX   .                       ; MOSI byte -> RX FIFO (bridge source)
-RDY_SEL: NOP_DLY   RDY_LO, 0, RX_FULL      ; full -> READY low, else high
+RDY_SEL: NOP_DLY   RDY_LO, 0, RX_FULL      ; full -> READY low, OVR high
          WAIT_COND RDY_HI, 0, AUX_IN_1     ; frame ends
-RDY_HI:  SET_PINS  LOOP, 0x30              ; release MISO, hold READY high
+RDY_HI:  SET_PINS  LOOP, 0x38              ; release MISO, READY high, OVR low
 RDY_LO:  WAIT_COND ., 0, AUX_IN_1
-         SET_PINS  LOOP, 0x20              ; release MISO, hold READY low
+         SET_PINS  LOOP, 0x2C              ; release MISO, READY low, OVR high
 
 ; Nothing queued for the CPU: clock the frame in anyway, MISO held high.
 IDLE_TX: WAIT_COND ., 0, AUX_IN_0, [DATA=HIGH]
@@ -110,6 +121,6 @@ I0:      WAIT_COND RESYNC, 255, CLK_RISE, [DATA=HIGH]
 
 ; A frame stalled under the watchdog: abandon it (no PUSH_RX), release MISO,
 ; hold READY low, wait for CS high, then re-evaluate READY and re-arm.
-RESYNC:  SET_PINS  ., 0x20
+RESYNC:  SET_PINS  ., 0x2C
          WAIT_COND ., 0, AUX_IN_1
          NOP_DLY   RDY_SEL, 0, ALWAYS

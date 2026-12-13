@@ -15,6 +15,11 @@ before each push (it must — a push into a full FIFO is dropped silently).
 
 The CPU port charges **8 wire bits per byte** on engine pins instead.
 
+**The host SPI is not the data path.** It exists to load programs and set
+configuration at boot, and to read status during bring-up. Payload goes over
+the dedicated engine pins below — the CPU drives them like any other
+peripheral, and after `start_engine` the host bus is idle.
+
 ## Interface
 
 ```text
@@ -48,6 +53,12 @@ With eng0 = CPU port, eng1 = wire TX, eng2 = wire RX, the crossbar carries
 both directions at once (`ROUTE0: E0 RX → E1 TX`, `ROUTE2: E2 RX → E0 TX`) —
 the same arrangement the bidirectional SPI↔UART test proves.
 
+`test_link_ack_byte` puts both ends of a link on one die (eng0 = SPI master,
+eng1 = full-duplex slave, their pins joined by a wire model) because the
+testbench has one die. On real silicon the pairing is one CPU port plus one
+link engine per chip, full duplex through `SHIFT_IO`; the two-engine version
+exists to prove the protocol in one simulation.
+
 ## Rate
 
 One bit is `WAIT_COND` (~3 cycles) + `SHIFT_IN` (BIT_PERIOD) + `SHIFT_OUT`
@@ -68,7 +79,8 @@ bottleneck (~100–150 kB/s for a bit-banged link), which is where it belongs.
 | Test | What it shows |
 |---|---|
 | `test_cpu_port_full_duplex` | both directions in one frame: MISO carried the bytes queued for the CPU (`0xC3`, `0x3C`) while the byte clocked in (`0xA5`, `0x5A`) was transmitted by *another engine* via the bridge |
-| `test_cpu_port_ready_follows_the_rx_fifo` | READY low after the 8-deep RX FIFO fills with no consumer; high again after a drain plus one frame |
+| `test_cpu_port_ready_follows_the_rx_fifo` | `READY` goes low and `OVR` high when the 8-deep RX FIFO fills with no consumer, and both return after a drain plus one frame |
+| `test_link_ack_byte` | an in-band ACK between two engines on one die: eight `0xAC` while the receiver has room, then `0xFF` from the frame sent into a full FIFO |
 
 ## Limitations — read this before wiring it up
 
@@ -83,11 +95,18 @@ bottleneck (~100–150 kB/s for a bit-banged link), which is where it belongs.
 3. **One frame of slack.** A byte may start after the FIFO became full, because
    READY lags by a frame. With 8 entries and a wire several times slower than
    this port it is unreachable in practice, but it is slack, not a guarantee.
-4. **Overflow is invisible.** The engine raises `sticky_rxovr`, but `pe_top`
-   leaves `st_ro0/1/2` **unconnected** — no status bit, no host register. An
-   overrun shows up as a missing byte. Fixing it is a one-line RTL change plus
-   a register-map entry (Stage 1 in `FLOW_CONTROL_STAGES.md`), and would mean
-   a re-harden.
+4. **Overflow is visible, but only to the party that can fix it.** `OVR`
+   (vpin 14) is high while the RX FIFO was full at the end of the last frame;
+   it clears by itself. It reports a **dropped byte to the sender** — the CPU
+   that clocked too fast — and that is the only party with standing to act.
+   The engine's own `sticky_rxovr` is still not readable: `pe_top` leaves
+   `st_ro0/1/2` unconnected, and the **third engine cannot help** — engines
+   share only bytes through the bridge, and an overflow happens exactly when
+   that byte path is blocked.
+5. **The far end cannot learn from a local flag.** A byte dropped on the
+   sender's chip never crossed the wire, so from the receiver "everything was
+   dropped" and "nothing was sent" look identical. Only an in-band ACK or a
+   sequence number can tell it (next section).
 5. **Serial only, 3 bits wide at most.** An engine sees 3 inputs and drives 3
    outputs; it cannot sample a parallel bus, and two engines cannot merge into
    one byte because the bridge moves bytes. A nibble port needs RTL.
@@ -104,3 +123,31 @@ bottleneck (~100–150 kB/s for a bit-banged link), which is where it belongs.
 10. **An engine spent is an engine unavailable.** With a bidirectional wire
     link, all three engines are in use: there is no spare for a third
     protocol at run time.
+
+## The ACK, in band
+
+The link acknowledges inside the frame, on the wire that already carries data:
+the slave's returned byte is **0xAC while it has room** and **0xFF once its RX
+FIFO is full**. A master that reads MISO (any SPI master does) therefore learns
+per frame whether the far end accepted the byte — the one piece of information
+no local OVR pin can give it.
+
+Mechanism, for the record: one instruction, `NOP_DLY IDLE_TX, 0, RX_FULL` on
+frame entry, reusing the slave's existing 0xFF idle pattern. No extra pin, no
+extra wire, no RTL.
+
+Two honest limits:
+
+- **0xFF is ambiguous** between "full, had to drop" and "nothing queued to
+  send". From the sender's side both mean "not acknowledged", which is the
+  useful reading; a protocol that needs to distinguish them should carry an
+  explicit status byte as the payload.
+- **The dropped byte is still gone.** ACK reports the drop, it does not undo
+  it: a retry needs the sender to keep a copy (the CPU does; the engine's OSR
+  was consumed by the shift).
+
+Measured by `test_link_ack_byte`, which wires two engines together inside the
+die — the same topology as two chips on a board — sends eight payloads with the
+slave drained, then a ninth into a full FIFO, and requires the master's RX FIFO
+to hold `0xAC` eight times and `0xFF` once.
+
