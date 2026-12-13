@@ -71,7 +71,7 @@ for c in "${WANTED[@]}"; do
 done
 
 # ------------------------------------------------------------------ prepare
-cd "$HOME/asic/protoemu" || exit 1
+cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || exit 1
 bash "$REPO/sync_wsl.sh" >/dev/null || exit 1
 mkdir -p build/waves
 
@@ -109,7 +109,7 @@ capture() {
   fi
 
   local src="verif/engine/tb_engine.fst"
-  local dst="$HOME/asic/protoemu/build/waves/$case_name.$SIM.fst"
+  local dst="$PROTOEMU_REPO/build/waves/$case_name.$SIM.fst"
   if [ ! -s "$src" ]; then
     echo "!! no waveform produced at $src" >&2
     return 1

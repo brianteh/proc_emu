@@ -28,3 +28,13 @@ fpga/output.txt
 *.orig
 *.w3orig
 ~$*
+
+# nix / direnv
+.direnv/
+.envrc.local
+
+# fetched TT support tools (docs/SETUP_*.md §5)
+tt/
+
+# pi agent runtime state
+.pi/

@@ -29,7 +29,7 @@ for arg in "$@"; do
 done
 
 source "$REPO/env.sh" >/dev/null
-cd "$HOME/asic/protoemu" || exit 1
+cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || exit 1
 bash "$REPO/sync_wsl.sh" >/dev/null || exit 1
 mkdir -p build/logs
 LOG=build/logs/verify_w1w2.log
@@ -63,7 +63,7 @@ ICARUS_FAIL=$(grep -oE 'FAIL=[0-9]+' "$LOG" | tail -1 | cut -d= -f2)
 
 # -------------------------------------------------------------- 2. Verilator
 verilator_suite() {
-  cd "$HOME/asic/protoemu/verif/engine" || return 1
+  cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}/verif/engine" || return 1
   rm -rf sim_build results.xml
   make -B SIM=verilator
 }
@@ -87,7 +87,11 @@ fi
 if [ "$RUN_SYNTH" -eq 1 ]; then
   section "4/4  SYNTHESIS PROBE (IHP SG13CMOS5L worst corner)" \
     bash "$REPO/tools/w1_build.sh" --synth
-  grep -q 'SYNTH_PROBE_OK' "$LOG" || FAILED=1
+  if grep -q 'SYNTH_PROBE_SKIPPED_NO_PDK' "$LOG"; then
+    SYNTH_SKIPPED=1
+  elif ! grep -q 'SYNTH_PROBE_OK' "$LOG"; then
+    FAILED=1
+  fi
 else
   echo "(synthesis probe skipped)" | tee -a "$LOG"
 fi
@@ -103,9 +107,13 @@ if [ "$RUN_MUTANTS" -eq 1 ]; then
   echo "  Mutants    $(grep -c 'MUTANT KILLED' "$LOG") killed / $(grep -c 'MUTANT ' "$LOG") run"
 fi
 if [ "$RUN_SYNTH" -eq 1 ]; then
-  echo "  Synth      $(grep 'Chip area' "$LOG" | tail -1 | sed 's/^ *//')"
+  if [ "${SYNTH_SKIPPED:-0}" = 1 ]; then
+    echo "  Synth      SKIPPED (no PDK; run on a machine with CIEL_PDK_ROOT)"
+  else
+    echo "  Synth      $(grep 'Chip area' "$LOG" | tail -1 | sed 's/^ *//')"
+  fi
 fi
-echo "  Log        $HOME/asic/protoemu/$LOG"
+echo "  Log        $PROTOEMU_REPO/$LOG"
 if [ "$FAILED" -eq 0 ]; then
   echo "  RESULT     ALL GREEN"
 else

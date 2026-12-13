@@ -11,10 +11,14 @@
 |---|---|---|
 | **Windows 10/11** (no Linux/macOS machine) | `SETUP_WINDOWS.md` | flow and simulators in **WSL 2**; editing, dump decoding, Vivado on Windows |
 | **Linux** (Ubuntu/Debian/Fedora/Arch) | `SETUP_LINUX.md` | everything natively, one clone |
+| **Nix / NixOS** (any machine with flakes) | `SETUP_NIX.md` | everything natively from `nix develop` (cocotb 2.1.0, iverilog/verilator/yosys at pinned versions, no venv and no OSS CAD Suite); the flow needs a container or a pinned venv; Vivado through an FHS wrapper |
 | macOS | — | **untested.** The simulators and LibreLane are Linux tools; Docker Desktop + Homebrew may work, but nothing here was validated on it. Use a Linux VM or a Linux machine for the flow. |
 
 Both guides end in the same layout, so the commands below are identical
-afterwards.
+afterwards. Nix/`SETUP_NIX.md` is the exception: `flake.nix` supplies the
+tools and `env.sh` derives the repo root from its own location, so there is
+nothing to install and no fixed clone path. The layout below is what the
+flow and the `tt_tool.py` stages expect, not what the RTL loop needs.
 
 ## 2. The layout every script assumes
 

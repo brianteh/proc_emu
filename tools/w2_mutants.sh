@@ -19,7 +19,7 @@ set -uo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$REPO/env.sh" >/dev/null
-cd "$HOME/asic/protoemu" || exit 1
+cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || exit 1
 bash "$REPO/sync_wsl.sh" >/dev/null
 
 ENGINE=src/pe_engine.v

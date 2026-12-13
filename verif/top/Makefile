@@ -45,7 +45,9 @@ COCOTB_TEST_MODULES = test_top,test_translate,test_cpu_port,test_match
 export PYTHONPATH := $(PWD)/../../tools:$(PWD)$(if $(PYTHONPATH),:$(PYTHONPATH))
 
 ifeq ($(SIM),verilator)
-COMPILE_ARGS := --timing -Wno-fatal
+# Append, do not reset: -DPE_SRAM_BEHAV (RTL) and -DGL_TEST (gates) above
+# must survive the Verilator block.
+COMPILE_ARGS += --timing -Wno-fatal
 ifeq ($(WAVES),1)
 COMPILE_ARGS += --trace-fst
 endif

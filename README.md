@@ -18,8 +18,10 @@ increment, planned in `docs/USB_LS_PAIR_MODE.md`.
 configuration each document describes, the conventions, and a "where to find X"
 lookup. The short path for a new collaborator:
 
-1. `docs/SETUP.md` — install the toolchain; Windows and Linux each have a
-   step-by-step guide (`SETUP_WINDOWS.md`, `SETUP_LINUX.md`). Do this first.
+1. `docs/SETUP.md` — install the toolchain; Windows, Linux and Nix each
+   have a step-by-step guide (`SETUP_WINDOWS.md`, `SETUP_LINUX.md`,
+   `SETUP_NIX.md`). Do this first. On Nix/NixOS it is `nix develop` (or
+   `direnv allow`) and nothing is installed by hand.
 2. `docs/LIMITATIONS.md` — what the chip is, and what it is not.
 3. `docs/ISA.md` — the 32-bit microcode a protocol is written in (frozen v0).
 4. `docs/DATA_PATH.md` — how a byte moves: two FIFOs, the shifter, the crossbar.
@@ -42,11 +44,17 @@ documents describe which, and every result should be quoted with its
 configuration.
 
 Reproduce the whole Week-1/Week-2 state with one command:
-`bash tools/verify_w1w2.sh`. Reproduce Week 3 (both suites, both
-simulators, all mutants, both synthesis probes) with
-`bash tools/w3_build.sh`. Week 4 is the ASIC record: `bash run_rtl_test.sh`,
-then `bash run_harden.sh`, `bash run_gl_test.sh` and `bash run_precheck.sh`
+`bash tools/verify_w1w2.sh` (or `make verify`). Reproduce Week 3 (both suites,
+both simulators, all mutants, both synthesis probes) with
+`bash tools/w3_build.sh` (or `make w3`). Week 4 is the ASIC record:
+`bash run_rtl_test.sh`, then `bash run_harden.sh`, `bash run_gl_test.sh` and
+`bash run_precheck.sh`
 (Docker Desktop with the cached LibreLane image is required for the harden).
+
+`make help` is the fast loop: `make engine` / `make top` (co-sim), `make one`
+(a single test), `make emu` (scripted whole-chip emulation on a `.sys`
+manifest, JSON out), `make board` (the FPGA self-test build, simulated — no
+Vivado needed), `make lint`, `make synth`.
 Capture a waveform and open it in GTKWave with
 `bash tools/wave.sh <case>`; validate the save files with
 `python3 tools/wave_check.py`. Convert a captured FST into a VCD an external

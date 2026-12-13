@@ -9,7 +9,7 @@ set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$REPO/env.sh"
 
-cd ~/asic/protoemu
+cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}"
 bash "$REPO/sync_wsl.sh" >/dev/null
 
 echo "=== assembling programs ==="
@@ -26,9 +26,18 @@ echo CO_SIM_OK
 
 if [ "${1:-}" = "--synth" ]; then
   echo "=== synthesis probe (yosys, CMOS5L worst-corner liberty) ==="
-  cd ~/asic/protoemu
+  cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}"
   LIB="$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_slow_1p08V_125C.lib"
-  [ -f "$LIB" ] || LIB=$(find "$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib" -name '*slow*.lib' | head -1)
+  [ -f "$LIB" ] || LIB=$(find "$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib" -name '*slow*.lib' 2>/dev/null | head -1)
+  # The probe maps to the real standard cells, so it needs the PDK. On a
+  # machine that only runs the RTL loop (no PDK, e.g. a fresh nix shell) this
+  # is a skip, not a failure - and it says so by name, so a caller cannot
+  # mistake the skip for a pass. `make synth` does the generic yosys count.
+  if [ ! -f "$LIB" ]; then
+    echo "lib: (none - PDK not present at CIEL_PDK_ROOT=$CIEL_PDK_ROOT)"
+    echo "SYNTH_PROBE_SKIPPED_NO_PDK"
+    exit 0
+  fi
   echo "lib: $LIB"
 
   echo "--- variant A: engine with 64-word FLOP program store ---"

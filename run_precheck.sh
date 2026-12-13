@@ -25,5 +25,5 @@ export PDK_ROOT="$CIEL_PDK_ROOT"
 # Appended so nothing shadows the precheck venv's python.
 export PATH="$PATH:$HOME/tools/klayout-bin"
 cd tt/precheck
-python precheck.py --gds "$HOME/asic/protoemu/tt_submission/$TOP_MODULE.gds" --tech ihp-sg13cmos5l
+python precheck.py --gds "${PROTOEMU_REPO:-$HOME/asic/protoemu}/tt_submission/$TOP_MODULE.gds" --tech ihp-sg13cmos5l
 echo PRECHECK_DONE

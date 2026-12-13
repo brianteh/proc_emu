@@ -27,7 +27,7 @@ for arg in "$@"; do
 done
 
 source "$REPO/env.sh" >/dev/null
-cd "$HOME/asic/protoemu" || exit 1
+cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || exit 1
 bash "$REPO/sync_wsl.sh" >/dev/null || exit 1
 mkdir -p build/logs
 LOG=build/logs/verify_w3.log
@@ -50,7 +50,7 @@ section() {
 }
 
 assemble_all() {
-  cd "$HOME/asic/protoemu" || return 1
+  cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || return 1
   local p
   for p in uart_tx uart_rx spi_master i2c_master usb_tx usb_rx usb_rx_chain; do
     python3 tools/asm.py "programs/$p.asm" -o "build/$p" || return 1
@@ -58,7 +58,7 @@ assemble_all() {
 }
 
 sysgen_demo() {
-  cd "$HOME/asic/protoemu" || return 1
+  cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || return 1
   python3 tools/sysgen.py systems/spi_uart_bridge.sys \
       -o build/spi_uart_bridge || return 1
   python3 tools/sysgen_selftest.py
@@ -69,24 +69,30 @@ engine_icarus() {
 }
 
 engine_verilator() {
-  ( cd "$HOME/asic/protoemu/verif/engine" && \
+  ( cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}/verif/engine" && \
     rm -rf sim_build results.xml && make -B SIM=verilator )
 }
 
 top_icarus() {
-  ( cd "$HOME/asic/protoemu/verif/top" && \
+  ( cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}/verif/top" && \
     rm -rf sim_build results.xml && make -B SIM=icarus )
 }
 
 top_verilator() {
-  ( cd "$HOME/asic/protoemu/verif/top" && \
+  ( cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}/verif/top" && \
     rm -rf sim_build results.xml && make -B SIM=verilator )
 }
 
 synth_top() {
-  cd "$HOME/asic/protoemu" || return 1
+  cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || return 1
   local lib="$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_slow_1p08V_125C.lib"
-  [ -f "$lib" ] || lib=$(find "$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib" -name '*slow*.lib' | head -1)
+  [ -f "$lib" ] || lib=$(find "$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib" -name '*slow*.lib' 2>/dev/null | head -1)
+  # Same rule as tools/w1_build.sh --synth: without the PDK liberty this probe
+  # cannot run. It is a named skip, never a silent pass.
+  if [ ! -f "$lib" ]; then
+    echo "TOP_SYNTH_SKIPPED_NO_PDK"
+    return 0
+  fi
   yosys -p "read_verilog src/pe_engine.v src/pe_sync.v src/spi_slave.v src/pe_top.v; synth -top pe_top -flatten; dfflibmap -liberty $lib; abc -liberty $lib; stat -liberty $lib" \
       > build/synth_top.log 2>&1 || { tail -30 build/synth_top.log; return 1; }
   grep -E "Chip area|sequential elements" build/synth_top.log | tail -2
@@ -125,7 +131,11 @@ fi
 
 if [ "$RUN_SYNTH" -eq 1 ]; then
   section "6/6c  ENGINE SYNTHESIS PROBE" bash "$REPO/tools/w1_build.sh" --synth
-  grep -q 'SYNTH_PROBE_OK' "$LOG" || FAILED=1
+  if grep -q 'SYNTH_PROBE_SKIPPED_NO_PDK' "$LOG"; then
+    echo "(synthesis probe skipped: no PDK)" | tee -a "$LOG"
+  elif ! grep -q 'SYNTH_PROBE_OK' "$LOG"; then
+    FAILED=1
+  fi
   section "6/6d  TOP SYNTHESIS PROBE (three flop stores; SRAM is W4)" synth_top
 else
   echo "(synthesis probes skipped)" | tee -a "$LOG"
@@ -146,9 +156,13 @@ if [ "$RUN_MUTANTS" -eq 1 ]; then
   echo "  mutants            2b: ${M2} killed; W3: ${M3} killed"
 fi
 if [ "$RUN_SYNTH" -eq 1 ]; then
-  echo "  top synth          $(grep 'Chip area' build/synth_top.log | tail -1 | sed 's/^ *//')"
+  if grep -q 'TOP_SYNTH_SKIPPED_NO_PDK' "$LOG"; then
+    echo "  top synth          SKIPPED (no PDK)"
+  else
+    echo "  top synth          $(grep 'Chip area' build/synth_top.log | tail -1 | sed 's/^ *//')"
+  fi
 fi
-echo "  log                $HOME/asic/protoemu/$LOG"
+echo "  log                $PROTOEMU_REPO/$LOG"
 if [ "$FAILED" -eq 0 ]; then
   echo "  RESULT             ALL GREEN"
 else

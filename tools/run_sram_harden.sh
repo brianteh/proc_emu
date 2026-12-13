@@ -32,7 +32,7 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 export PDK_ROOT="$HOME/ttsetup/pdk"
 export PDK=ihp-sg13cmos5l
 source "$HOME/ttsetup/venv/bin/activate"
-cd "$HOME/asic/protoemu" || exit 1
+cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || exit 1
 
 bash "$REPO/sync_wsl.sh"
 ./tt/tt_tool.py --pdk "$PDK" --no-docker --create-user-config

@@ -6,13 +6,19 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v
+# Every file info.yaml declares, not just the tt_um_* wrapper: project.v
+# instantiates pe_top, which needs the engines, the store and the SPI slave.
+PROJECT_SOURCES = project.v pe_top.v pe_engine.v pe_sram_64x32.v \
+                  pe_sync.v spi_slave.v
 
 ifneq ($(GATES),yes)
 
 # RTL simulation:
 SIM_BUILD				= sim_build/rtl
 VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
+# The store is an IHP two-port macro; the behavioural model has the same
+# one-cycle latency and is what every RTL simulation uses.
+COMPILE_ARGS		+= -DPE_SRAM_BEHAV
 
 else
 

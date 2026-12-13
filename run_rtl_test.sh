@@ -5,7 +5,7 @@ set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$REPO/env.sh"
 
-cd "$HOME/asic/protoemu"
+cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}"
 # Every program the top suite loads.  The list used to be hand-written, so a
 # new .asm could be added and the suite would fail on a missing build/*.bin
 # instead of on the behaviour under test.

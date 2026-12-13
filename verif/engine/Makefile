@@ -19,10 +19,13 @@ export PYTHONPATH := $(PWD)/../../tools$(if $(PYTHONPATH),:$(PYTHONPATH))
 
 # Verilator: needs --timing for the tb clock generator; set BEFORE the
 # include so cocotb's own COMPILE_ARGS (+ --prefix Vtop etc.) append to it.
+# It must APPEND, not `:=`: -DPE_SRAM_BEHAV above selects the behavioural
+# program store, and `:=` dropped it, so Verilator tried to elaborate the
+# PDK macro that only the flow provides (RM_IHPSG13_2P_64x32_c2).
 # WAVES=1 enables FST tracing so tb_engine.v's $dumpvars becomes a file
 # (Verilator ignores $dumpvar without a trace flag — see the 2b log).
 ifeq ($(SIM),verilator)
-COMPILE_ARGS := --timing -Wno-fatal
+COMPILE_ARGS += --timing -Wno-fatal
 ifeq ($(WAVES),1)
 COMPILE_ARGS += --trace-fst
 endif
