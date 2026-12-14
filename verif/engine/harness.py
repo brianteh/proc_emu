@@ -4,8 +4,13 @@ harness.py — the shared co-simulation harness for the protocol engine.
 
 Driving discipline (critical, see docs/W2_PROGRESS.md F5): all DUT inputs
 are written from the FALLING edge context and take effect at the following
-rising edge; outputs are read after RisingEdge + ReadOnly (reads in the
-rising-edge context see pre-NBA values on Icarus+VPI).
+rising edge. Outputs are sampled 1 ps after the rising edge that consumed
+them — the engine bench advances in **absolute time** (`Timer` steps) rather
+than with `ReadOnly`, because on Icarus edge triggers occasionally register
+late and skip a cycle, which desynchronised the golden model; a timer read at
+that offset is equivalent and cannot miss an edge. (`verif/top/harness_top.py`
+does use `RisingEdge` + `ReadOnly`, where its stimulus makes edge triggers
+reliable.)
 
 The golden model must be fed what pe_sync delivers to the engine: with the
 falling-edge write discipline and the empirically calibrated sync (F5),
@@ -21,8 +26,7 @@ import json
 import os
 from pathlib import Path
 
-from cocotb.clock import Clock
-from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge, Timer
+from cocotb.triggers import FallingEdge, RisingEdge, Timer
 
 from golden import EngineModel
 
@@ -177,8 +181,21 @@ async def cfg_write(dut, waddr, wdata):
     dut.cfg_wr.value = 0
 
 
-async def load_and_start(dut, stem, model_bp):
-    words, cfg = load_program(stem)
+async def load_and_start(dut, stem=None, model_bp=None, words=None, cfg=None,
+                         crc_ctrl=None):
+    """Reset, load a program, write the config, build the golden model.
+
+    `stem` loads `build/<stem>.bin` + `.cfg.json`. Pass `words=`/`cfg=` instead
+    when the program is not a shipped image (the "no hold" variant of
+    `test_parity_cosim` is deliberately not in `programs/`); the driver below is
+    the same for both, which is the point — a test that needs different bytes
+    should not need a second copy of the reset/config sequence.
+    """
+    if words is None or cfg is None:
+        if stem is None:
+            raise ValueError("load_and_start needs either stem or words+cfg")
+        words, cfg = load_program(stem)
+    acquired_cfg = cfg.get("crc_ctrl", 0) if crc_ctrl is None else crc_ctrl
 
     # reset
     await FallingEdge(dut.clk)
@@ -206,7 +223,7 @@ async def load_and_start(dut, stem, model_bp):
     await cfg_write(dut, 0x1, in_map)
     await cfg_write(dut, 0x4, cfg.get("codec", 0))
     await cfg_write(dut, 0x5, cfg.get("crc_poly", 0))
-    await cfg_write(dut, 0x6, cfg.get("crc_ctrl", 0))
+    await cfg_write(dut, 0x6, acquired_cfg)
     await cfg_write(dut, 0x8, cfg.get("crc_resid", 0))
     await cfg_write(dut, 0x3, model_bp)
 
@@ -218,7 +235,7 @@ async def load_and_start(dut, stem, model_bp):
         prog_depth=len(words),
         codec=cfg.get("codec", 0),
         crc_poly=cfg.get("crc_poly", 0),
-        crc_ctrl=cfg.get("crc_ctrl", 0),
+        crc_ctrl=acquired_cfg,
         crc_resid=cfg.get("crc_resid", 0),
     )
     return words, cfg, model

@@ -51,13 +51,18 @@ returns in seconds. Batch RTL edits; do not micro-edit and re-run.
    Add `EXPECT_FRAMES=A7,53` (or read `verdict`/`warnings` from `EMU_REPORT`)
    when you want it to fail. Driving a receive line needs `DRIVE=3,... BP>=32`:
    below that `pe_sync`'s latency eats a bit (0x3C → 0x9E at BP=16).
-1. **The mutant scripts edit `src/` in place.** `tools/w2_mutants.sh` and
-   `tools/w3_mutants.sh` rewrite `src/pe_engine.v`, run the suite, and restore
-   it from a trap. While any of them (or `make mutants`, `make w3`) is running:
-   do **not** `git add`, commit, checkout, or read `src/` as evidence. A
-   concurrent `git add -A` staged the *mutant* on this branch once; the only
-   reliable check before committing is
-   `git diff --stat -- src/` → empty, and `git diff HEAD -- src/` → empty.
+1. **The mutant scripts edit `src/` and `programs/` in place.**
+   `tools/w2_mutants.sh` rewrites `src/pe_engine.v`; `tools/w3_mutants.sh`
+   rewrites `src/pe_engine.v`, `src/pe_top.v` **and ten `programs/*.asm`**
+   files, runs the suite, and restores each from a trap. While any of them (or
+   `make mutants`, `make w3`) is running: do **not** `git add`, commit,
+   checkout, or read either tree as evidence. A concurrent `git add -A` staged
+   the *mutant* on this branch once, and a cut run left a `programs/` mutant
+   behind for two hours. The only reliable checks before committing are
+   `git diff --stat -- src/ programs/` → empty, `git diff HEAD -- src/
+   programs/` → empty for tracked files, and
+   `grep -l MUTANT src/*.v programs/*.asm` → nothing (a mutant in an
+   *untracked* program shows as `??`, not as a diff).
    Both scripts now snapshot `src/` and restore on `EXIT/INT/TERM`, and both
    run a green baseline first — a missing `results.xml` is `MUTANT ERROR`,
    never a kill.
@@ -181,8 +186,11 @@ bridge). Use the existing harness (`load_and_start` + `CoSim`,
 `harness_top.load_engine` + `spi_xfer`) so all 17 observables are compared
 cycle-for-cycle. The discipline is non-negotiable and documented in
 `verif/engine/harness.py` and `verif/top/harness_top.py`: inputs written on the
-**falling** edge, outputs read after `RisingEdge` + `ReadOnly`, exactly one
-clock driver in the testbench (never a second `cocotb Clock()`).
+**falling** edge; outputs sampled after the rising edge that consumed them —
+`harness_top.py` uses `RisingEdge` + `ReadOnly`, the engine bench steps in
+absolute time and reads 1 ps after the rise (same instant, immune to Icarus
+late edge triggers); exactly one clock driver in the testbench (never a
+second `cocotb Clock()`).
 
 ## 5. Signals you can trust
 

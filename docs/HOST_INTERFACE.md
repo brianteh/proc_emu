@@ -32,7 +32,7 @@ h_wr && addr[6:4]==1 && addr[3:0]==9`; `h_tx_push2` uses `addr[6:4]==3`).
 | `0x07` | `BRIDGE_EN` (bit *n* = source *n*) |
 | `0x08..0x0B` | `ROUTE0..3`: `[7]` valid, `[2:0]` destination |
 | `0x0C` / `0x0D` / `0x0E` | `PIN_CLASS`, `PIN_CONFLICT`, `BRIDGE_EN` readback |
-| per engine `+0x1..+0x8` | `IN_MAP`, `?`, `BIT_PERIOD`, `CODEC`, `CRC_POLY`, `CRC_CTRL`, `ENG_CTRL`, `CRC_RESID` |
+| per engine `+0x1..+0x8` | `IN_MAP`, `MATCH` (`{MASK[15:8], PATTERN[7:0]}`), `BIT_PERIOD`, `CODEC`, `CRC_POLY`, `CRC_CTRL`, `ENG_CTRL`, `CRC_RESID` |
 | per engine `+0x9` / `+0xA` | `TX_DATA` push / `RX_DATA` pop |
 | per engine `+0xB` / `+0xC` | `TX_STATUS` / `RX_STATUS` |
 | per engine `+0xD` / `+0xE` / `+0xF` | `PROG_ADDR`, `PROG_DATA` (auto-increment), `OUT_MAP` |

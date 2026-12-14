@@ -15,10 +15,10 @@ timing, and that is what these programs produce and measure.
 a timed `NOP_DLY` immediate is `(IMM * BIT_PERIOD) >> 1` = 8430 cycles =
 140.5 µs. That is the whole trick: NEC's timings are integer multiples of it.
 
-| element | NEC | IMM | measured on the wire |
+| element | NEC | IMM | on the wire |
 |---|---|---|---|
-| leader mark | 9.000 ms | 64 | **540,000 cycles = 9.000 ms** |
-| leader space | 4.500 ms | 32 | **270,000 cycles = 4.500 ms** |
+| leader mark | 9.000 ms | 64 | **540,000 cycles = 9.000 ms** (the program's arithmetic gives 539,521; the rest is dispatch, and `test_tx_frame_timing` asserts the measurement to ±5 % of the NEC nominal) |
+| leader space | 4.500 ms | 32 | **270,000 cycles = 4.500 ms** (arithmetic 269,761 + dispatch, same ±5 % bound) |
 | "0" mark / space | 562 µs | 4 | 33,720 cycles = 562.0 µs |
 | "1" mark | 562 µs | 4 | 33,720 cycles = 562.0 µs |
 | "1" space | 1.687 ms | 12 | 101,160 cycles = 1.686 ms |

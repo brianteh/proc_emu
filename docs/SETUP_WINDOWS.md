@@ -70,7 +70,7 @@ Two locations, by design:
 ```bash
 cd /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template
 bash sync_wsl.sh          # rsync --delete -> ~/asic/protoemu (excludes .git, runs/, tt/, build/)
-source env.sh             # PDK vars, venv, OSS PATH, cd to ~/asic/protoemu
+source env.sh             # PDK vars, venv, OSS PATH, cd to the checkout it lives in
 ```
 
 Re-run `sync_wsl.sh` after every Windows-side edit. It deletes files that are

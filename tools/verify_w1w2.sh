@@ -23,13 +23,24 @@ for arg in "$@"; do
   case "$arg" in
     --no-synth)   RUN_SYNTH=0 ;;
     --no-mutants) RUN_MUTANTS=0 ;;
-    -h|--help)    sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help)    sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
 
 source "$REPO/env.sh" >/dev/null
-cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || exit 1
+
+# env.sh sets PROTOEMU_REPO from its own location; an inherited value wins,
+# else the root computed above is used. No hard-coded absolute path
+# (AGENTS.md section 6): a root that does not exist is a named failure.
+ROOT=${PROTOEMU_REPO:-$REPO}
+if [ ! -d "$ROOT" ]; then
+  echo "$(basename "$0"): repo root not found: $ROOT" >&2
+  echo "  set PROTOEMU_REPO to the checkout to verify, or unset it to use $REPO" >&2
+  exit 1
+fi
+export PROTOEMU_REPO=$ROOT
+cd "$ROOT" || exit 1
 bash "$REPO/sync_wsl.sh" >/dev/null || exit 1
 mkdir -p build/logs
 LOG=build/logs/verify_w1w2.log
@@ -63,7 +74,7 @@ ICARUS_FAIL=$(grep -oE 'FAIL=[0-9]+' "$LOG" | tail -1 | cut -d= -f2)
 
 # -------------------------------------------------------------- 2. Verilator
 verilator_suite() {
-  cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}/verif/engine" || return 1
+  cd "$ROOT/verif/engine" || return 1
   bash "$REPO/tools/with_lock.sh" verif-engine \
     sh -c 'rm -rf sim_build results.xml && make -B SIM=verilator'
 }
@@ -114,7 +125,7 @@ if [ "$RUN_SYNTH" -eq 1 ]; then
     echo "  Synth      $(grep 'Chip area' "$LOG" | tail -1 | sed 's/^ *//')"
   fi
 fi
-echo "  Log        $PROTOEMU_REPO/$LOG"
+echo "  Log        $ROOT/$LOG"
 if [ "$FAILED" -eq 0 ]; then
   if [ "${SYNTH_SKIPPED:-0}" = 1 ]; then
     echo "  RESULT     ALL GREEN (synthesis skipped: no PDK)"

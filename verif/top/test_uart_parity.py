@@ -36,6 +36,7 @@ The checks below trust neither program:
 """
 
 import cocotb
+from cocotb.triggers import FallingEdge
 
 from harness_top import bring_up, load_engine, spi_xfer, start_engine
 
@@ -842,41 +843,130 @@ async def test_start_edge_may_arrive_early(dut):
 
 # ------------------------------------------------- GAP 3: a line held low
 #
-# The wire bits of an 8O1 0xFF frame: the start bit is low and every later
-# bit is high, so this is the only frame that can be put on an already-low
-# line without producing a falling edge.
-NO_FALL_FRAME = [0] + [1] * 10
+# A break is a line held low, and this receiver has no way to report one:
+# its only start condition is `WAIT_COND ..., 0, DATA_FALL`
+# (`programs/uart_parity_rx.asm`, WAIT_S), and `fall` is `~q1 & q2` out of
+# the two-flop synchroniser in `src/pe_sync.v`. A low is attended only if the
+# synchroniser sampled a high in the two clocks before it. Everything below
+# follows from that one sentence, in both directions:
+#
+#   * a low with no sampled high in front of it is not attended at all -- no
+#     start edge exists, so the engine stays in WAIT_S and nothing is pushed.
+#     `arm_receiver_on_low_pin` constructs it; the test's first half asserts
+#     it at BP=521 and 64, both parity modes, 10..60 bit times of low.
+#   * a low with a falling edge in front of it, followed by a real frame, is
+#     attended twice: at the low's own leading edge (which starts a frame
+#     that is decoded from the low's level and thrown away, or pushed as a
+#     0x00 if the low ends in the 9.5..10.5 bit window), and then again at
+#     the next rise-to-fall inside the following frame, which decodes to a
+#     byte taken from the middle of that frame. The test's second half and
+#     the table assert both.
+#
+# The table below is the one place where the low has an edge in front of it:
+# every row starts with 2 bit periods of idle high, so the drop into the low
+# is a falling edge and the receiver is certainly waiting by then -- every row
+# measures the *attended* low. The first loop of the test below drives the
+# same low with no high in front of it at all (the arming is low itself),
+# which is the construction with no edge; that is why the two are separate
+# loops and not two more table rows.
+
+
+async def arm_receiver_on_low_pin(sim, bp, resid=0):
+    """Arm the parity receiver with the receive pin held LOW from reset on.
+
+    This is the only construction of a low that has no falling edge in front
+    of it: `fall = ~q1 & q2` (`src/pe_sync.v`) needs the synchroniser to have
+    sampled a high in the previous two clocks, so to present a low that never
+    strobes it, the low has to precede the first level the synchroniser
+    samples. The DUT is therefore reset with ui_in[6] (vpin 3) low --
+    `bring_up` resets the same way -- and every host transaction from the
+    reset edge through the program load and the engine start passes
+    `ext_in=0`, so the pin does not rise for a single cycle in that window.
+    `harness_top` needs no change for this: `spi_xfer`, `load_engine` and
+    `start_engine` all take `ext_in`.
+
+    `rst_n` is toggled here rather than `bring_up` called again because a
+    second `Clock(dut.clk)` in one testbench would be the extra clock driver
+    the bench discipline forbids. This resets the same state `bring_up`
+    resets, which makes the construction available more than once in a test
+    (after the first half has raised the pin, the synchroniser has a history
+    of high and the same low would have an edge)."""
+    d = sim.dut
+    await FallingEdge(d.clk)          # out of ReadOnly, like bring_up
+    d.rst_n.value = 0
+    for _ in range(6):
+        await sim.step(ext_in=0)
+    await FallingEdge(d.clk)          # out of ReadOnly again
+    d.rst_n.value = 1
+    for _ in range(4):
+        await sim.step(ext_in=0)
+    await load_engine(sim, 1, "uart_parity_rx", bp=bp, ext_in=0)
+    await start_engine(sim, 1, ext_in=0)
+    if resid:
+        await spi_xfer(sim, ENG1 + CRC_RESID, resid, ext_in=0)
 
 
 @cocotb.test()
-async def test_a_held_low_line_is_decoded_as_data_not_a_break(dut):
-    """A line held low is data to this receiver — there is no break detection,
-    and a byte after it can be replaced by a decode of the middle of its frame.
+async def test_low_line_is_attended_only_from_a_falling_edge(dut):
+    """A break (a line held low) is never reported, and what the host sees
+    depends only on whether the low has a falling edge in front of it.
 
     The start detector is a falling-edge *strobe*: the program waits in
     `WAIT_COND ..., 0, DATA_FALL` (`programs/uart_parity_rx.asm`, WAIT_S) and
     `DATA_FALL` is `fall` out of the two-flop synchroniser, `src/pe_sync.v`:
-    `fall = ~q1 & q2`. The pin must have sampled high before it samples low,
-    so a low that never rises offers no start edge at all — the low is
-    invisible, the engine keeps waiting, and no register reports it.
+    `fall = ~q1 & q2`. The pin must have sampled high in the two clocks
+    before it samples low, so a low is attended only when it has a falling
+    edge -- and whether it has one in front of it is the whole difference
+    between the two halves below. Both drive the same receiver program.
 
-    Two halves, each with a stimulus the other half cannot pass:
-
-    * a start edge that is not preceded by a rising edge is invisible. Driving
-      `NO_FALL_FRAME` after a low of 12/30/60 bit times delivers nothing
-      (asserted below, both parity modes, BIT_PERIOD 521 and 64), and the
-      valid 0x5A frame one idle bit later *is* received — the receiver was
-      waiting, not wedged. A receiver that triggered on a level instead of an
-      edge would fabricate the 0x00 of the sub-frame window and fail here.
-    * a real byte after the low is *not* invisible: every other frame contains
-      a rise and then a fall, and that rise-to-fall is a start edge to the
-      receiver. An 8E1 0x5A frame starting while the line is still low is
-      resynchronised at its third data bit, and what lands in the FIFO is the
-      **fabricated 0xCB** (0xEB in 8O1) — measured at both bit periods and
-      stable across a ~2 kcycle sweep of the host-transaction sample phase.
-      0x5A itself is never delivered. That is the documented limitation
+    * A low with no sampled high in front of it offers no start edge at all.
+      The only construction that produces one is to arm the receiver with the
+      pin already low (`arm_receiver_on_low_pin`: the pin is low from the
+      reset edge on and every host transaction up to the engine start passes
+      `ext_in=0`, so the pin is never high for a cycle in that window, and
+      `fall` can never strobe). Held low for 10..60 bit times, in both parity
+      modes at BIT_PERIOD 521 and 64, the host receives exactly the one 0x5A
+      of the frame that follows **one bit period** of idle -- nothing
+      fabricated out of the low, and no lost start edge, so the receiver was
+      still in its wait and had not spent 11 bit times building a frame off
+      the low. The 10-bit case is the sharp one: it is the same length as the
+      table's 10-bit row, which *does* push a fabricated 0x00, because there
+      the low has a leading edge in front of it.
+    * A low that *is* attended. Any real frame put on the line after a low
+      contains a rise and then a fall, and that rise-to-fall is a start edge
+      to the receiver. An 8E1 0x5A frame during the low is resynchronised at
+      its third data bit and what lands in the FIFO is the **fabricated
+      0xCB** (0xEB in 8O1) -- measured at both bit periods and stable across
+      a ~2 kcycle sweep of the host-transaction sample phase. 0x5A itself is
+      never delivered. That is the documented limitation
       (docs/UART_FRAMING.md §5.1): a byte that follows a break is replaced by
       a decode of the middle of the frame, with no indication to the host.
+
+    The first half is what this test claimed before with a stimulus that
+    could not support it: earlier versions drove 2 bit periods of idle high
+    before the low, so the low *did* begin with a falling edge (`pe_sync`'s
+    `fall = ~q1 & q2` sees it), the receiver attended it, built a 0x00 out of
+    the low's level and dropped it at its 10.5-bit stop sample (FRERR), and
+    the "no falling edge" frame that followed was only a low whose later bits
+    produce no further edge. The table for the attended path is below; the
+    separate loop drives the construction that has no edge at all.
+
+    So a break reaches the host as *nothing* (no edge, so no frame) or as a
+    byte decoded from the middle of the next frame (an edge, so a frame) --
+    never as a break indication, because the design has none.
+
+    What that does and does not discriminate: a receiver whose start
+    condition were the low *level* (`DATA_IN_0`) instead of the edge would
+    differ only in the first construction. Armed with the line already low it
+    starts a fabricated frame immediately -- at 10 bit times that frame's
+    stop sample reads high and its 0x00 is pushed, and at any length it is
+    still inside a fabricated frame when the real start edge arrives one bit
+    period after the low ends, so 0x5A is missed -- while this receiver
+    delivers exactly 0x5A in every one of those cases. What does *not*
+    discriminate is the fabrication itself: this edge-triggered receiver
+    fabricates the same 0x00 as soon as a high precedes the low, and only the
+    stop-bit sample decides whether that fabricated frame is dropped (a low
+    that outlasts 10.5 bit times) or pushed (the 9.5..10.5 window).
 
     Two more properties of the sub-frame window are measured in the table:
     a low that ends between the fabricated frame's parity sample (9.5 bit
@@ -921,6 +1011,13 @@ async def test_a_held_low_line_is_decoded_as_data_not_a_break(dut):
     }
     for (bp, odd, brk, gap), want in table.items():
         await arm_receiver(sim, bp, 1 if odd else 0)
+        # The 2-bit lead of idle high is load-bearing: it puts the low's
+        # falling edge -- which is what starts the fabricated frame -- on an
+        # engine that is certainly already in WAIT_S. (The arming ends with the
+        # pin high, so even a shorter lead would give the drop an edge; the
+        # lead removes the race with the engine reaching its wait.) The
+        # separate loop further down drives the same low with no high in
+        # front of it at all, which is the construction that has no edge.
         segs = [(1, 2 * bp), (0, brk * bp)]
         if gap:
             segs += [(1, gap * bp)]
@@ -938,34 +1035,51 @@ async def test_a_held_low_line_is_decoded_as_data_not_a_break(dut):
             f"{[hex(v) for v in got]}, want {[hex(v) for v in want]} -- this "
             f"is the measured break behaviour (docs/UART_FRAMING.md §5.1)")
 
-    # The low with no falling edge after it: nothing can be detected, and the
-    # receiver must still be armed for the real frame that follows.
+    # Half 1 -- the low this receiver cannot see: armed with the pin already
+    # low, so no `fall` strobe can exist in front of it. From the arming edge
+    # the pin is driven low for `brk` bit times and then raised -- nothing
+    # else touches it, not even a status poll, because a host transaction
+    # holds the pin for ~330 cycles and would move the end of the low by up
+    # to 5 bit times at BP=64. What follows is one bit period of idle and a
+    # valid 0x5A frame, and the host must receive exactly that one byte: no
+    # 0x00 fabricated out of the low (the 10-bit case is the sharp one -- it
+    # is the same length as the table's 10-bit row, which pushes 0x00 because
+    # there the low has a leading edge), and no missing start edge after it (a
+    # receiver that had been inside a fabricated frame would still be there
+    # when that edge lands).
     for bp in (BP_UART, BP_FAST):
         for odd in (False, True):
-            for brk in ((12, 30, 60) if bp == BP_UART else (12, 30)):
-                await arm_receiver(sim, bp, 1 if odd else 0)
-                segs = [(1, 2 * bp), (0, brk * bp)]
-                segs += bit_segments(NO_FALL_FRAME, bp)
-                segs += [(1, 2 * bp)]
-                segs += bit_segments(frame_bits(a, odd), bp)
-                segs += [(1, 2 * bp)]
-                await drive_segments(sim, segs)
+            for brk in ((10, 12, 30, 60) if bp == BP_UART else (10, 12, 30)):
+                await arm_receiver_on_low_pin(sim, bp, 1 if odd else 0)
+                await drive_segments(sim, [(0, brk * bp), (1, bp)] +
+                                     bit_segments(frame_bits(a, odd), bp) +
+                                     [(1, 2 * bp)])
                 got = await rx_drain(sim)
-                dut._log.info("no-fall BP=%d %s: %2d bits low -> %s", bp,
-                              "8O1" if odd else "8E1", brk,
-                              [hex(v) for v in got])
+                dut._log.info("low-line arm BP=%d %s: %2d bits low, 1 bit "
+                              "idle -> %s", bp, "8O1" if odd else "8E1",
+                              brk, [hex(v) for v in got])
                 assert got == [a], (
-                    f"BP={bp} {'8O1' if odd else '8E1'}: a {brk}-bit low "
-                    f"followed by a frame with no falling edge and then a "
-                    f"valid frame produced {[hex(v) for v in got]}, want "
-                    f"[0x{a:02x}] -- either a start edge with no rising "
-                    f"before it was seen, or the receiver was not waiting "
-                    f"afterwards")
+                    f"BP={bp} {'8O1' if odd else '8E1'}: the receiver was "
+                    f"armed with the receive pin already low, held there for "
+                    f"{brk} bit times with no falling edge in front of it, "
+                    f"then given one bit of idle and a valid 0x{a:02x} "
+                    f"frame; the host sees {[hex(v) for v in got]}, want "
+                    f"[0x{a:02x}] -- either the bare low was taken as a start "
+                    f"condition (a level start condition would push the "
+                    f"fabricated 0x00 at 10 bit times, as the table shows the "
+                    f"same low does when it has an edge), or the receiver was "
+                    f"still inside a fabricated frame when the real start "
+                    f"edge arrived")
 
     # The half that is not deaf: a real frame after the low has a rise and a
     # fall, and the receiver starts a frame at that fall -- inside the frame.
-    # The 4-bit tail is what makes the fabricated stop bit sample high; with
-    # 1-2 bits of tail the same fabricated frame is dropped instead.
+    #
+    # The tail is load-bearing, not decoration: the fabricated frame's stop
+    # sample lands *after* the 0x5A frame has ended, so the byte is pushed only
+    # because the line is left idle afterwards. Measured on this bench at
+    # BP=521 8E1 with 30 bit times of low: 1 bit of tail -> nothing arrives,
+    # 2 bits -> 0xCB, and this loop drives 4 for margin. Cut the tail to 1 and
+    # the expected byte becomes [], not 0xCB/0xEB.
     for bp in (BP_UART, BP_FAST):
         for odd in (False, True):
             for brk in (12, 30):

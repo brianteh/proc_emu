@@ -32,7 +32,19 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 export PDK_ROOT="$HOME/ttsetup/pdk"
 export PDK=ihp-sg13cmos5l
 source "$HOME/ttsetup/venv/bin/activate"
-cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || exit 1
+
+# This driver runs the PDK flow and does not source env.sh, so an inherited
+# PROTOEMU_REPO wins and otherwise the root computed above is used. No hard-
+# coded absolute path (AGENTS.md section 6): a root that does not exist is a
+# named failure, not a blind `cd` into nothing.
+ROOT=${PROTOEMU_REPO:-$REPO}
+if [ ! -d "$ROOT" ]; then
+  echo "$(basename "$0"): repo root not found: $ROOT" >&2
+  echo "  set PROTOEMU_REPO to the checkout to harden, or unset it to use $REPO" >&2
+  exit 1
+fi
+export PROTOEMU_REPO=$ROOT
+cd "$ROOT" || exit 1
 
 bash "$REPO/sync_wsl.sh"
 ./tt/tt_tool.py --pdk "$PDK" --no-docker --create-user-config

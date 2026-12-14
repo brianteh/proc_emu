@@ -9,7 +9,7 @@
 set -euo pipefail
 
 SRC=${PROTOEMU_SRC:-/mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template}
-DST="$HOME/asic/protoemu"
+DST=${PROTOEMU_DST:-$HOME/asic/protoemu}
 
 if [ ! -d "$SRC" ]; then
   echo "sync_wsl: no Windows source at $SRC (native Linux checkout), nothing to sync"

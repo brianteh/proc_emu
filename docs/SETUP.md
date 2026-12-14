@@ -124,10 +124,15 @@ Python, OSS CAD Suite (`iverilog`), cocotb, the repo. No PDK, Docker or
 harden:
 
 ```bash
-cd ~/asic/protoemu && source env.sh
+cd /path/to/proc_emu && source env.sh      # or `nix develop` / `direnv allow`
 python3 tools/asm.py programs/my_proto.asm -o build/my_proto
-cd verif/engine && make SIM=icarus COCOTB_TEST_MODULES=test_mine
+cd verif/engine && make SIM=icarus COCOTB_TEST_MODULES=test_my_new_module
 ```
+
+Use your own checkout path, not `~/asic/protoemu` — AGENTS.md §6 forbids an
+assumption about where the repo lives, and `env.sh` exports `PROTOEMU_REPO`
+from its own location. `COCOTB_TEST_MODULES` takes the **module** name (the
+`test_*.py` stem), not a test function; narrow with `COCOTB_TEST_FILTER=<name>`.
 
 Keep the new test on `load_and_start` + `CoSim` so all 17 observables are
 compared; see `docs/VERIFICATION.md` §11.

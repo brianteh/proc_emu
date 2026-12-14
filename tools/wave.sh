@@ -15,7 +15,7 @@
 #   bash tools/wave.sh --list                 # show the cases
 #
 # Outputs:
-#   <repo>/build/waves/<case>.<sim>.fst                (WSL: under ~/asic/protoemu)
+#   <repo>/build/waves/<case>.<sim>.fst                (WSL: the checkout env.sh resolves)
 #   <repo>/build/waves/<case>.<sim>.fst               (Windows, if repo on /mnt/d)
 #
 # The matching GTKWave save files live in verif/engine/waves/ and group the
@@ -71,7 +71,18 @@ for c in "${WANTED[@]}"; do
 done
 
 # ------------------------------------------------------------------ prepare
-cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || exit 1
+# env.sh exports PROTOEMU_REPO (the directory holding env.sh) unless one was
+# inherited; PROTOEMU_REPO wins, else the root computed above. No hard-coded
+# absolute path (AGENTS.md section 6): a root that does not exist is a NAMED
+# failure, not a blind `cd` into nothing.
+ROOT=${PROTOEMU_REPO:-$REPO}
+if [ ! -d "$ROOT" ]; then
+  echo "$(basename "$0"): repo root not found: $ROOT" >&2
+  echo "  set PROTOEMU_REPO to the checkout to capture from, or unset it to use $REPO" >&2
+  exit 1
+fi
+export PROTOEMU_REPO=$ROOT
+cd "$ROOT" || exit 1
 bash "$REPO/sync_wsl.sh" >/dev/null || exit 1
 mkdir -p build/waves
 

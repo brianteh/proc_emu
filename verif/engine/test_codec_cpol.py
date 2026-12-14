@@ -39,10 +39,10 @@ import cocotb
 
 from harness import (CoSim, WireWorld, engine_start, host_tx_push,
                      load_and_start)
-# The mode table, the edge classes and the bench bit period are tools/
-# spi_peer.py's, shared with the chip bench; RELEASED is that module's bus
-# convention.
-from spi_peer import BP, MODES, RELEASED, edge_classes
+# The mode table, the edge classes, the bench bit period and the ONE SCLK
+# edge recorder are tools/spi_peer.py's, shared with the chip bench; RELEASED
+# is that module's bus convention.
+from spi_peer import BP, MODES, RELEASED, EdgeRecorder
 
 # One pull-up policy for the three SPI wires, in one place: verif/top/
 # test_spi_modes.py carries the same values. This project's convention is
@@ -56,76 +56,58 @@ PULL_UP = ("DATA", "CLK", "AUX")
 S_SHIFT = 4
 
 
-class ModePeer:
+class ModePeer(EdgeRecorder):
     """A bit-level SPI slave: samples MOSI on the mode's sample edge and
     presents MISO one edge class earlier. Records what the wire did so the
-    test can check the edge assignment afterwards."""
+    test can check the edge assignment afterwards.
+
+    The clocking, the edge record and the MOSI decode are
+    `tools/spi_peer.py`'s `EdgeRecorder` - the ONE copy of that body, shared
+    with `RegisterSlave` and `SpiSlavePeer`. This class owns only the
+    PRELOADED MISO bit stream and the FLAT view of the record the engine
+    assertions below read (`edges`, `sck_at_assert`, `window_edges`,
+    `window_assert`, `stable`) over the recorder's per-window dicts.
+    """
 
     def __init__(self, mode, tx_bytes):
-        self.mode = mode
-        self.cpol, self.cpha = MODES[mode]
-        self.sample_post, self.change_post = edge_classes(mode)
+        super().__init__(mode)
         self.stream = [(b >> i) & 1 for b in tx_bytes for i in range(7, -1, -1)]
         self.pos = 0
-        self.miso = 1
-        self.rx = []
-        self.sh = 0
-        self.nbits = 0
-        self.prev_sck = 0
-        self.prev_cs = 1
-        self.edges = []          # (cycle, post) inside the last CS window
-        self.sck_at_assert = None  # SCLK on the cycle CS first read low
         self.window_edges = []   # edge count of every closed CS window
-        self.window_assert = []  # SCLK level at each window's CS assert
-        self.mosi_change = 0
-        self.prev_mosi = None
         self.stable = []         # (edge post, cycles since the last change)
-        self.idle_sck = []
-        self.pending = False     # a sample still owes its successor a bit
+
+    # The recorder keeps one dict per CS window; the checks here were written
+    # against the last window's flat fields. Derived, never a second copy of
+    # the record.
+    @property
+    def edges(self):
+        return self.frames[-1]["edges"] if self.frames else []
+
+    @property
+    def sck_at_assert(self):
+        return self.frames[-1]["sck_at_assert"] if self.frames else None
+
+    @property
+    def window_assert(self):
+        return [f["sck_at_assert"] for f in self.frames]
 
     def _next_miso(self):
         if self.pos < len(self.stream):
             self.miso = self.stream[self.pos]
             self.pos += 1
 
-    def tick(self, cycle, mosi, sck, cs):
-        if cs == 1:
-            if self.prev_cs == 0:
-                self.idle_sck.append(sck)
-                self.window_edges.append(len(self.edges))
-            self.prev_cs = 1
-            self.prev_sck = sck
-            return self.miso
-        if self.prev_cs == 1:
-            self.prev_cs = 0
-            self.sck_at_assert = sck
-            self.window_assert.append(sck)
-            self.edges = []
-            self.prev_mosi = None
-            # CPHA=0 presents the first bit of the frame when CS falls; a
-            # later frame already carries it from the previous frame's last
-            # change edge (the level holds through the CS-high gap)
-            self.pending = False
-            if self.cpha == 0 and self.pos == 0:
-                self._next_miso()
-        if self.prev_mosi is not None and mosi != self.prev_mosi:
-            self.mosi_change = cycle
-        self.prev_mosi = mosi
-        if sck != self.prev_sck:
-            self.edges.append((cycle, sck))
-            if sck == self.sample_post:
-                self.sh = ((self.sh << 1) | mosi) & 0xFF
-                self.stable.append((sck, cycle - self.mosi_change))
-                self.pending = True
-                self.nbits += 1
-                if self.nbits % 8 == 0:
-                    self.rx.append(self.sh)
-                    self.sh = 0
-            elif self.cpha == 1 or self.pending:
-                self.pending = False
-                self._next_miso()
-        self.prev_sck = sck
-        return self.miso
+    def _on_begin(self, cycle):
+        # CPHA=0 presents the first bit of the frame when CS falls; a later
+        # frame already carries it from the previous frame's last change edge
+        # (the level holds through the CS-high gap)
+        if self.cpha == 0 and self.pos == 0:
+            self._next_miso()
+
+    def _on_sample(self, cycle, since_change):
+        self.stable.append((self.sample_post, since_change))
+
+    def _on_close(self, cycle):
+        self.window_edges.append(len(self.cur["edges"]))
 
 
 async def engine_duplex(dut, mode, program, sent, received, parked=True):

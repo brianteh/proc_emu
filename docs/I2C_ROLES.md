@@ -21,8 +21,12 @@ bus (`src/pe_top.v:609-622`).
 * Every bit is taken off the master's clock: sample SDA at the SCL **rise**,
   ACK/release at the SCL **fall**. The write direction never holds SCL.
 * Read direction: after the address ACK the target holds SCL low, fetches the
-  byte and releases. Measured stretch: 618 cycles against a nominal 300-cycle
-  low phase (`BIT_PERIOD` 600 = 100 kHz at 60 MHz).
+  byte and releases. Stretch measured in the last run: 618 cycles against a
+  nominal 300-cycle low phase (`BIT_PERIOD` 600 = 100 kHz at 60 MHz). That
+  number is a **log line, not an assertion** — the test asserts
+  `low > HALF + QUARTER` (>450 cycles) and, for the empty-FIFO case
+  `held <= BP`; a peer BFM that stretched differently would change the logged
+  value without failing.
 * Bus state lives in the bus monitor, which needs the bus idle-high (SDA
   released) and then an SDA fall to re-arm; the monitor waits for ever on
   purpose, an unaddressed target is allowed to sit idle.
@@ -84,6 +88,7 @@ is abandoned rather than mis-sampled.
 * No clock stretching in the write direction, and an abandoned RX byte (FIFO
   full) is dropped with a sticky overflow bit rather than NACKed.
 * A read with an empty host TX FIFO is **abandoned** (both lines released
-  within a few cycles -- the test measures 18 from the ACK fall, 8 of which
-  are its own debounce), not stretched: the host must queue the byte before
-  the read address that consumes it.
+  within a few cycles -- the last run logged 18 from the ACK fall, 8 of which
+  are its own debounce; that number is a log line, the assertion is
+  `held <= BP`), not stretched: the host must queue the byte before the read
+  address that consumes it.

@@ -302,7 +302,8 @@ two pads at once rather than assumed.
 — the count is shifted one place, unlike the host FIFO status. A rejected
 frame leaves the count unchanged. The tests assert exactly that, and then send
 a valid frame immediately afterwards to prove the program resynchronised
-rather than wedged. The five cases in the suite:
+rather than wedged. The five rejection vectors, all inside
+`test_rx_accepts_valid_parity_and_drops_corrupt_frames`:
 
 * valid frame → count +1, `RX_DATA` returns the byte that was driven;
 * parity bit flipped, stop bit fine → count unchanged (only the parity rule
@@ -491,37 +492,75 @@ else.
 **A break condition is not handled**, and that is worth saying plainly because
 it is the failure a real peer hits first. Both parity receivers resynchronise
 on `WAIT_COND …, 0, DATA_FALL` only: a line held low (break, a peer that has
-stopped driving, a short) produces no *falling* edge at the real start bit,
-so the intended frame is not delivered. `programs/uart_parity_rx.asm` has the
-same shape as the stock `programs/uart_rx.asm` here, no program counts break
-time or reports it, and the FIFO cannot distinguish a break from silence.
+stopped driving, a short) is never reported, and the frame that follows it is
+decoded from the middle of its own bits rather than from its start edge.
+`programs/uart_parity_rx.asm` has the same shape as the stock
+`programs/uart_rx.asm` here, no program counts break time or reports it, and
+the FIFO cannot distinguish a break from silence.
 This is now driven rather than described — see §5.1.
 
 ### 5.1 A held-low line, measured
 
 A low line can be driven exactly, so the test does not describe a break — it
-builds two waveforms and asserts what each produces
-(`verif/top/test_uart_parity.py::test_a_held_low_line_is_decoded_as_data_not_a_break`):
+builds three waveforms and asserts what each produces
+(`verif/top/test_uart_parity.py::test_low_line_is_attended_only_from_a_falling_edge`).
+The first one is the construction an earlier version of this section got
+wrong, so it is worth stating exactly:
 
-1. **No falling edge anywhere after the low.** The receiver synchronises on
+1. **A low with no falling edge in front of it.** The receiver synchronises on
    `DATA_FALL`, which `src/pe_sync.v` forms as `~q1 & q2` — the pin must have
-   been sampled *high* before it is sampled low. A waveform with no such edge
-   is not a frame: nothing is delivered, and a valid frame one idle bit later
-   **is** received, so the receiver is waiting rather than wedged.
-2. **A real 8E1/8O1 frame straight after the low.** Every framed byte contains
-   its own rising and falling edges, so the first internal fall after the low
-   legitimately starts a frame. The receiver then samples from the middle of
-   the frame and delivers **`0xCB` (8E1) / `0xEB` (8O1)** instead of the
-   frame's `0x5A`, at BP=521 and BP=64 alike. That is the honest answer: a
-   break is *decoded as data*, not detected.
+   been sampled *high* in the two clocks before it is sampled low. The only
+   way to present such a low is to make the first level the synchroniser
+   samples a low one: the DUT is reset with the receive pin low and every host
+   transaction from the reset edge through the program load and the engine
+   start passes `ext_in=0`, so the pin is never high for a cycle in that
+   window. Held low for 10, 12, 30 and 60 bit times, in both parity modes, at
+   BP=521 and BP=64 (14 constructions), the host receives exactly the one
+   `0x5A` of the frame that follows one bit period of idle — nothing
+   fabricated out of the low, and the receiver was still in its wait.
+   **Falsification control:** give the same low the 2-bit idle lead that the
+   table below uses and the 10-bit case pushes `[0x00, 0x5A]`, because the low
+   now *has* an edge in front of it. The two halves differ only in that lead.
+2. **A low that does have a leading edge** (2 bit periods of idle high, the
+   only reason this table's rows are written with `segs` starting at high).
+   The receiver attends the low's own fall, builds a frame out of the low's
+   level, and the stop sample decides the outcome: 8 bit times of low
+   (parity sample) → the fabricated frame is dropped and `0x5A` after a gap
+   is lost with it, `[]`; 10 bit times (the 9.5..10.5 window) → a legal
+   `0x00` is **pushed** to the host, then normal frames; 12, 30, 60 → the
+   low outlasts 10.5 bit times, the fabricated frame is dropped at its stop
+   check and the frames after it are received. At BP=64 the extra rows hug
+   the boundary the same way.
+3. **A real 8E1/8O1 frame straight after the low.** Every framed byte
+   contains its own rising and falling edges, so the first internal fall after
+   the low legitimately starts a frame. The receiver then samples from the
+   middle of the frame and delivers **`0xCB` (8E1) / `0xEB` (8O1)** instead
+   of the frame's `0x5A`, at BP=521 and BP=64 alike. That is the honest
+   answer: a break is *decoded as data*, never detected, and the host gets
+   either nothing or a byte from the middle of the next frame.
+
+   The tail after that frame is load-bearing, not padding: the fabricated
+   frame's stop sample lands after the `0x5A` frame has ended. Measured at
+   BP=521 8E1 with 30 bit times of low — 1 bit of tail → `[]`, 2–5 bits →
+   `0xCB`; the loop drives 4 for margin. Cut the tail to 1 and the expected
+   byte becomes `[]`.
+
+What this does and does not discriminate: a receiver whose start condition
+were the low *level* rather than the edge would differ only in construction 1
+— armed with the line already low it starts a fabricated frame immediately,
+and at 10 bit times pushes its `0x00`, so `0x5A` would be preceded by
+`0x00`. Fabricating a `0x00` out of a low is *not* the discrimination: this
+edge-triggered receiver does it too, as soon as a high precedes the low
+(construction 2); only the stop sample decides drop or push. The level
+receiver is a model of a hypothetical design and is written as such.
 
 An earlier version of this section tabulated "`brk` bit times, then `gap` bit
 times of idle, then frames" and reported `[]` or `0x00` per row. Those rows were
-removed: the outcome depended on where the bench happened to sample the host
-transaction relative to the frame (a ~2 kcycle sweep of the sample phase
-produced `[]` and `0xCB` from the *same* waveform), so they asserted a bench
-artefact rather than the receiver. The two constructions above are the ones the
-receiver's own behaviour pins down.
+removed for a separate reason: the outcome depended on where the bench happened
+to sample the host transaction relative to the frame (a ~2 kcycle sweep of the
+sample phase produced `[]` and `0xCB` from the *same* waveform), so they
+asserted a bench artefact rather than the receiver. The three constructions
+above are the ones the receiver's own behaviour pins down.
 
 No program-level fix is implemented, because none fits: re-arming needs an
 *edge*, and a timeout on the wait can only halt the engine, push a fabricated

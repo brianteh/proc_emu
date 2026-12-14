@@ -5,7 +5,19 @@ set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$REPO/env.sh"
 
-cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}"
+# env.sh exports PROTOEMU_REPO (the directory holding env.sh) unless one was
+# inherited; this script sits at the top level, so its own directory IS the
+# repo root. PROTOEMU_REPO wins, else the root computed above. No hard-coded
+# absolute path (AGENTS.md section 6): a root that does not exist is a NAMED
+# failure, not a blind `cd` into nothing.
+ROOT=${PROTOEMU_REPO:-$REPO}
+if [ ! -d "$ROOT" ]; then
+  echo "$(basename "$0"): repo root not found: $ROOT" >&2
+  echo "  set PROTOEMU_REPO to the checkout to test, or unset it to use $REPO" >&2
+  exit 1
+fi
+export PROTOEMU_REPO=$ROOT
+cd "$ROOT" || exit 1
 # Every program the top suite loads.  The list used to be hand-written, so a
 # new .asm could be added and the suite would fail on a missing build/*.bin
 # instead of on the behaviour under test.

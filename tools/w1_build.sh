@@ -6,10 +6,26 @@
 #   bash tools/w1_build.sh --synth    # + synthesis probe (yosys + CMOS5L)
 set -euo pipefail
 
+case "${1:-}" in
+  -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+esac
+
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$REPO/env.sh"
 
-cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}"
+# env.sh exports PROTOEMU_REPO (the directory holding env.sh, unless one was
+# inherited). An inherited value is honoured; otherwise the root this script
+# computed is used. There is deliberately no hard-coded absolute path here
+# (AGENTS.md section 6): a missing export must not turn the build into a
+# blind `cd` into nothing, so a root that does not exist is a NAMED failure.
+ROOT=${PROTOEMU_REPO:-$REPO}
+if [ ! -d "$ROOT" ]; then
+  echo "$(basename "$0"): repo root not found: $ROOT" >&2
+  echo "  set PROTOEMU_REPO to the checkout to build, or unset it to use $REPO" >&2
+  exit 1
+fi
+export PROTOEMU_REPO=$ROOT
+cd "$ROOT" || exit 1
 bash "$REPO/sync_wsl.sh" >/dev/null
 
 echo "=== assembling programs ==="
@@ -26,7 +42,7 @@ echo CO_SIM_OK
 
 if [ "${1:-}" = "--synth" ]; then
   echo "=== synthesis probe (yosys, CMOS5L worst-corner liberty) ==="
-  cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}"
+  cd "$ROOT" || exit 1
   LIB="$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_slow_1p08V_125C.lib"
   # `|| true`: under `set -e` + `pipefail` a failing find (no PDK directory)
   # would abort the script before the skip check below, turning a skip into

@@ -40,7 +40,7 @@ it); the assembler warns but permits it, the hardware makes it safe.
 |-----|------------|-----------------|-------------|
 | 0x0 | NOP_DLY    | Idle; apply side-set | If COND=TIMER_EXPIRED wait IMM×BIT_PERIOD/2, else wait IMM cycles; then TARGET if COND else PC+1 |
 | 0x1 | WAIT_COND  | Stall until COND; watchdog `IMM×BIT_PERIOD/2` cycles (half-bit units, so IMM=255 at BP=8 is 1020 cycles); 0 = infinite | COND true → rebase, PC+1; timeout → TARGET (halt w/ TIMEOUT_ERR if TARGET==PC) |
-| 0x2 | SET_PINS  | Drive DATA/CLK/AUX/SEC from IMM[7:0] (values + oe) | Unconditional TARGET (write TARGET=PC+1 for sequential) |
+| 0x2 | SET_PINS  | Drive DATA/CLK/AUX from IMM[5:0] (level + oe per wire; IMM[7:6] is ignored — there is no fourth pin) | Unconditional TARGET (write TARGET=PC+1 for sequential) |
 | 0x3 | SHIFT_OUT  | Shift CNT=IMM[4:0] (0⇒32) bits, OSR→codec→DATA; auto-pulse CLK if CODEC_CFG enables | First bit lands AT the issue cycle, bit k at issue+k·BIT_PERIOD, completion at issue+CNT·BIT_PERIOD; then TARGET if COND else PC+1 |
 | 0x4 | SHIFT_IN   | Sample CNT bits, DATA→(destuffer/DPLL)→ISR | same (first sample at issue) |
 | 0x5 | SHIFT_IO   | Full duplex: OSR out on one CLK phase, ISR in on the other | same |
@@ -204,8 +204,12 @@ completes through "TARGET if COND true else PC+1". The assembler therefore
 encodes TARGET=PC+1 for instructions that take no target operand
 (SHIFT_IMM) — never 0.
 
-FIFOs: 16-deep byte FIFOs per engine (TX, RX) — depth is a synthesis
-parameter (`FIFO_DEPTH`), confirmed by the W1 experiment.
+FIFOs: byte FIFOs per engine (TX, RX), depth set by the `FIFO_DEPTH`
+parameter. **The shipped top instantiates them 8 deep** (`src/pe_top.v:62,
+FIFO_DEPTH = 8`); `src/pe_engine.v:30` merely *defaults* to 16, and a push
+into a full FIFO is dropped silently. Anything that queues more than the
+depth the top actually builds will see a truncated stream — read
+`BASE + 0xB` (`{tx_count, tx_full}`) rather than assuming a depth.
 
 **Packet chaining (W3, CODEC_CFG[9]):** when a shift-like instruction
 (`SHIFT_OUT/IN/IO/IMM` or a `CRC_OP` append) completes and the next

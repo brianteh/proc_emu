@@ -33,10 +33,12 @@ cd ~/asic/protoemu
 (Use the SSH URL if you have a private fork; the public one clones without
 credentials.)
 
-`env.sh` and every script `cd "$HOME/asic/protoemu"`. If you must clone
-elsewhere, change that one line in `env.sh` — but the tool scripts
-(`tools/wave.sh`, `tools/verify_w1w2.sh`, `tools/w3_build.sh`, …) also assume
-`$HOME/asic/protoemu`, so the default is the path of least resistance.
+`env.sh` derives `PROTOEMU_REPO` from **its own location** and `cd`s there, so
+a clone anywhere works and no script hard-codes a home path (AGENTS.md §6).
+The WSL flow still *syncs into* `~/asic/protoemu` because that is the fast
+`ext4` copy rather than the `/mnt/c` mount — that is a convention of
+`sync_wsl.sh`, not an assumption baked into the toolchain. Override with
+`export PROTOEMU_REPO=/wherever/you/cloned` if you need to.
 
 You do **not** need a Windows mirror. `sync_wsl.sh` detects the missing
 `/mnt/d` source and exits 0; the clone is the working copy. If you keep a

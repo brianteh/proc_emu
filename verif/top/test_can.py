@@ -80,11 +80,14 @@ What is asserted, and why each one can fail:
       which is why `can_rx` enables the hardware DPLL: `SHIFT_IN` samples on
       its own grid, and the transmitter's grid gains a dispatch gap at every
       instruction boundary in the frame, so a free-running receiver reads one
-      bit twice about four bits into the header. The grid is asserted from the
-      pad trace alone — every one of the 101 samples lands inside its own wire
-      bit's slot and reads that bit, recovered from the transitions
-      (`rx_grid_from_wire`) — so it is pinned under both simulators, not only
-      on the one that still has hierarchical names;
+      bit twice about four bits into the header. The grid is asserted against
+      the receiver's *own* sample ticks — `bit_dly`, recorded per cycle from
+      the engine instance in the default run: 101 samples, each inside its
+      own wire bit's slot and reading it, and each timer tick within 2 cycles
+      of the DPLL law (an edge re-anchor at half a bit, or one BIT_PERIOD
+      after the receiver's previous tick) computed independently from the pad
+      trace (`rx_grid_from_wire`) — so a receiver-side timer error fails on
+      both simulators, not only on the one that kept hierarchical names;
   (j) every header refusal in `can_rx` has a vector of its own — RTR
       recessive (remote), IDE recessive (29-bit), a recessive reserved r0,
       DLC 4 (below eight), DLC 9/10/12 (above eight), a dominant CRC
@@ -97,9 +100,9 @@ What is asserted, and why each one can fail:
       those bytes are the payload and that draining them empties the FIFO
       (`refuse`, the one place this is written down): a deleted `BR_BIT`
       does not quietly decode the same frame, it accepts the frame, ACKs it
-      and pushes eight bytes. The two that need their own stimulus (a
-      recessive SOF and DLC above eight) are the only refusals not stated
-      through `refuse`;
+      and pushes eight bytes. The recessive SOF is the only refusal that
+      cannot be one frame through `transmit` and therefore does not come
+      through `refuse`; DLC above eight does, at one shared receiver;
   (k) the transmitter drains the owed stuff bit at the end of the CRC
       shift: a frame whose five-run ends on the CRC's last bit (`1C 00 ..
       00`) puts a stuff bit at the last wire bit before the CRC delimiter,
@@ -326,67 +329,89 @@ def decode_wire(levels, bp, start, nbits):
     return bits[:nbits], errs
 
 
-def last_edge_in(edges, lo, hi):
-    """The last transition strictly after `lo` and at or before `hi`."""
-    out = None
-    for t in edges:
-        if t <= lo:
-            continue
-        if t > hi:
-            break
-        out = t
-    return out
-
-
 def rx_grid_from_wire(levels, sof, bp, nbits, issue=9, sync=2):
-    """The receiver's sample instants, recovered from the pad trace alone.
+    """A DPLL model's sample instants for `nbits` wire bits, from the trace.
 
-    This answers the same question as `RXTracer` — where the receive sample
-    grid actually lands on the wire, bit by bit — but from the trace that the
-    chip puts on its own pin, so it needs neither CAN_DEBUG nor a hierarchical
-    name and runs on both simulators either way. The grid claim in
-    docs/CAN.md must not be a property of a debug build.
+    This **models** the receiver: it does not observe it and cannot, by
+    itself, catch a receiver-side law error (a DPLL that re-anchored to a
+    full bit, or to half + 3 cycles, would satisfy any "inside its own bit"
+    window this model could state). It reads nothing but the pad trace's
+    transitions and two bench constants, and it exists so that
+    `test_two_nodes_exchange_a_frame` has an **independent prediction of the
+    grid** to hold the engine's own `bit_dly` ticks against, sample by sample.
+    The assertion is the comparison, plus the tick count; this function alone
+    proves nothing.
 
-    The law is the DPLL (src/pe_engine.v:1263-1264 and 1381-1383): while a
-    receive shift runs, every observed edge reloads `bit_dly` to half a bit
-    period, so the **next** sample lands half a bit after the last edge and
-    every following one a whole bit period after that. The receiver observes
-    exactly the transitions in `levels` (`pe_sync` is a fixed-latency
-    synchronizer, so it moves every edge equally and not one against another),
-    so the transition list is all the law needs. A run of identical bits
-    carries the count forward: no edge, no re-anchor, sample one BIT_PERIOD
-    later, which is the CAN stuffing guarantee doing its job.
+    The law is the DPLL (src/pe_engine.v:1263, 1381): while a receive shift
+    runs, every observed edge reloads `bit_dly` to half a bit period, so the
+    **next** sample lands half a bit after the last edge and every following
+    one a whole bit period after that. A run of identical bits carries the
+    count forward: no edge, no re-anchor, sample one BIT_PERIOD later, which
+    is the CAN stuffing guarantee doing its job.
 
-    Two numbers are bench constants, not properties under test:
+    Two numbers are bench constants, and both are measured against the
+    engine's own ticks in the same test rather than assumed:
 
       * `issue` — `SHIFT_IN` takes its **first** sample at the issue, not at a
         bit's centre, and the dispatch from the waking SOF edge to that issue
-        is 9 cycles here (measured, the same number
-        `test_rx_rejects_a_recessive_sof` builds its stimulus around);
+        is 9 cycles here (the same number `test_rx_rejects_a_recessive_sof`
+        builds its stimulus around). Every later SHIFT_IN is a new shift whose
+        own issue a wire trace cannot predict — the instant depends on how
+        many instructions ran in between — so the model carries the previous
+        shift's phase into it. The test therefore takes the wire model's
+        prediction as a law claim only for samples that follow a
+        counted-down timer, and asserts the *slot* and the level read for the
+        issue samples too;
       * `sync` — `pe_sync` shows the pad level two cycles after the edge that
         captured it, and `rise`/`fall` strobe in that same cycle
         (src/pe_sync.v: `sync` is `q1`, `rise = q1 & ~q2`), so the re-anchor
         lands at `edge + 2` and a sample in cycle t reads the level the wire
-        held at t - 2. Both constants are cross-checked against the engine's
-        own `bit_dly` ticks when CAN_DEBUG makes them visible.
+        held at t - 2.
 
-    Returns the sample instants as trace indices, one per wire bit `0..nbits-1`.
+    The strobes are *simulated*, not just looked up, because the RTL's order
+    matters: a strobe scheduled before the current tick moves the tick to
+    `strobe + half` (and a later strobe may move it again), a strobe in the
+    tick's own cycle loses to the sample and sets up the **next** one (the
+    DPLL re-anchor is the last assignment in src/pe_engine.v:1379-1382), and a
+    strobe at or after the scheduled tick is the next sample's business. A
+    simple "latest edge before the previous sample + bp" lookup fails all
+    three cases, which is why the model walks the strobe list in order.
+
+    Returns `(cycle, anchored)` pairs, one per wire bit `0..nbits-1`: the
+    cycle in which that sample is taken, and whether that instant came from a
+    re-anchor on an edge (True) or is a free-running `previous + BIT_PERIOD`
+    (False). The trace has one entry per cycle, so the cycle value addresses
+    both the synchronized level `levels[t-2]` and the nominal slot
+    `sof + k*bp`; it is not an index into a transition list. `anchored` is
+    what lets the test assert the law to the cycle: an unanchored instant
+    carries a shift's dispatch offset with it, so only the anchored ones are
+    a claim about the DPLL's half-bit constant.
     """
     half = (bp + 1) >> 1
-    edges = [t for t in range(max(1, sof), len(levels))
-             if levels[t] != levels[t - 1]]
-    t = sof + issue                  # the issue sample: no edge needed
-    out = [t]
+    # A transition in cycle e shows up as a `din_rise`/`din_fall` strobe in
+    # cycle e + sync; the DPLL loads half a bit on that strobe.
+    strobes = [e + sync for e in range(max(1, sof), len(levels))
+               if levels[e] != levels[e - 1]]
+    t = sof + issue                  # the issue sample: no timer phase yet
+    out = [(t, False)]
+    j = 0
     for _ in range(nbits - 1):
-        nxt = t + bp
-        for _ in range(4):
-            e = last_edge_in(edges, t, nxt)
-            cand = nxt if e is None else e + sync + half
-            if cand == nxt:
-                break
-            nxt = cand
-        t = nxt
-        out.append(t)
+        same = False                 # a strobe in this sample's own cycle
+        while j < len(strobes) and strobes[j] <= t:
+            same = same or strobes[j] == t
+            j += 1
+        # A strobe at the tick cycle re-anchors the *next* one; otherwise the
+        # timer reloads a whole bit period.
+        tau = t + (half if same else bp)
+        anchored = same
+        # Strobes that fire before that tick move it to strobe + half, in
+        # order, each one able to move it again.
+        while j < len(strobes) and strobes[j] < tau:
+            tau = strobes[j] + half
+            anchored = True
+            j += 1
+        t = tau
+        out.append((t, anchored))
     return out
 
 
@@ -411,6 +436,13 @@ assert TX_CFG["codec"] & 0x1C == RX_CFG["codec"] & 0x1C == 0x18, \
 assert TX_CFG["crc_poly"] == RX_CFG["crc_poly"] == CRC15_POLY
 
 BP_FAST = 480          # same framing, 2.5x less simulation: 125 kbit/s @60MHz
+# How far the receiver's own `bit_dly` ticks may sit from the instant the
+# wire-derived DPLL model predicts, in cycles. This is a *comparison* bound,
+# not a slot width: 2 cycles is room for one trace/register convention step,
+# while the smallest law error the assertion exists to catch is a re-anchor at
+# half + 3 (3 cycles out) and the largest is a re-anchor at a full bit (bp//2,
+# 240 here). A half-bit window would accept both; this does not.
+RX_LAW_TOL = 2
 ID = 0x123             # 11-bit identifier used throughout
 DLC = 8
 PAYLOAD = [0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x23, 0x45, 0x67]
@@ -519,14 +551,16 @@ class Wire:
         return miso if read else None
 
 
-class RXTracer:
-    """CAN_DEBUG instrumentation: where the receiver's sample grid actually
-    lands on the wire, straight out of `bit_dly`.
+class RXClock:
+    """The receiver's own sample clock: every cycle the DUT sampled the pad.
 
-    This is the *cross-check* for `rx_grid_from_wire`, not the grid assertion
-    the module relies on: it needs hierarchical names and the CAN_DEBUG
-    switch, so it is the optional, instrumentation-only path. The claim itself
-    is asserted from the pad trace on both simulators.
+    This is the DUT-side half of the grid assertion, and it is built on
+    **every** run — no CAN_DEBUG, no debug build — because the grid claim in
+    docs/CAN.md is a default claim, not a property of a debug run. It reads
+    `dut.dut.u_top.u_e1.bit_dly` once per cycle (both simulators in this build
+    keep that hierarchical name; `test_two_nodes_exchange_a_frame` asserts the
+    handle and the tick count rather than assuming either), so a receiver-side
+    timing law is observable without asking the RTL what it thinks it did.
 
     A CAN receiver that samples on a free-running grid rather than re-anchoring
     to the transmitter's edges drifts: `SHIFT_IN` takes its first sample at the
@@ -534,82 +568,87 @@ class RXTracer:
     transmitter's bit grid gains a dispatch gap at every instruction boundary
     in the frame (the header is three `SHIFT_OUT`s). Once the accumulated gap
     passes half a bit the sample for bit k lands in bit k-1, and the field the
-    receiver assembles is wrong while the wire is perfect. This records one row
-    per cycle so `report` can print exactly that: sample time, the wire bit it
-    fell in, and what it read.
+    receiver assembles is wrong while the wire is perfect. Recording `bit_dly`
+    per cycle is how the test sees the DPLL at work instead of trusting the
+    wire-derived model of it.
+
+    Two ways the receiver samples (src/pe_engine.v):
+
+      * a data tick — `bit_dly` counted down to 1 in the previous cycle, so
+        this cycle samples and reloads (`<= bit_period`, or `<= half_per`
+        when the DPLL re-anchored, :1277-1382). One such tick per shift does
+        *not* sample: when `bit_cnt` reached 0 one tick earlier, the next
+        `bit_dly` tick completes the shift instead (:1305-1364), so a tick
+        counts only when the previous cycle still had `bit_cnt != 0`;
+      * a shift's first sample — `SHIFT_IN` samples at its issue (:903-930),
+        where `bit_dly` still holds its S_FETCH residue, so the sample shows
+        up as `bit_cnt` reloading to the shift's count instead.
     """
+
     def __init__(self, e, wire):
         self.e, self.wire = e, wire
-        self.rows = []
-        # built only when CAN_DEBUG is set AND the hierarchy survived: it is
-        # the optional cross-check, never the assertion (see
-        # rx_grid_from_wire, which needs nothing but the pad trace)
+        self.rows = []    # (cycle, bit_dly, bit_cnt, isr, pc, state)
 
     def __call__(self, wire):
         e = self.e
         self.rows.append(
-            (len(wire.log) - 1, wire.log[-1], int(e.bit_dly.value),
-             int(e.bit_cnt.value), int(e.isr.value), int(e.pc.value),
-             int(e.state.value)))
+            (len(wire.log) - 1, int(e.bit_dly.value), int(e.bit_cnt.value),
+             int(e.isr.value), int(e.pc.value), int(e.state.value)))
 
-    def samples(self):
-        """One row per sample: (cycle, level, bit_dly, bit_cnt, isr, pc, state).
+    def ticks(self):
+        """[(cycle, kind, row)] for every *sample*, in wire order.
 
-        `bit_dly` reloads after a sample, so a jump up is a sample tick; that
-        covers both the issue sample (SHIFT_IN takes its first bit at issue)
-        and the per-BIT_PERIOD ones."""
-        out, prev = [], None
+        `kind` is "tick" for a counted-down `bit_dly` tick and "issue" for a
+        shift's first sample. Both are samples the receiver took; the kind
+        matters only because the issue instant is a dispatch time the wire
+        cannot predict. A `bit_dly` tick whose previous cycle had `bit_cnt ==
+        0` completes the shift and samples nothing, so it is not a sample.
+        """
+        out, pdly, pcnt = [], None, None
         for row in self.rows:
-            if prev is not None and row[2] > prev and prev <= 1:
-                out.append(row)
-            prev = row[2]
+            cyc, dly, cnt = row[0], row[1], row[2]
+            if pdly is not None:
+                if cnt > pcnt:
+                    out.append((cyc, "issue", row))
+                elif pdly == 1 and pcnt != 0:
+                    out.append((cyc, "tick", row))
+            pdly, pcnt = dly, cnt
         return out
 
-    def report(self, dut, sof, model_bits, bp):
+    def report(self, dut, ticks, sof, model_bits, bp):
         """Print the sample grid against the wire it was supposed to read.
 
-        For sample i the table shows when it landed (cycles after the SOF,
-        in bit periods), the wire level at that cycle, and the bit the
-        transmitter was actually driving then: the model's wire bit i.
-        A mismatch here means the sample grid crossed a bit boundary, which
-        against a peer program's own grid is a timing defect, not noise."""
+        For sample i the table shows when it landed (cycles after the SOF, in
+        bit periods), the wire level two cycles back (pe_sync's latency), the
+        bit the transmitter was actually driving then: the model's wire bit
+        i, and whether the sample was a timer tick or a shift issue. It is
+        display only — the assertion is the comparison in
+        `test_two_nodes_exchange_a_frame`, which runs whether or not this is
+        called."""
         dut._log.info("rx sample grid (sof=%d, bp=%d, %d samples):", sof, bp,
-                      len(self.samples()))
-        bad = 0
-        for i, row in enumerate(self.samples()):
-            cyc, _lvl, dly, cnt, isr, pc, st = row
+                      len(ticks))
+        for i, (cyc, kind, row) in enumerate(ticks):
+            _c, dly, cnt, isr, pc, _st = row
             off = (cyc - sof) / bp
-            lvl = self.wire.log[cyc - 2] if cyc >= 2 else 1
+            lvl = self.wire.log[cyc - 2] if 2 <= cyc < len(self.wire.log) + 2 \
+                else 1
             want = model_bits[i] if i < len(model_bits) else None
-            flag = "" if want is None or lvl == want else "  <-- WRONG BIT"
-            if flag:
-                bad += 1
-            dut._log.info("  sample %2d cyc=%6d (=%5.2f bits) line=%d "
-                          "model[%d]=%s isr=%08X cnt=%d pc=%d%s",
-                          i, cyc, off, lvl, i, want, isr, cnt, pc, flag)
-        dut._log.info("rx sample grid: %d of %d samples read a bit other than "
-                      "the one the transmitter was on", bad,
-                      len(self.samples()))
-        assert bad == 0, (
-            f"{bad} of {len(self.samples())} receiver samples read a bit other "
-            f"than the one the transmitter was on: the receiver's sample grid "
-            f"crossed a bit boundary (each row is printed above), so the "
-            f"field it assembled is not what was on the wire")
+            dut._log.info("  sample %2d cyc=%6d (=%5.2f bits) %-5s line=%d "
+                          "model[%d]=%s isr=%08X cnt=%d bit_dly=%d pc=%d",
+                          i, cyc, off, kind, lvl, i, want, isr, cnt, dly, pc)
 
 
 def engine_handle(dut, eng):
-    """The engine instance CAN_DEBUG reads, or None if it is not reachable.
+    """The engine instance the grid assertion reads its sample ticks from.
 
-    The instrumentation needs hierarchical names (`dut.dut.u_top.u_e1`), and
-    whether a build keeps them is the simulator's business (Verilator happened
-    to keep them in the run that calibrated `rx_grid_from_wire`, and a
-    flattened build would not), so it must be optional: `docs/VERIFICATION.md`
-    gates the same module on both simulators and a debug aid may never be the
-    reason one of them cannot run. Same guard as test_mdio.py:287-291."""
-    try:
-        return dut.dut.u_top.u_e0 if eng == 0 else dut.dut.u_top.u_e1
-    except AttributeError:
-        return None
+    Hierarchical names (`dut.dut.u_top.u_e1`) survive both simulators in this
+    build — that is what makes the assertion observe the receiver instead of a
+    model of it — so this is not optional and has no None fallback: a build
+    that flattens the hierarchy fails with the AttributeError rather
+    than quietly asserting nothing. `test_two_nodes_exchange_a_frame` also
+    asserts the tick count, so a handle that exists but returns a constant
+    fails there."""
+    return dut.dut.u_top.u_e0 if eng == 0 else dut.dut.u_top.u_e1
 
 
 class AckPeer:
@@ -729,7 +768,8 @@ async def rx_count(wire, eng):
     return (st >> 1) & 0x1F
 
 
-async def refuse(dut, frame, what, delivered=0, expect=None):
+async def refuse(dut, frame, what, delivered=0, expect=None, start=None,
+                 lead=4):
     """Drive one malformed frame at a live receiver and assert the refusal.
 
     Five assertions, and each can fail on its own:
@@ -761,11 +801,20 @@ async def refuse(dut, frame, what, delivered=0, expect=None):
     ACKs it, raises no IRQ and pushes eight bytes, so the assertions fail
     together.
 
-    This is the single place a refusal is asserted: the refusals that
-    *drive* their own stimulus (a recessive SOF, DLC above eight) cannot use
-    it — see their tests — but every refusal that can be one frame through
-    `transmit` goes through here, so a refusal case cannot assert less than
-    the others."""
+    This is the single place a refusal is asserted, so a refusal case cannot
+    assert less than the others. Only the recessive-SOF vector drives its own
+    stimulus (it has to build the waking spike itself, see its test) and so
+    cannot come through `transmit`; every other refusal, including the DLC
+    above eight loop, does.
+
+    `start` is the `(sim, wire)` from a previous `refuse` call, and
+    `lead` is the idle gap before the frame. Both exist so a test can drive
+    several refusals at *one* receiver (`test_rx_rejects_dlc_above_eight`
+    does: one refusal must leave the receiver able to refuse the next) while
+    still asserting all five properties per frame, and the idle gap is what
+    gives the program its documented 9-bit resync. The host IRQ is sticky, so
+    a caller reusing a receiver must clear it between frames; that clear is
+    the caller's, after the assertions, not a silent reset inside here."""
     if delivered:
         assert expect is not None and len(expect) == delivered, (
             f"{what}: refuse() delivers {delivered} bytes but was not told "
@@ -774,8 +823,11 @@ async def refuse(dut, frame, what, delivered=0, expect=None):
     else:
         assert not expect, \
             f"{what}: expect given for a refusal that delivers nothing"
-    sim, wire, mask = await rx_start(dut, BP_FAST)
-    t0 = await transmit(wire, frame, BP_FAST)
+    if start is None:
+        sim, wire, _mask = await rx_start(dut, BP_FAST)
+    else:
+        sim, wire = start                     # the previous frame's
+    t0 = await transmit(wire, frame, BP_FAST, lead=lead)
     a = t0 + frame["ack_index"] * BP_FAST
     assert not any(wire.low[CAN_VP][c] for c in
                    range(a + BP_FAST // 4, a + 3 * BP_FAST // 4)), \
@@ -1242,22 +1294,19 @@ async def test_rx_rejects_dlc_above_eight(dut):
     Three vectors against one receiver, each after a bounded idle gap (the
     programme's own 9-bit-period resync): an illegal length must be refused
     rather than shifted as a payload whose length the program cannot know,
-    and one refusal must leave the receiver able to refuse the next."""
-    sim, wire, mask = await rx_start(dut, BP_FAST)
+    and one refusal must leave the receiver able to refuse the next. Every
+    frame goes through `refuse` (no ACK, `STATUS[0]`, exactly zero bytes)
+    rather than a hand-copied subset, so this vector cannot drift away from
+    the other refusals; `start` and `lead` are what let three frames share
+    one receiver and still give it the idle gap it resyncs on."""
+    start = None
     for dlc in (9, 10, 12):
         frame = can_frame(ID, dlc, [0xA5] * dlc)
         assert bits_of(dlc, 4)[0] == 1, dlc      # DLC[3] set: the half above
-        t0 = await transmit(wire, frame, BP_FAST, lead=24)
-        a = t0 + frame["ack_index"] * BP_FAST
-        assert not any(wire.low[CAN_VP][c] for c in
-                       range(a + BP_FAST // 4, a + 3 * BP_FAST // 4)), \
-            f"DLC={dlc}: the receiver acknowledged an illegal length"
-        assert (await wire.host_xfer(GLOBAL_STATUS, read=True)) & 1, \
-            f"DLC={dlc}: a refused frame must raise host_irq"
-        assert await rx_count(wire, 0) == 0, \
-            f"DLC={dlc}: the receiver took data from a frame it refused"
-        dut._log.info("DLC=%d: refused (no ACK, host IRQ, 0 bytes)", dlc)
-        await wire.host_xfer(GLOBAL_IRQ_CLEAR, 0x7)
+        start = await refuse(dut, frame, f"DLC={dlc}", start=start, lead=24)
+        # The host IRQ is sticky: a second refusal at the same receiver would
+        # pass its IRQ assertion on the first one's latch if it were left set.
+        await start[1].host_xfer(GLOBAL_IRQ_CLEAR, 0x7)
 
 
 @cocotb.test()
@@ -1365,19 +1414,16 @@ async def test_two_nodes_exchange_a_frame(dut):
         f"{(1 << tx_vp) | (1 << rx_vp):#09x}: the open-drain class for vpins "
         f"{tx_vp}/{rx_vp} is not what this wire needs")
     peer = AckPeer(bp, frame["ack_index"], ack=False)
-    # The tracer rides the same tick as the peer, so the receiver's own
+    # The clock rides the same tick as the peer, so the receiver's own
     # `bit_dly` is recorded per cycle without perturbing the timeline. It is
-    # built ONLY when CAN_DEBUG is set (it needs the hierarchical name), and
-    # it is the *cross-check* for the grid assertion: that one is made from the
-    # pad trace (rx_grid_from_wire) and needs neither the variable nor the
-    # name, so the grid is asserted whether or not this exists.
-    e1 = engine_handle(dut, 1) if os.environ.get("CAN_DEBUG") else None
-    trace = RXTracer(e1, wire) if e1 is not None else None
+    # built on EVERY run — no CAN_DEBUG — because the DPLL is the only reason
+    # these two programs work together and the grid claim (docs/CAN.md) is a
+    # default claim, not a property of a debug build.
+    clock = RXClock(engine_handle(dut, 1), wire)
 
     def tick(w):
         peer(w)
-        if trace is not None:
-            trace(w)
+        clock(w)
 
     await wire.host_xfer(eng_base(1) + ENG_ENG_CTRL, 0x1)   # receiver first
     await wire.step(8, tick=tick)
@@ -1392,71 +1438,140 @@ async def test_two_nodes_exchange_a_frame(dut):
         await wire.step(1, tick=tick)
     assert peer.sof is not None, "the transmitter never started the frame"
 
-    # (i) the receiver's sample grid, asserted from the PAD TRACE alone.
+    # (i) the receiver's sample grid, asserted against the receiver's OWN tick.
     #
     # docs/CAN.md states "0 of 101 samples read a bit other than the one the
-    # transmitter was on" and calls it asserted. It was not, and not only
-    # because of the hierarchy: `RXTracer` — and the `report` assertion that
-    # carries that count — is built only when CAN_DEBUG is set, and nothing
-    # in CI sets it, so neither simulator asserted the grid. (The
-    # `dut.u_top.u_e1` access itself does survive this Verilator build, so the
-    # missing variable, not the flattening, is what left it unpinned.) The
-    # DPLL is the only reason these two programs work together, and it was
-    # unpinned in CI.
+    # transmitter was on" and calls it asserted. It was not: the only
+    # instrumentation was CAN_DEBUG-only, and the pad-trace model that
+    # replaced it could not see the receiver at all. A model built from the
+    # trace returns the instants *it* computes for the documented law no
+    # matter what the RTL did, and the property it was checked against
+    # (`0 <= offset < bp`) is a half-bit window at BP=480 and hundreds of
+    # cycles at BP=1200: a DPLL re-anchored to a full bit, or to half + 3, sat
+    # inside it. The DPLL is still the only reason these two programs work
+    # together, so it is pinned against the DUT:
     #
-    # The law that produces the sample instants is entirely visible on the
-    # wire, though: `pe_sync` moves every edge by the same two cycles and the
-    # DPLL re-anchors to half a bit after the last one, so the instants follow
-    # from the trace's transitions (rx_grid_from_wire). This asserts, on both
-    # simulators, the grid property in observable form:
+    #     `RXClock` records `bit_dly` per cycle out of the receiver's own
+    #     engine instance (both simulators keep `dut.dut.u_top.u_e1`), so the
+    #     101 instants asserted here are the instants the receiver used, not
+    #     a model of them.
     #
-    #     every one of the 101 samples lands inside its own wire bit's
-    #     slot [slot_i, slot_i + BIT_PERIOD) of the frame's true slot times,
-    #     and reads the level of the bit the transmitter was driving then.
+    # Three things are asserted about them, each able to fail alone:
     #
-    # A sample that drifted into the neighbouring bit fails the level check
-    # first; the slot check is what refuses a grid that merely walks towards
-    # the boundary (the transmitter's dispatch gap accumulates ~0.2 bit over
-    # this 113-bit frame), and with the DPLL off the receiver rejects the
-    # frame outright, which the ACK and payload assertions below catch. The
-    # first sample is at the shift's *issue*, not at a centre, so its offset is
-    # a few cycles and not half a bit; every later one is centre + the
-    # transmitter's accumulated gap.
+    #     count: 101 samples for this frame. can_rx executes 10 SHIFT_INs (the
+    #         header, the data byte eight times, then CRC + delimiter: 19 +
+    #         8x8 + 16 = 99 counted bits) against a 101-bit stretch (the 2
+    #         stuff bits are sampled and discarded, not counted), so a
+    #         receiver that sampled twice per bit, or lost/gained a sample,
+    #         changes this number;
+    #     slot and level: every instant lands inside its own wire bit's slot
+    #         [slot_k, slot_k + BIT_PERIOD) and reads the level the
+    #         transmitter was driving then (pe_sync: the level two cycles
+    #         back). A grid that walked into the neighbouring bit fails here;
+    #     law: every sample that follows a counted-down `bit_dly` tick is
+    #         checked against the DPLL law, to the cycle. If the wire put an
+    #         edge before it, the instant must be `edge + sync + half a bit`
+    #         (`rx_grid_from_wire` returns the anchored flag with the
+    #         instant, and the tolerance is `RX_LAW_TOL`); if no edge
+    #         intervened, it must be exactly one BIT_PERIOD after the
+    #         receiver's own previous tick. A re-anchor to a full bit is a
+    #         half bit (240 cycles here) out and one to half + 3 is 3 cycles
+    #         out — both fail; a DPLL that stopped re-anchoring fails on every
+    #         edge-anchored sample (about half of the 91 here, so the claim is
+    #         not carried by an empty set).
+    #
+    # The 10 issue samples are the ones the wire cannot pin: the first sample
+    # of a *new* shift is taken at that instruction's issue, and how many
+    # cycles the dispatch between the previous shift and this one took is a
+    # program property, not a wire property. Their slot and level are
+    # asserted above, and the ticks that follow them re-anchor at the next
+    # edge (which the law assertion holds to the cycle), so the exclusion
+    # leaves 91 samples under the per-cycle law claim, not zero.
+    ticks = clock.ticks()
     grid = rx_grid_from_wire(wire.log, peer.sof, bp, frame["ack_index"])
+    assert len(ticks) == len(grid) == frame["ack_index"] == 101, (
+        f"the receiver took {len(ticks)} samples over a "
+        f"{frame['ack_index']}-bit stretch (the wire model predicts "
+        f"{len(grid)}): a sample count that does not match the frame's bits "
+        f"is the receiver sampling the wrong grid")
+    issues = [k for k, (_c, kind, _r) in enumerate(ticks) if kind == "issue"]
+    assert len(issues) == 10, (
+        f"the receiver's 101 samples come from 10 SHIFT_IN executions (the "
+        f"header, the data byte eight times, CRC+delimiter), but "
+        f"{len(issues)} of them were classified as a shift's first sample: "
+        f"either the sample classifier or the shift structure it assumes "
+        f"changed")
     bad = []
-    for i, t in enumerate(grid):
-        slot = peer.sof + i * bp
-        off = t - slot
-        want = frame["wire"][i]
+    for k, (cyc, kind, _row) in enumerate(ticks):
+        slot = peer.sof + k * bp
+        off = cyc - slot
+        want = frame["wire"][k]
         # pe_sync: a sample in cycle t reads the level the wire held at t-2.
         # A trace that ends before the sample is itself a sample outside its
         # own bit (None compares unequal to 0/1).
-        lvl = wire.log[t - 2] if 1 <= t - 2 < len(wire.log) else None
+        lvl = wire.log[cyc - 2] if 1 <= cyc - 2 < len(wire.log) else None
         if not 0 <= off < bp or lvl != want:
-            bad.append((i, off, lvl, want))
-    offs = [t - (peer.sof + i * bp) for i, t in enumerate(grid)]
+            bad.append((k, kind, off, lvl, want))
+    offs = [cyc - (peer.sof + k * bp) for k, (cyc, _kind, _row)
+            in enumerate(ticks)]
     assert not bad, (
-        f"{len(bad)} of {len(grid)} receiver samples are outside their own "
+        f"{len(bad)} of {len(ticks)} receiver samples are outside their own "
         f"wire bit's slot or read a level other than it: {bad[:6]} "
-        f"(sample, cycles into the slot, level read, level the transmitter "
-        f"was driving). The grid recovered from the trace is offsets "
+        f"(sample, kind, cycles into the slot, level read, level the "
+        f"transmitter was driving). The receiver's own instants are offsets "
         f"{min(offs)}..{max(offs)} cycles against a {bp}-cycle bit: a sample "
         f"in the neighbouring bit means the receiver read a bit it was not "
         f"sent - the grid walked out of the bit")
-    dut._log.info("rx sample grid from the pad trace: %d of %d samples inside "
-                  "their own wire bit and reading it (offsets %d..%d cycles "
+    devs_law = []
+    for k, (cyc, kind, _row) in enumerate(ticks):
+        if k == 0 or kind == "issue":
+            continue
+        gcyc, anchored = grid[k]
+        if anchored:
+            # The wire put an edge before this sample, so the DPLL's law
+            # alone decides the instant: edge + sync + half. This is where a
+            # wrong HALF shows up.
+            devs_law.append((k, cyc - gcyc, "edge"))
+        else:
+            # No edge intervened: the timer reloads a whole bit period, and
+            # the deviation is against the receiver's own previous tick (a
+            # shift's dispatch offset carries forward and is not a law claim).
+            devs_law.append((k, cyc - (ticks[k - 1][0] + bp), "free"))
+    off_law = [d for d in devs_law if abs(d[1]) > RX_LAW_TOL]
+    anchored_n = sum(1 for d in devs_law if d[2] == "edge")
+    assert not off_law, (
+        f"{len(off_law)} of {len(devs_law)} receiver sample ticks are more "
+        f"than {RX_LAW_TOL} cycles from what the DPLL's own law predicts: "
+        f"{off_law[:8]} (sample, cycles late(+)/early(-), edge-anchored or "
+        f"free-running). An edge-anchored instant is `edge + sync + half a "
+        f"bit`, computed from the pad trace by rx_grid_from_wire; a "
+        f"free-running one is exactly one BIT_PERIOD after the receiver's "
+        f"own previous tick. The wire does not move during those samples, so "
+        f"this is the receiver's timer law, not the transmitter's grid: a "
+        f"re-anchor at half+3 moves every edge-anchored sample past this "
+        f"tolerance (4 cycles measured), one at a full bit would be "
+        f"{bp // 2}, and a DPLL that never re-anchored would show up as a "
+        f"free-running sample at an edge")
+    dut._log.info("rx sample grid from the receiver's own bit_dly: %d of %d "
+                  "samples inside their own wire bit and reading it; "
+                  "%d timer ticks (%d edge-anchored, %d free-running) "
+                  "within %d cycles of the DPLL law (offsets %d..%d cycles "
                   "into the slot, tightest margin %d cycles, bp=%d)",
-                  len(grid) - len(bad), len(grid), min(offs), max(offs),
-                  min(bp - o for o in offs), bp)
-    if trace is not None:
+                  len(ticks) - len(bad), len(ticks), len(devs_law), anchored_n,
+                  len(devs_law) - anchored_n, RX_LAW_TOL,
+                  min(offs), max(offs), min(bp - o for o in offs), bp)
+    dut._log.info("rx sample grid: %d shift issues (not wire-predictable) "
+                  "at samples %s; timer ticks deviate %d..%d cycles from "
+                  "the law",
+                  len(issues), issues,
+                  min((d for _k, d, _s in devs_law), default=0),
+                  max((d for _k, d, _s in devs_law), default=0))
+    if os.environ.get("CAN_DEBUG"):
         st = await wire.host_xfer(GLOBAL_STATUS, read=True, tick=tick)
         dut._log.info("sof=%d status=%08X pin_conflict=%d", peer.sof, st,
                       (await wire.host_xfer(0x0D, read=True, tick=tick)) & 1)
         for eng, name in ((0, "tx"), (1, "rx")):
             e = engine_handle(dut, eng)
-            if e is None:
-                dut._log.info("%s: engine internals not visible", name)
-                continue
             dut._log.info("%s: pc=%d st=%d isr=%08X crc=%04X rle=%d prev=%d "
                           "stuff=%d crcerr=%d ok_q=%d rx_cnt=%d bitcnt=%d",
                           name, int(e.pc.value), int(e.state.value),
@@ -1475,30 +1590,7 @@ async def test_two_nodes_exchange_a_frame(dut):
         dut._log.info("tx wire bits: %s", "".join(str(b) for b in tb))
         dut._log.info("model   bits: %s", "".join(str(b) for b in
                       frame["wire"]))
-        trace.report(dut, peer.sof, frame["wire"], bp)
-        # Cross-check: the wire-derived grid above must be the grid the engine
-        # actually used. `RXTracer.samples()` reports the cycle in which the
-        # `bit_dly` reload first shows (one cycle after the sample), hence the
-        # `+ 1`. What cannot match to the cycle is a new shift's first samples:
-        # `SHIFT_IN` samples at the *issue*, which is a dispatch time after the
-        # previous shift completed, and no wire trace can show that. Measured
-        # worst case is 30 cycles (0.06 bit at BP=480), which resettles at the
-        # next edge, so the bound below is a sanity bound on the derivation
-        # (an off-by-a-bit law would be ~480) rather than the assertion itself.
-        act = [row[0] for row in trace.samples()]
-        dev = max((abs(g + 1 - h) for g, h in zip(grid, act)), default=0)
-        deltas = [(i, g + 1 - h) for i, (g, h) in enumerate(zip(grid, act))
-                  if g + 1 != h]
-        dut._log.info("grid cross-check: %d wire-derived vs %d hardware "
-                      "samples, %d disagree, worst %d cycles",
-                      len(grid), len(act), len(deltas), dev)
-        dut._log.info("grid cross-check deltas (sample, cycles): %s%s",
-                      deltas[:8], "..." if len(deltas) > 8 else "")
-        assert len(act) == len(grid), (len(act), len(grid))
-        assert dev <= bp // 8, (
-            f"the sample grid derived from the pad trace is {dev} cycles off "
-            f"the engine's own bit_dly ticks, more than {bp // 8}: the "
-            f"derivation is wrong")
+        clock.report(dut, ticks, peer.sof, frame["wire"], bp)
     # (i) the ACK the transmitter read is can_rx's own drive, in the right
     # bit. One dominant window on the line, ever: the receiver drives the ACK
     # slot and nothing else, so it cannot be the transmitter's own output.

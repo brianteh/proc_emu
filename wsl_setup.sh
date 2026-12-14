@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# One-time setup for the Tiny Tapeout IHP flow inside WSL (kali-linux).
+# DEPRECATED. This is pre-Nix WSL setup (venv + a fixed ~/asic/protoemu copy)
+# and is kept only as archaeology; TRIAGE.md \u00a75 lists it as dead weight.
+# Use `nix develop` (or `direnv allow`) instead -- docs/SETUP_NIX.md.
 set -euo pipefail
 
 source ~/ttsetup/venv/bin/activate

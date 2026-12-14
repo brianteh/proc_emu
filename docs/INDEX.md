@@ -117,7 +117,7 @@ planning.
 | `JTAG.md` | current | JTAG TAP: reset from every state, BYPASS and IDCODE only, the exact-match IR decode and why undefined opcodes must fall through to BYPASS, and the TDO tri-state rule |
 | `IR_NEC.md` | current | NEC infrared: the mark/space envelope with its exact cycle arithmetic, why the receiver classifies by the SPACE, the measured 9.000/4.500 ms leader, and the carrier-modulation gap |
 | `CAN.md` | current | CAN 2.0A data frames on one open-drain wire: CRC-15 (0x4599) against the published check value, hardware stuffing, the measured ACK-slot windows, why the receiver enables the DPLL, and what neither program implements |
-| `MIDI.md` | current | MIDI electrical framing: 31250 baud 8N1 (LSB first) at BIT_PERIOD 1920, the 7/10-word programs, the measured rate-error behaviour, and the DIN current-loop/opto gap that keeps this off a real keyboard connector |
+| `MIDI.md` | current | MIDI electrical framing: 31250 baud 8N1 (LSB first) at BIT_PERIOD 1920, the 5/10-word programs, the measured rate-error behaviour, and the DIN current-loop/opto gap that keeps this off a real keyboard connector |
 | `WS2812.md` | current | WS2812B/NeoPixel single-wire: one LED bit = three engine bits (72 cycles = 1.2 us at 60 MHz), the 3-cycle POP_TX boundary correction with its RTL arithmetic, GRB order, the reset bound, and the datasheet windows the test enforces |
 | `I2S.md` | current | I2S from one engine slice: BCLK/WS/SD together, 32 cells per channel (1065-cycle channel, 2130-cycle frame), the one-cycle WS-to-MSB delay drawn and measured, 28,169 Hz at 60 MHz, and why a textbook-continuous BCLK is out of reach (the delay cell must be a pause) |
 | `CAPABILITY_TRANSLATOR.md` | current | Emulator *and* translator from the same primitives; why translation is a byte-level differential test; verification ladder |
@@ -223,7 +223,10 @@ Rules the documents follow, and you should too:
 ```text
 src/            RTL: pe_engine (core), pe_top (chip top), pe_sram_64x32,
                 pe_sync, spi_slave, project.v (TT wrapper), config.json (flow)
-programs/       microcode: UART, SPI, I2C, USB-LS reflex, CPU port, made-up protocols
+programs/       microcode, 45 files: UART (8N1/8E1/8O1), SPI (modes 0-3, chained),
+                I2C master + target, USB-LS, CPU port, made-up protocols, and the
+                protocol lanes: CAN, JTAG, MDIO, 1-Wire, PS/2, IR-NEC, MIDI,
+                WS2812, I2S, plus match_probe
 verif/engine/   one engine + synchroniser, co-sim against tools/golden.py
 verif/top/      whole chip: host SPI, register file, 3 engines, bridge
 tools/          asm.py, golden.py, sysgen.py, wave.sh, fst_to_vcd.py, ...

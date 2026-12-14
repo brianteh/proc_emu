@@ -21,13 +21,24 @@ for arg in "$@"; do
   case "$arg" in
     --no-synth)   RUN_SYNTH=0 ;;
     --no-mutants) RUN_MUTANTS=0 ;;
-    -h|--help)    sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help)    sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
 
 source "$REPO/env.sh" >/dev/null
-cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || exit 1
+
+# env.sh sets PROTOEMU_REPO from its own location; an inherited value wins,
+# else the root computed above is used. No hard-coded absolute path
+# (AGENTS.md section 6): a root that does not exist is a named failure.
+ROOT=${PROTOEMU_REPO:-$REPO}
+if [ ! -d "$ROOT" ]; then
+  echo "$(basename "$0"): repo root not found: $ROOT" >&2
+  echo "  set PROTOEMU_REPO to the checkout to verify, or unset it to use $REPO" >&2
+  exit 1
+fi
+export PROTOEMU_REPO=$ROOT
+cd "$ROOT" || exit 1
 bash "$REPO/sync_wsl.sh" >/dev/null || exit 1
 mkdir -p build/logs
 LOG=build/logs/verify_w3.log
@@ -50,7 +61,7 @@ section() {
 }
 
 assemble_all() {
-  cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || return 1
+  cd "$ROOT" || return 1
   local p
   for p in uart_tx uart_rx spi_master i2c_master usb_tx usb_rx usb_rx_chain; do
     python3 tools/asm.py "programs/$p.asm" -o "build/$p" || return 1
@@ -58,7 +69,7 @@ assemble_all() {
 }
 
 sysgen_demo() {
-  cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || return 1
+  cd "$ROOT" || return 1
   python3 tools/sysgen.py systems/spi_uart_bridge.sys \
       -o build/spi_uart_bridge || return 1
   python3 tools/sysgen_selftest.py
@@ -69,25 +80,25 @@ engine_icarus() {
 }
 
 engine_verilator() {
-  ( cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}/verif/engine" && \
+  ( cd "$ROOT/verif/engine" && \
     bash "$REPO/tools/with_lock.sh" verif-engine \
       sh -c 'rm -rf sim_build results.xml && make -B SIM=verilator' )
 }
 
 top_icarus() {
-  ( cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}/verif/top" && \
+  ( cd "$ROOT/verif/top" && \
     bash "$REPO/tools/with_lock.sh" verif-top \
       sh -c 'rm -rf sim_build results.xml && make -B SIM=icarus' )
 }
 
 top_verilator() {
-  ( cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}/verif/top" && \
+  ( cd "$ROOT/verif/top" && \
     bash "$REPO/tools/with_lock.sh" verif-top \
       sh -c 'rm -rf sim_build results.xml && make -B SIM=verilator' )
 }
 
 synth_top() {
-  cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || return 1
+  cd "$ROOT" || return 1
   local lib="$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_slow_1p08V_125C.lib"
   [ -f "$lib" ] || lib=$(find "$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib" -name '*slow*.lib' 2>/dev/null | head -1 || true)
   # Same rule as tools/w1_build.sh --synth: without the PDK liberty this probe
@@ -168,7 +179,7 @@ if [ "$RUN_SYNTH" -eq 1 ]; then
     echo "  top synth          $(grep 'Chip area' build/synth_top.log | tail -1 | sed 's/^ *//')"
   fi
 fi
-echo "  log                $PROTOEMU_REPO/$LOG"
+echo "  log                $ROOT/$LOG"
 if [ "$FAILED" -eq 0 ]; then
   if [ "$SYNTH_SKIP" -eq 1 ]; then
     echo "  RESULT             ALL GREEN (synthesis skipped: no PDK)"

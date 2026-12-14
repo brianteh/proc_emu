@@ -158,43 +158,14 @@ def decode(slot_levels):
 
 # -------------------------------------------------------------- loaders
 async def load_words(dut, words, cfg, bp, crc_ctrl=None):
-    """`load_and_start` with an explicit word list: same reset, same program
-    write, same config writes in the same order (verif/engine/harness.py), so
-    the golden model is built identically. Needed only because the harness
-    loader takes a *stem* from build/ and the "no hold" variant is a program
-    this tree deliberately does not ship."""
-    dut.rst_n.value = 0
-    for _ in range(5):
-        await RisingEdge(dut.clk)
-    await FallingEdge(dut.clk)
-    dut.rst_n.value = 1
-    await RisingEdge(dut.clk)
-    for i, w in enumerate(words):
-        await FallingEdge(dut.clk)
-        dut.prog_wr.value = 1
-        dut.prog_waddr.value = i
-        dut.prog_wdata.value = w
-        await RisingEdge(dut.clk)
-    await FallingEdge(dut.clk)
-    dut.prog_wr.value = 0
-    await RisingEdge(dut.clk)
+    """`load_and_start` with explicit bytes instead of a `build/` stem.
 
-    in_map = ((cfg["map"]["AIN"] & 0x1F) << 10) | \
-             ((cfg["map"]["CIN"] & 0x1F) << 5) | (cfg["map"]["DIN"] & 0x1F)
-    ctrl = cfg.get("crc_ctrl", 0) if crc_ctrl is None else crc_ctrl
-    await cfg_write(dut, 0x1, in_map)
-    await cfg_write(dut, 0x4, cfg.get("codec", 0))
-    await cfg_write(dut, 0x5, cfg.get("crc_poly", 0))
-    await cfg_write(dut, 0x6, ctrl)
-    await cfg_write(dut, 0x8, cfg.get("crc_resid", 0))
-    await cfg_write(dut, 0x3, bp)
-    model = EngineModel(
-        prog=words, bit_period=bp,
-        in_map={"DIN": cfg["map"]["DIN"], "CIN": cfg["map"]["CIN"],
-                "AIN": cfg["map"]["AIN"]},
-        prog_depth=len(words), codec=cfg.get("codec", 0),
-        crc_poly=cfg.get("crc_poly", 0), crc_ctrl=ctrl,
-        crc_resid=cfg.get("crc_resid", 0))
+    The "no hold" variant is a program this tree deliberately does not ship,
+    so `harness.load_and_start` is called with `words=`/`cfg=`. The reset and
+    config sequence is its single implementation; there is no second copy.
+    """
+    _, _, model = await load_and_start(
+        dut, None, model_bp=bp, words=words, cfg=cfg, crc_ctrl=crc_ctrl)
     return cfg, model
 
 

@@ -32,7 +32,18 @@ set -uo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$REPO/env.sh" >/dev/null
-cd "${PROTOEMU_REPO:-$HOME/asic/protoemu}" || exit 1
+
+# env.sh sets PROTOEMU_REPO from its own location; an inherited value wins,
+# else the root computed above is used. No hard-coded absolute path
+# (AGENTS.md section 6): a root that does not exist is a named failure.
+ROOT=${PROTOEMU_REPO:-$REPO}
+if [ ! -d "$ROOT" ]; then
+  echo "$(basename "$0"): repo root not found: $ROOT" >&2
+  echo "  set PROTOEMU_REPO to the checkout to mutate, or unset it to use $REPO" >&2
+  exit 1
+fi
+export PROTOEMU_REPO=$ROOT
+cd "$ROOT" || exit 1
 bash "$REPO/sync_wsl.sh" >/dev/null
 
 LOGDIR=build/logs

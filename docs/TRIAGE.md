@@ -3,6 +3,11 @@
 > 2026-12-13. First pass on a NixOS host, branch `nix`. Every claim below was
 > run on this machine unless marked otherwise. Numbers move between records —
 > this page quotes the run it saw, not the week documents.
+>
+> **Snapshot, not current state.** Since this page was written the protocol
+> batch landed: 45 programs (not 24), the engine suite is 41/41, the top suite
+> 105 tests, and the mutant count is 22 (4 in `w2`, 18 in `w3`). For current
+> numbers read `results.xml` (`make results`) and `docs/VERIFICATION.md`.
 
 ## 1. What the repository is
 
@@ -35,7 +40,7 @@ authoritative.
 | TT repository gate | `make -C test` | **2/2 PASS** (was: could not compile) |
 | RTL lint | `make lint` | no errors, warnings only |
 | Generic synthesis | `make synth` | elaborates; cell count in output |
-| Mutants (Week-2 + Week-3) | `make mutants` | 4 + 4 killed; per-mutant logs in `build/logs/mutant_*.log`, `w3_mutant_*.log` |
+| Mutants (Week-2 + Week-3) | `make mutants` | 4 + 18 killed; per-mutant logs in `build/logs/mutant_*.log`, `w3_mutant_*.log` |
 
 Not run here, and why: the harden/GL/precheck chain (§4), SDF/PLS, and the
 synthesised-cell probe against the real IHP liberty (`tools/w1_build.sh

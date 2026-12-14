@@ -93,6 +93,22 @@ Each protocol test also decodes the pin independently:
   and `binascii.crc_hqx` as the CRC oracle (`tools/linecode.py`).
 - `test_madeup.py` — behavioural peers for three invented protocols; the point
   is that the peer was written from the protocol description, not from the RTL.
+- `test_can.py`, `test_jtag.py`, `test_mdio.py`, `test_onewire.py`,
+  `test_ir_nec.py`, `test_ws2812.py`, `test_i2s.py`, `test_ps2.py`,
+  `test_midi.py` — each decodes its lane from the pad transitions (frame bytes,
+  cell widths, WS/BCLK periods, slot boundaries), and where a test also reads
+  a register (`RX_DATA`, IRQ) that read is a *second* check, never the oracle:
+  the wire is.
+
+The SPI-edge bookkeeping that the four SPI benches share is **one copy**:
+`tools/spi_peer.py` holds `EdgeRecorder` (edge classification, MISO queue,
+per-window records) and `RegisterSlave`/`SpiSlavePeer`, used by
+`test_spi_modes`, `test_spi_multi`, `test_spi_chain_cosim` and
+`test_codec_cpol`; `ModePeer` in the last of those is a subclass that supplies
+only its hooks, not a third copy of the shift logic. The two older copies had
+genuinely drifted — a cumulative `nbits` that never reset per window, and a
+`mosi_change` baseline taken from cycle 0 rather than from CS — so the
+consolidation removed two errors, not just lines.
 
 If the RTL and `golden.py` share a mistake, these fail. That is the only reason
 they are worth writing.
@@ -172,8 +188,15 @@ suite to go red:
 | CPOL trailing-edge level hard-wired | `test_spi_modes` (wire edges) **and** `test_codec_cpol` |
 | CPHA launch compensation dropped | `test_spi_modes` (half-bit grid) **and** `test_codec_cpol` |
 
-Firmware mutations, which no script can plant because the defect lives in a
-program rather than in `src/` — each has one specific assertion that must fail:
+Firmware defects are now planted by a **script**, not by hand:
+`tools/w3_mutants.sh` rewrites ten `programs/*.asm` files with exact-string
+replacement (CAN receiver and transmitter, JTAG IR decode and TAP routing,
+MDIO turnaround release, 1-Wire read sample, MIDI stop check, WS2812
+byte-boundary cell, IR leader bound, I2S delay cell), runs the owning module
+against each, and requires it to fail. The table below is the older hand-made
+set: each row names the one assertion that must fail, and it is still a true
+statement about those checks — `make mutants` is the machine-checked version
+of the same claim for the scripted ten.
 
 | Program defect | Which check must kill it |
 |---|---|

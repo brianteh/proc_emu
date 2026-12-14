@@ -22,10 +22,11 @@ Four things to keep in mind before "tidying" anything here:
    `ModePeer` in verif/engine/test_codec_cpol.py); the doubled-transition
    bug that miscounted `uio_out` edges happened in exactly this code, so it
    exists once now. `RegisterSlave` and `SpiSlavePeer` subclass it and
-   supply only their MISO bit source; `ModePeer` still holds a third copy
-   (its window record is flat, `edges`/`sck_at_assert`/`window_edges`
-   instead of one dict per window) and should become an EdgeRecorder
-   subclass too rather than drift.
+   supply only their MISO bit source, and `ModePeer` in
+   verif/engine/test_codec_cpol.py subclasses it too: it keeps its flat
+   `edges`/`sck_at_assert`/`window_edges` view as a property over the
+   per-window dicts and fills it through the `_on_sample`/`_on_close` hooks,
+   so no peer carries a copy of the tick body any more.
 
 3. `RegisterSlave` is the command/register-READ peer: it presents a status
    byte from the CS edge, takes the first clocked-in byte as a command and
@@ -96,7 +97,17 @@ class EdgeRecorder:
       `_on_begin(cycle)` - optional per-window state (called once per CS
                           window, after the record is opened and the bit
                           counters cleared; the CPHA=0 launch at CS assert
-                          belongs here).
+                          belongs here);
+      `_on_sample(cycle, since_change)` - optional hook after every sample,
+                          once the bit is shifted and the sample recorded;
+                          `since_change` is the cycles since the last MOSI
+                          change (what the data-valid window is measured
+                          against);
+      `_on_close(cycle)` - optional hook when CS rises and the window closes,
+                          with `self.cur` still pointing at its record.
+
+    All three hooks are no-ops here, so a subclass that supplies none of
+    them behaves exactly as the bare recorder.
 
     The dict per CS-low window is the wire record the checkers consume:
     `{"start", "edges": [(cycle, post)], "samples": [(cycle, edge_index,
@@ -130,6 +141,12 @@ class EdgeRecorder:
     def _on_begin(self, cycle):
         pass
 
+    def _on_sample(self, cycle, since_change):
+        pass
+
+    def _on_close(self, cycle):
+        pass
+
     def _begin(self, cycle, sck):
         # sck_at_assert: the SCLK level on the cycle CS first read low, so
         # "the clock is parked at its idle level before CS falls" is a wire
@@ -147,6 +164,7 @@ class EdgeRecorder:
     def tick(self, cycle, mosi, sck, cs):
         if cs:
             if self.prev_cs == 0:
+                self._on_close(cycle)
                 self.cur = None
                 self.prev_cs = 1
             # every SCLK level while CS is high, but only once a frame has
@@ -179,6 +197,7 @@ class EdgeRecorder:
                            (mosi if mosi is not None else 0)) & 0xFF
                 f["samples"].append((cycle, len(f["edges"]) - 1, mosi,
                                      self.mosi_change))
+                self._on_sample(cycle, cycle - self.mosi_change)
                 self.pending = True
                 self.nbits += 1
                 if self.nbits % 8 == 0:

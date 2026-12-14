@@ -12,6 +12,12 @@ VERILOG_SOURCES = $(SRC_DIR)/pe_engine.v $(SRC_DIR)/pe_sram_64x32.v \
 COMPILE_ARGS += -DPE_SRAM_BEHAV
 
 SIM_BUILD ?= sim_build
+# SIM_BUILD isolates the compile; by itself it must not leave the verdict
+# shared too. Two lanes that set only SIM_BUILD would still race on
+# results.xml, which is exactly what the lock protects. The default dir keeps
+# the canonical name every driver reads; every other dir gets its own. An
+# explicit COCOTB_RESULTS_FILE (w3_mutants' lane) still wins.
+COCOTB_RESULTS_FILE ?= $(if $(filter sim_build,$(SIM_BUILD)),results.xml,results_$(notdir $(SIM_BUILD)).xml)
 TOPLEVEL = tb_engine
 # Discovered, not listed: a new test_*.py is collected automatically. A
 # hard-coded list silently never runs a test an agent just added. cocotb wants

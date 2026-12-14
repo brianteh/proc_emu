@@ -172,25 +172,39 @@ The fix is `CODEC_CFG[5] = 1` in `can_rx.asm`: the hardware DPLL re-anchors
 and 1381-1383), so a sample lands at the **centre** of each bit and the grid
 follows the transmitter instead of free-running against it. With it, 0 of 101
 samples in the two-node frame read a bit other than the one the transmitter
-was on — and that number is **asserted on both simulators, from the pad trace
-alone**: `rx_grid_from_wire` recovers each sample instant with the RTL's own
-law (an edge re-arms `bit_dly` to half a bit, so the next sample is
-`edge + 2 + bp//2` and each later one `+ bpslot`) and asserts that every one of
-the 101 instants lies inside its own wire bit's slot and reads that bit's
-level. `RXTracer` survives only as a `CAN_DEBUG` cross-check of those instants
-against the engine's own `bit_dly` ticks; it is not the assertion, because the
-suite never sets `CAN_DEBUG`. This is what a CAN receiver's bit timing is for,
+was on — and that number is **asserted on both simulators against the engine's
+own tick, not against a wire model**: `RXClock` reads `bit_dly`, `bit_cnt`,
+`isr`, `pc` and `state` from the engine instance (`dut.dut.u_top.u_e1`, whose
+names both Icarus 13.0 and Verilator 5.054 keep) every cycle and derives the
+receiver's actual sample instants. It is built on every run, not behind an env
+var. The classifier separates the three ways a sample happens — a `bit_dly==1`
+tick that an edge re-anchored, the same tick when the grid is free-running, and
+the `SHIFT_IN` issue — and excludes the per-shift completion tick
+(`bit_dly==1` with `bit_cnt==0`).
+
+The assertion is exact where it can be: 101 ticks for 101 wire bits, 10
+`SHIFT_IN` issues, and each tick compared with the wire-derived instant
+`edge + 2 + bp//2` to within **2 cycles** (edge-anchored ticks measure 0..1
+cycles deviation; 44 of the 91 non-issue ticks are edge-anchored, 47 are
+free-running and land exactly `bp` apart). A DPLL re-anchored to a **full**
+bit, or to `half+3`, is outside that bound: the `half_per + 3` mutant moves 44
+of the 91 ticks out and fails the test, while the *old* assertion
+(`0 <= off < bp`) absorbed the same 4-cycle shift and passed — which is why it
+was replaced. An edge-independent free-running model could not tell either
+truth or a law error apart; this one cannot pass with the law wrong. This is what a CAN receiver's bit timing is for,
 and `docs/DATA_PATH.md` already states the rule: "with DPLL
 enabled, an observed edge re-anchors `bit_dly` to half a bit".
 
 A receiver still only sees edges; a run of identical bits carries the grid
 forward from the last edge. CAN's stuffing guarantees at most five identical
-bits, and five bits of accumulated dispatch gap **reaches ~92 cycles (0.19 bit)
-by the last sample at BP=480** (measured: grid offsets run 0.02..0.69 bit), far
-inside half a bit period (240 cycles at `BP=480`) — so the grid cannot walk
-out of a bit. It is tight enough to be worth stating: at `BP=1200` the same
-gap is a smaller fraction of the bit, which is why the shipped period is the
-comfortable one.
+bits, so the free-running stretch between anchors is short, and the test
+measures it rather than estimating it: at both BP=480 and BP=1200 the
+edge-anchored ticks sit 0..1 cycles from `edge + 2 + bp//2` and the 47
+free-running ticks land exactly `bp` apart (bound 2 cycles), with no drift
+accumulating across five identical bits. Earlier text here quoted "~92 cycles
+by the last sample at BP=480"; that figure came from the `CAN_DEBUG` table, which
+was measured at BP=1200 and mislabelled — the asserted quantity is the tick
+error above, and it does not grow with the bit period.
 
 ## The ACK slot: a window, not a point
 
@@ -311,15 +325,18 @@ miss, so that case cannot attribute its refusal to the delimiter check alone.
 No refusal asserts that the receiver drives the line *nowhere else* — a spurious
 pull in the ACK delimiter or EOF would pass every refusal case.
 
-`CAN_DEBUG=1` turns on the instrumentation: per-cycle rows for the receiver's
+`CAN_DEBUG=1` prints the instrumentation: per-cycle rows for the receiver's
 `bit_dly`/`bit_cnt`/`isr`, a sample-grid table (each sample against the wire
 bit the transmitter was actually driving), the frame decode against the model,
-and both ACK windows. It needs hierarchical access to the engine instance
-(`dut.dut.u_top.u_e1`), which only the Icarus build keeps — so it is built
-only when the variable is set, behind a `try/except AttributeError`, and
-`make top SIM=verilator` runs the same module green with it unset (`docs/
-VERIFICATION.md` gates both simulators). With it, it changes nothing in the
-timeline (it rides the same tick as the wire peer).
+and both ACK windows. The recording itself is **not** gated: the sample-grid
+assertions above run in every configuration, and the variables behind them
+resolve on both simulators (`dut.dut.u_top.u_e1` is kept by Icarus 13.0 and
+Verilator 5.054 — verified byte-identical tick statistics). Looking them up is
+not wrapped in `try/except`: in a build that flattened that hierarchy the
+lookup raises, which is the honest outcome for a test whose central assertion
+needs those signals — it cannot silently assert nothing. The variable only
+changes what is *printed*, never the timeline (it rides the same tick as the
+wire peer).
 
 Every wait in the suite is bounded and asserts on the bound: a bench that
 never drives the ACK makes the transmitter fail its IRQ assertion rather than
@@ -378,10 +395,11 @@ Stated as limits, not as "not yet tested":
   bits, the *next* frame's SOF is taken for a stuff bit and discarded; that
   frame then fails the residue check and is rejected — fail-closed, never
   silently accepted, but it is lost.
-- **The programs are judged by `verif/top/test_can.py` only.** The mutant
-  suites (`make mutants`, `make w3`) mutate `src/pe_engine.v`; no mutant is
-  aimed at a CAN program, so nothing here claims mutation coverage of the
-  microcode. What the tests do claim is that the *wire* is the oracle
+- **Two CAN program mutants exist and are killed by this suite.**
+  `tools/w3_mutants.sh` plants "CAN RX DPLL re-anchor lost" in
+  `programs/can_rx.asm` and "CAN TX samples NACK for ACK" in
+  `programs/can_tx.asm`, and requires `test_can` to fail for each (`make mutants`).
+  The remaining coverage claim is separate: the *wire* is the oracle
   (independent frame model + run-length decode), which is why a program bug
   shows up as a decode mismatch and not as an agreement with the DUT.
 
