@@ -101,7 +101,7 @@ records the four candidates, and `ba3d214` picked between them:
 |---|---|---|---|
 | `sram_pnr2` | **tight stack, 15.37 µm** | **64.16 %** | **4,417** |
 | `sram_full` | stack, 0.49 µm | 55.83 % | 15,700 |
-| `sram_full2` | 2 + 1 rows | 66.52 % | 12,286 |
+| `sram_full2` | 2 + 1 rows | 66.52 % | 57,203 (died at iter 0; 12,286 was mid-route) |
 | `sram_fs` | `FS`, 85 µm channels | 67.92 % | 53,288 (killed at 70 %) |
 
 The commit message states the rule that was applied: *"the spread layouts measured
@@ -195,6 +195,15 @@ cell area rather than into each other.
 
 Costs: the PDN must reach two x positions (the step allocates per instance, so
 it does), and the left column carries two macros 205 µm apart.
+
+Halo: use `FP_MACRO_VERTICAL_HALO: 43`, not 85. The halo is only a row-cut frame
+(`cut_rows -halo_width_y`, `tapcell -halo_width_y`), not a routing blockage; in
+this layout halo 85 cuts 36.2 % of row sites and forces placement to 63 %
+density against the 55 % target, while halo 43 leaves ~898 kµm² free (~0.53)
+and still keeps a clear zone at every pin face. The old `sram_full2` probe
+(2026-12-13) also had a different geometry — e1 at x = 740.16 (17 µm gap) and e2
+at y = 600 (face 36 µm from the die edge), halo 10 — and died at iteration 0
+with 57,203 initial-route violations; it never got a pass-1 report.
 
 ### Obstructions for either option
 

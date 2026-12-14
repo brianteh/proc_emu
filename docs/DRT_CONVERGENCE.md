@@ -732,3 +732,68 @@ command); a `log_cmd` shim was added to `or_probe.tcl`. The retry was not
 completed, so the mechanics remain **unverified**. Probe output goes to
 `<run_dir>/probe-<stamp>/`, never into the run.
 
+### 16.5 sram_g10 outcome, the halo measurement, and sram_g12
+
+**sram_g10 never reached a DRC pass.** Its GRT step completed and exposed an
+error in how `GRT_ADJUSTMENT` was interpreted. The congestion report's
+"Resource" column is already scaled by `(1 - adjustment)`:
+
+| | sram_g9 (0.3) | sram_g10 (0.5) |
+|---|---|---|
+| blockages | 7,089 | 7,080 |
+| raw capacity (derived) | 814,417 | 816,524 (+0.26 %) |
+| adjusted resource | 570,092 | 408,262 |
+| total usage | 67.88 % | **93.75 %** |
+| Metal3 usage / overflow | 86.61 % / 10,454 | **116.53 % / 40,405** |
+
+Removing the nine obstruction rectangles did free a little capacity (+0.26 %),
+as expected; the 28.6 % loss of usable capacity was entirely the 0.5 adjustment.
+`GRT_ADJUSTMENT` was reverted to 0.3. The run then died by itself at the start
+of DetailedRouting with `[DRT-0218] Guide is not connected to design` for three
+nets (EXIT=2, no DRC report).
+
+**What `FP_MACRO_VERTICAL_HALO` actually does.** From the image's LibreLane
+sources it is used in exactly two OpenROAD steps — `OpenROAD.CutRows`
+(`cut_rows -halo_width_x $FP_MACRO_HORIZONTAL_HALO -halo_width_y
+$FP_MACRO_VERTICAL_HALO`) and `OpenROAD.TapEndcapInsertion` (`tapcell
+-halo_width_y ...`) — plus a sanity warning when `PDN_VERTICAL_HALO` exceeds
+it. It deletes standard-cell rows in a frame around each macro; it is not a
+routing blockage and reserves no tracks. Its 85 µm value came from the stacked
+layout, where the macro-to-macro gap was 85 µm; it has no matching channel in
+the 2 + 1 layout.
+
+**Measured cost of halo 85 in the 2 + 1 layout.** `sram_g11` was started with
+halo 85 and stopped at CTS (step 32) after its cut_rows and placement logs were
+read:
+
+| run | layout, halo | row sites after cut | free row area | min feasible density | GPL inflation |
+|---|---|---|---|---|---|
+| sram_g9 | stack, 43 | 483,533 | 877,322 µm² | 0.55 | +14.98 % |
+| sram_g10 | stack, 85 | 466,956 | 847,245 µm² | 0.57 | +14.96 % |
+| sram_g11 | 2 + 1, **85** | **424,760** (36.2 % of sites cut) | 770,685 µm² | **0.63** | +24.96 % |
+
+With `PL_TARGET_DENSITY_PCT = 55`, sram_g11 was forced to 63 % density. Halo 43
+leaves roughly 898 kµm² free (~0.53 density) and keeps the same clear zone at
+each pin face. `sram_g11` was stopped and the identical layout was relaunched as
+**sram_g12** with `FP_MACRO_VERTICAL_HALO: 43` (`e313a6d`):
+
+```json
+"instances": {
+  "u_top.u_e0.u_store.u_macro": { "location": [20.16,   20.16], "orientation": "FS" },
+  "u_top.u_e1.u_store.u_macro": { "location": [1000.32, 20.16], "orientation": "FS" },
+  "u_top.u_e2.u_store.u_macro": { "location": [20.16,  300.00], "orientation": "FS" }
+}
+```
+
+with `GRT_ADJUSTMENT: 0.3`, `ROUTING_OBSTRUCTIONS: null`,
+`EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER: true`, `DRT_OPT_ITERS: 64`, gate off.
+
+**Correction to the old 2 + 1 probe (`sram_full2`, 2026-12-13).** Its DEF shows
+a different geometry from Option B: e0 (20.16, 40.32), e1 (740.16, 40.32) — only
+17.2 µm between the bottom macro bodies — and e2 (20.16, 600.00), whose pin face
+was 35.8 µm from the die edge; halo was 10. Its DRT initial route printed
+12,286 at 40–50 % progress, then 23,053, 35,736, 47,147 and **57,203** at 100 %,
+and the container died with EXIT=137 during the 1st optimisation iteration. It
+never produced a pass-1 report, so the "12,286" in earlier tables was a
+mid-initial-route snapshot, not a final pass-0 count.
+

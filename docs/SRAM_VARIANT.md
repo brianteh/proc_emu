@@ -75,7 +75,7 @@ store is 2,048 flops replaced by one macro.
   |---|---|---|---|---|
   | `sram_pnr2` | tight stack, 15.37 um | **64.16 %** | Metal3 83.9 % | **4,417** |
   | `sram_full` | stack, 0.49 um | 55.83 % | Metal3 71.1 % | 15,700 |
-  | `sram_full2` | 2 + 1 rows | 66.52 % | Metal3 82.9 % | 12,286 -> 35,736 |
+  | `sram_full2` | 2 + 1 rows | 66.52 % | Metal3 82.9 % | 57,203 (killed at iter 0; 12,286 was mid-route) |
   | `sram_fs` | `FS`, 85 um channels | 67.92 % | Metal3 89.5 % | 53,288 at 70 % (killed) |
 
   Spreading the macros (2+1) and enlarging the channels both raised usage and
