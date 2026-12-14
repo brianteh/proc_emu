@@ -3,6 +3,11 @@
 ;
 ; Both lines are open-drain: the engine's "drive high" means release (the
 ; wire model and the chip-top class guard both interpret it that way).
+; At the chip top the host must set PIN_CLASS bits 5 and 6 (value 0x60), as
+; programs/i2c_target.asm does: vpins 5..12 are the uio pins, while vpins 0..4
+; are read-only decodes of ui_in[] and cannot be pulled down at all
+; (src/pe_top.v:609-622). The pin map below therefore names vpins 5 and 6 --
+; an earlier revision used 4 and 5, which silently never drove SDA.
 ; Auto-clock pulses SCL per bit with mode-0 phasing; STRETCH makes the
 ; engine wait for the synced SCL to read high before sampling, so a peer
 ; holding SCL low simply pauses the transaction.
@@ -13,11 +18,11 @@
 .eng 1
 .bit_period 24
 .codec 0x150            ; [4]=MSB, [7:6]=auto-clock, [8]=stretch wait
-.map DATA 4             ; SDA (open-drain)
-.map CLK  5             ; SCL (open-drain)
+.map DATA 5             ; SDA (open-drain)
+.map CLK  6             ; SCL (open-drain)
 .map AUX  31
-.map DIN  4             ; SDA reads back (its own line)
-.map CIN  5             ; SCL reads back (stretch detect)
+.map DIN  5             ; SDA reads back (its own line)
+.map CIN  6             ; SCL reads back (stretch detect)
 .map AIN  31
 
 START:  SET_PINS  ., 0x0F            ; both lines released (idle high)

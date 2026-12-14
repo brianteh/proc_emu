@@ -60,6 +60,30 @@ python3 tools/fst_to_vcd.py build/waves/uart_tx.icarus.fst
 sigrok-cli -i build/waves/uart_tx.icarus.vcd -I vcd --show
 ```
 
+**Getting a VCD that sigrok will actually read.** `tools/wave.sh` captures
+FST (`build/waves/<case>.<sim>.fst`). The sigrok-cli in this dev shell (0.8.0
+unstable) refuses the file outright with `Unsupported signal type: 'parameter'`
+once it has been converted, because iverilog emits every module parameter as a
+`$var parameter`. Two steps are therefore needed, and skipping either one
+produces a "protocol bug" that is really an import failure:
+
+```bash
+# 1. a VCD without -fst: iverilog writes VCD into tb_engine.fst (the filename
+#    is fixed in tb_engine.v), so capture it directly instead of converting.
+cd verif/engine && make -B SIM=icarus FST= COCOTB_TEST_MODULES=test_engine \
+    COCOTB_TEST_FILTER=test_spi_master_matches_golden
+cp tb_engine.fst ../../build/waves/spi.icarus.vcd
+# or, from an existing FST: fst2vcd build/waves/spi.icarus.fst -o out.vcd
+
+# 2. strip the parameter declarations (no signal information is lost)
+python3 tools/vcd_strip_params.py out.vcd out.clean.vcd
+```
+
+Decoder options and channel names are below. Verified 2026-12-14 against fresh
+dumps produced this way: UART decodes `A7 53 00`; I2C decodes Start, address
+write, data `77`, repeated Start, address read, and the read byte; SPI decodes
+both directions at 8 bits per CS window.
+
 Channel names are the VCD scopes joined with `.`; a multi-bit vector appears as
 one channel per bit. In the engine bench they are `tb_engine.drv_data_lvl`,
 `tb_engine.drv_clk_lvl`, `tb_engine.drv_aux_lvl`, and `tb_engine.sync[N]` for
@@ -88,10 +112,12 @@ sigrok-cli -i build/waves/uart_rx.icarus.vcd -I vcd \
 sigrok-cli -i build/waves/spi.icarus.vcd -I vcd \
   -P spi:clk=tb_engine.drv_clk_lvl:mosi=tb_engine.drv_data_lvl:cs=tb_engine.drv_aux_lvl:miso=tb_engine.sync[3]:cpol=0:cpha=0:bitorder=msb-first:wordsize=8
 
-# I2C: decode the resolved bus levels. i2c_master.asm maps SDA to vpin 4 and
-# SCL to vpin 5 (programs/i2c_master.asm:16-20), so decode sync[4]/sync[5].
+# I2C: decode the resolved bus levels. i2c_master.asm maps SDA to vpin 5 and
+# SCL to vpin 6 (programs/i2c_master.asm), so decode sync[5]/sync[6]. vpins
+# 0..4 are ui_in reads and cannot be driven (src/pe_top.v:609-622), which is
+# why the master's own open-drain lines sit in the uio bank.
 sigrok-cli -i build/waves/i2c.icarus.vcd -I vcd \
-  -P i2c:scl=tb_engine.sync[5]:sda=tb_engine.sync[4]
+  -P i2c:scl=tb_engine.sync[6]:sda=tb_engine.sync[5]
 ```
 
 Verified against this repo's dumps on 2026-12-13 (the outputs are the cases'

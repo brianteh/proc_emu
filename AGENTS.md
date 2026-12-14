@@ -72,6 +72,22 @@ returns in seconds. Batch RTL edits; do not micro-edit and re-run.
    nothing by design — it reports pins. A green cocotb line there means "the
    simulation finished", not "the behaviour is correct". Correctness lives in
    `verif/` and in the mutant kills.
+3b. **A test loads the *assembled* image, so editing a program proves nothing
+   until `make asm`.** `verif/top/harness_top.py:load_program` reads
+   `build/<stem>.bin` and `build/<stem>.cfg.json`; it does not assemble. Edit
+   `programs/x.asm`, run a suite, and you have tested the previous bytes and
+   will read a stale verdict as evidence. `make asm` is ~1 s — run it, or use
+   `make one`/`make retest` after a `make asm`. This bit twice on this branch:
+   a one-word fix to `programs/spi_master.asm` looked like a no-op until the
+   image was rebuilt.
+3c. **A killed child process can silently revert `src/`.** The mutant scripts
+   restore `src/` from a snapshot on `EXIT/INT/TERM` (§3.1). That trap also
+   fires when an agent is interrupted mid-run, so a *restore* can undo an
+   edit made by a different process after the snapshot was taken. Nothing in
+   `git status` shows it, and `make lint` is not the culprit. After an
+   interruption or a stopped subagent, verify `src/` by content —
+   `md5sum src/*.v` compared with the value recorded before the interruption
+   — not by remembering what you wrote.
 3a. **`make synth` is generic cells, not area.** It fails loudly on a yosys
    error now, but it has no liberty mapping: the pinned-corner numbers come
    from `tools/w1_build.sh --synth` and need the PDK.

@@ -129,7 +129,8 @@ module pe_engine #(
   localparam CFG_IN_MAP     = 4'h1;   // [4:0] DIN, [9:5] CIN, [14:10] AIN
   localparam CFG_BIT_PERIOD = 4'h3;
   localparam CFG_CODEC      = 4'h4;   // [1:0] codec, [3:2] stuff, [4] msb,
-                                      // [5] dpll, [7:6] autock, [8] stretch
+                                      // [5] dpll, [7:6] autock, [8] stretch,
+                                      // [9] chain, [10] CPOL, [11] CPHA
   localparam CFG_CRC_POLY   = 4'h5;
   localparam CFG_CRC_CTRL   = 4'h6;   // [5:0] width, [6] init ones, [7] feed
   localparam CFG_ENG_CTRL   = 4'h7;   // [0] start, [1] stop, [2] clear FIFOs
@@ -254,6 +255,15 @@ module pe_engine #(
   wire        cd_autock  = |codec_cfg[7:6];
   wire        cd_stretch = codec_cfg[8];
   wire        cd_chain   = codec_cfg[9];
+  // SPI clock phasing (auto-clock only): SCK idles at CPOL; the leading
+  // edge is the first edge away from idle; CPHA selects which of the two
+  // edges of a bit carries the sample.
+  wire        cd_cpol    = codec_cfg[10];
+  wire        cd_cpha    = codec_cfg[11];
+  wire        sck_idle   = cd_cpol;
+
+  // auto-clock bit count of a shift: IMM=0 means 32
+  wire [5:0]  ac_cnt     = (f_imm == 8'd0) ? 6'd32 : f_imm[5:0];
 
   // crc config decode
   wire [5:0]  crc_w    = crc_ctrl[5:0];
@@ -404,6 +414,24 @@ module pe_engine #(
     end
   endtask
 
+  // Launch the next TX bit out of the OSR (NRZ, no codec/stuffer): the bit
+  // leaves the shift register and appears on DATA in the same cycle. DEC
+  // spends one launch credit of the auto-clock loop; the issue tick does not.
+  task osr_launch;
+    input dec;
+    begin
+      if (cd_msb) begin
+        drv_data_lvl <= osr[31];
+        osr          <= {osr[30:0], 1'b0};
+      end else begin
+        drv_data_lvl <= osr[0];
+        osr          <= {1'b0, osr[31:1]};
+      end
+      drv_data_oe <= 1'b1;
+      if (dec) tx_cnt <= tx_cnt - 6'd1;
+    end
+  endtask
+
   // MSB/LSB-aware funnel for receive bits
   task rx_funnel;
     input bit_i;
@@ -415,7 +443,10 @@ module pe_engine #(
     end
   endtask
 
-  // serial CRC update (MSB-first, non-reflected); caller applies mask
+  // serial CRC update (MSB-first, non-reflected); returns the full-width
+  // shift, so every caller ANDs with crc_mask -- at width 16 the mask is
+  // all-ones and the AND is free, but at width < 16 the LFSR must not keep
+  // state above its declared top bit (the tx append reads crc[0]).
   function [15:0] crc_step;
     input [15:0] c;
     input        b;
@@ -451,7 +482,7 @@ module pe_engine #(
         consumed_data = 1'b1;
         // feed the CRC with data bits (never with append bits)
         if (crc_en && !crc_app)
-          crc <= crc_step(crc, logical);
+          crc <= crc_step(crc, logical) & crc_mask;
         // run-length bookkeeping
         if (cd_stuff == 2'd1) begin               // USB: count 1s
           if (logical) begin
@@ -529,7 +560,7 @@ module pe_engine #(
       end else begin
         rx_funnel(decoded);
         if (crc_en)
-          crc <= crc_step(crc, decoded);
+          crc <= crc_step(crc, decoded) & crc_mask;
         consumed_data = 1'b1;
         // run-length bookkeeping
         if (cd_stuff == 2'd1) begin               // USB: count 1s
@@ -750,23 +781,23 @@ module pe_engine #(
                   // bit-start tick AT the issue posedge
                   chain_valid <= 1'b0;
                   imm_active  <= 1'b0;
-                  bit_cnt <= (f_imm == 8'd0) ? 6'd32 : f_imm[5:0];
-                  tx_cnt  <= sh_tx ? (((f_imm == 8'd0) ? 6'd32 : f_imm[5:0]) - 6'd1)
+                  bit_cnt <= ac_cnt;
+                  // CPHA=0 launches bit 0 AT the issue tick, so the loop
+                  // still owes CNT-1 launches; CPHA=1 launches all CNT of
+                  // them at the leading edges, one per bit period.
+                  tx_cnt  <= sh_tx ? (ac_cnt - (cd_cpha ? 6'd0 : 6'd1))
                                    : 6'd0;
                   second_half <= 1'b1;
                   bit_dly     <= half_per;
                   if (sh_tx) begin
-                    // NRZ drive of the first bit (no stuffer here)
-                    if (cd_msb) begin
-                      drv_data_lvl <= osr[31];
-                      osr          <= {osr[30:0], 1'b0};
-                    end else begin
-                      drv_data_lvl <= osr[0];
-                      osr          <= {1'b0, osr[31:1]};
-                    end
-                    drv_data_oe  <= 1'b1;
+                    // NRZ drive of the first bit (no stuffer here).
+                    // CPHA=1 must not touch DATA before the leading edge:
+                    // the OSR keeps pointing at bit 0 and only the output
+                    // buffer is enabled.
+                    if (!cd_cpha) osr_launch(1'b0);
+                    else          drv_data_oe <= 1'b1;
                   end
-                  drv_clk_lvl <= 1'b0;
+                  drv_clk_lvl <= sck_idle;
                   drv_clk_oe  <= 1'b1;
                   state       <= S_SHIFT;
                 end else begin
@@ -813,19 +844,26 @@ module pe_engine #(
                   // auto-clock (NRZ): first bit at issue, clock pulses
                   chain_valid <= 1'b0;
                   imm_active  <= 1'b0;
-                  if (cd_msb) begin
-                    drv_data_lvl <= f_imm[7];
-                    osr          <= {f_imm[6:0], 25'd0};
+                  if (!cd_cpha) begin
+                    if (cd_msb) begin
+                      drv_data_lvl <= f_imm[7];
+                      osr          <= {f_imm[6:0], 25'd0};
+                    end else begin
+                      drv_data_lvl <= f_imm[0];
+                      osr          <= {25'd0, f_imm[7:1]};
+                    end
                   end else begin
-                    drv_data_lvl <= f_imm[0];
-                    osr          <= {25'd0, f_imm[7:1]};
+                    // CPHA=1: the leading edge launches bit 7/0, so the
+                    // whole literal stays in the OSR, unshifted
+                    if (cd_msb) osr <= {f_imm, 24'd0};
+                    else        osr <= {24'd0, f_imm};
                   end
                   drv_data_oe  <= 1'b1;
                   bit_cnt      <= 6'd8;
-                  tx_cnt       <= 6'd7;
+                  tx_cnt       <= cd_cpha ? 6'd8 : 6'd7;
                   second_half  <= 1'b1;
                   bit_dly      <= half_per;
-                  drv_clk_lvl  <= 1'b0;
+                  drv_clk_lvl  <= sck_idle;
                   drv_clk_oe   <= 1'b1;
                   state        <= S_SHIFT;
                 end else begin
@@ -875,7 +913,7 @@ module pe_engine #(
                     pf_latch    <= 1'b1;
                     tx_drive_bit(crc[crc_w[4:0] - 5'd1]);
                     if (consumed_data)
-                      crc <= {crc[14:0], 1'b0};
+                      crc <= {crc[14:0], 1'b0} & crc_mask;
                     bit_cnt_next = consumed_data ? ({1'b0, crc_w[4:0]} - 6'd1)
                                                  : {1'b0, crc_w[4:0]};
                     bit_cnt <= bit_cnt_next;
@@ -1060,39 +1098,57 @@ module pe_engine #(
 
           S_SHIFT: begin
             if (cd_autock) begin
-              // -------- auto-clock mode (NRZ; SPI / I2C): 2a semantics
+              // -------- auto-clock mode (NRZ; SPI / I2C): two ticks per
+              // bit. second_half selects the edge: 1 = SCK leaves idle
+              // (the leading edge), 0 = SCK returns to idle (trailing).
+              // CPHA=0 samples on the leading edge and changes data on the
+              // trailing one (SPI mode 0 at CPOL=0); CPHA=1 swaps the two
+              // actions, so data changes on the leading edge and the
+              // sample lands on the trailing one. The bit grid — one
+              // BIT_PERIOD per bit, two HALF ticks — is the same either
+              // way; only the half-bit START phase moves.
               if (bit_dly != 16'd0)
                 bit_dly <= bit_dly - 16'd1;
               if (bit_dly == 16'd1) begin
-                if (!second_half) begin
-                  drv_clk_lvl <= 1'b0;
-                  if (bit_cnt == 6'd0) begin
-                    pc    <= cond_true_r ? f_target : (pc + 8'd1);
-                    state <= S_FETCH;
-                  end else begin
-                    if (sh_tx && (tx_cnt != 6'd0)) begin
-                      if (cd_msb) begin
-                        drv_data_lvl <= osr[31];
-                        osr          <= {osr[30:0], 1'b0};
-                      end else begin
-                        drv_data_lvl <= osr[0];
-                        osr          <= {1'b0, osr[31:1]};
-                      end
-                      drv_data_oe <= 1'b1;
-                      tx_cnt      <= tx_cnt - 6'd1;
-                    end
-                    second_half <= 1'b1;
+                if (second_half) begin
+                  drv_clk_lvl <= ~sck_idle;      // leading edge
+                  if (cd_cpha) begin
+                    // data changes here; the peer samples the trailing edge
+                    if (sh_tx && (tx_cnt != 6'd0))
+                      osr_launch(1'b1);
+                    bit_cnt     <= bit_cnt - 6'd1;
+                    second_half <= 1'b0;
                     bit_dly     <= half_per;
-                  end
-                end else begin
-                  drv_clk_lvl <= 1'b1;
-                  if (cd_stretch && sh_rx) begin
+                  end else if (cd_stretch && sh_rx) begin
                     state <= S_STRETCH;
                   end else begin
                     if (sh_rx)
                       rx_funnel(din_lvl);
                     bit_cnt     <= bit_cnt - 6'd1;
                     second_half <= 1'b0;
+                    bit_dly     <= half_per;
+                  end
+                end else begin
+                  drv_clk_lvl <= sck_idle;        // trailing edge
+                  if (cd_cpha) begin
+                    // sample on the trailing edge; the last data bit left
+                    // the OSR at the leading edge, so completion is here
+                    if (sh_rx)
+                      rx_funnel(din_lvl);
+                    if (bit_cnt == 6'd0) begin
+                      pc    <= cond_true_r ? f_target : (pc + 8'd1);
+                      state <= S_FETCH;
+                    end else begin
+                      second_half <= 1'b1;
+                      bit_dly     <= half_per;
+                    end
+                  end else if (bit_cnt == 6'd0) begin
+                    pc    <= cond_true_r ? f_target : (pc + 8'd1);
+                    state <= S_FETCH;
+                  end else begin
+                    if (sh_tx && (tx_cnt != 6'd0))
+                      osr_launch(1'b1);
+                    second_half <= 1'b1;
                     bit_dly     <= half_per;
                   end
                 end
@@ -1123,7 +1179,7 @@ module pe_engine #(
                     if (crc_app) begin
                       tx_drive_bit(crc[crc_w[4:0] - 5'd1]);
                       if (consumed_data)
-                        crc <= {crc[14:0], 1'b0};
+                        crc <= {crc[14:0], 1'b0} & crc_mask;
                     end else if (imm_active) begin
                       tx_drive_bit(cd_msb ? imm_sh[7] : imm_sh[0]);
                       if (consumed_data) begin
@@ -1174,7 +1230,7 @@ module pe_engine #(
                     crc_app    <= 1'b1;
                     tx_drive_bit(crc[crc_w[4:0] - 5'd1]);
                     if (consumed_data) begin
-                      crc <= {crc[14:0], 1'b0};
+                      crc <= {crc[14:0], 1'b0} & crc_mask;
                       bit_cnt <= {1'b0, crc_w[4:0]} - 6'd1;
                     end else begin
                       bit_cnt <= {1'b0, crc_w[4:0]};

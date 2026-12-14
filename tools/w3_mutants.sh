@@ -4,7 +4,12 @@
 # Planted defects must turn the relevant suite red:
 #   * engine: packet chaining disabled -> the fixed-grid TX test and the
 #     no-DPLL RX test must fail;
-#   * top: bridge route mis-decoded, MISO/IRQ swapped, HOST_RX_DATA dead.
+#   * top: bridge route mis-decoded, MISO/IRQ swapped, HOST_RX_DATA dead;
+#   * SPI phasing: CODEC_CFG[10] (CPOL) or [11] (CPHA) ignored, so the
+#     auto-clock path silently reverts to mode 0 and every non-mode-0 case
+#     of test_spi_modes plus the engine co-sim test_codec_cpol must fail.
+#     Those two mutants run BOTH suites on purpose: the peer BFM and the
+#     cycle-exact model must each independently catch a lost phasing bit.
 #
 # Same rules as w2_mutants.sh (F22): exact-string replacement verified,
 # and failures counted from results.xml <failure>/<error> children.
@@ -53,6 +58,20 @@ run_engine_usb() {
       sh -c 'rm -rf sim_build results.xml && make SIM=icarus COCOTB_TEST_MODULES=test_usb' ) \
     > "$log" 2>&1
   fail_count verif/engine/results.xml
+}
+
+run_spi_modes() {
+  local log="$LOGDIR/w3_mutant_spi_modes.log"
+  local n_top n_eng
+  ( cd verif/top && bash "$REPO/tools/with_lock.sh" verif-top \
+      sh -c 'rm -rf sim_build results.xml && make SIM=icarus COCOTB_TEST_MODULES=test_spi_modes' ) \
+    > "$log" 2>&1
+  n_top=$(fail_count verif/top/results.xml)
+  ( cd verif/engine && bash "$REPO/tools/with_lock.sh" verif-engine \
+      sh -c 'rm -rf sim_build results.xml && make SIM=icarus COCOTB_TEST_MODULES=test_codec_cpol' ) \
+    >> "$log" 2>&1
+  n_eng=$(fail_count verif/engine/results.xml)
+  echo $(( ${n_top:-99} + ${n_eng:-99} ))
 }
 
 run_top() {
@@ -137,6 +156,32 @@ mutate "HOST_RX_DATA returns zero" src/pe_top.v \
   "{24'd0, hrx_mem[hrx_rd]}" \
   "32'd0" \
   run_top
+
+# 5. CPOL ignored: SCK always idles low, so modes 2 and 3 must fail
+mutate "CPOL ignored" src/pe_engine.v \
+  "wire        cd_cpol    = codec_cfg[10];" \
+  "wire        cd_cpol    = 1'b0;" \
+  run_spi_modes
+
+# 6. CPHA ignored: sample and change land on mode-0 edges, so modes 1 and 3 fail
+mutate "CPHA ignored" src/pe_engine.v \
+  "wire        cd_cpha    = codec_cfg[11];" \
+  "wire        cd_cpha    = 1'b0;" \
+  run_spi_modes
+
+# 7. mode-0 edge hard-wired: the trailing half of S_SHIFT drives the
+#    wrong level for CPOL=1, so modes 2 and 3 must fail on the wire
+mutate "CPOL edge level hard-wired" src/pe_engine.v \
+  "drv_clk_lvl <= ~sck_idle;" \
+  "drv_clk_lvl <= sck_idle;" \
+  run_spi_modes
+
+# 8. CPHA launch compensation dropped: under CPHA=1 the first bit is
+#    launched a bit early, so the sample grid slips by one half bit
+mutate "CPHA launch compensation dropped" src/pe_engine.v \
+  "ac_cnt - (cd_cpha ? 6'd0 : 6'd1)" \
+  "ac_cnt - 6'd1" \
+  run_spi_modes
 
 echo "------------------------------------------------------------------"
 # Byte-identical to the starting tree, regardless of git state.

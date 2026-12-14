@@ -137,8 +137,8 @@ mutate "NRZI decode inverted" \
 
 # 3. CRC fed with inverted data bits
 mutate "CRC feed inverted" \
-  "crc <= crc_step(crc, logical);" \
-  "crc <= crc_step(crc, ~logical);"
+  "crc <= crc_step(crc, decoded) & crc_mask;" \
+  "crc <= crc_step(crc, ~decoded) & crc_mask;"
 
 # 4. destuffer threshold 6 -> 5 (both USB and CAN branches)
 mutate "destuffer threshold off-by-one" \

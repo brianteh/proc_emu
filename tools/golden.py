@@ -10,8 +10,11 @@ Mirrors src/pe_engine.v exactly:
   - SHIFT (auto-clock off): first bit AT issue; bit k at issue+k*BP;
     completion at issue+CNT*BP; an owed stuff bit is drained before
     completion; Manchester TX drives its second half at the mid tick
-  - SHIFT (auto-clock on): 2a half-tick machinery, mode-0 phasing, with
-    optional stretch wait on the mid sample
+  - SHIFT (auto-clock on): 2a half-tick machinery, with optional stretch
+    wait on the mid sample. Clock phasing follows CODEC_CFG[10]=CPOL /
+    [11]=CPHA: SCK idles at CPOL, the leading edge is the first edge away
+    from idle; CPHA=0 launches data on the trailing edge and samples on
+    the leading one (SPI mode 0 at CPOL=0), CPHA=1 swaps the two actions
   - NRZI decode (no transition = 1); USB/CAN destuff; DPLL re-anchors the
     sample to edge + half bit on any input edge during receive shifts
   - serial CRC (MSB-first, non-reflected), fed on data bits only;
@@ -203,6 +206,20 @@ class EngineModel:
     @property
     def cd_chain(self):
         return (self.codec >> 9) & 1
+
+    @property
+    def cd_cpol(self):
+        """SCK idle level (CODEC_CFG[10])."""
+        return (self.codec >> 10) & 1
+
+    @property
+    def cd_cpha(self):
+        """CPHA (CODEC_CFG[11]): 1 = sample on the trailing edge."""
+        return (self.codec >> 11) & 1
+
+    @property
+    def sck_idle(self):
+        return self.cd_cpol
 
     @property
     def stuff_thr(self):
@@ -552,14 +569,23 @@ class EngineModel:
                     self.chain_valid = False
                     self.imm_active = False
                     self.bit_cnt = cnt
-                    self.tx_cnt = (cnt - 1) if self._sh_tx(op) else 0
+                    # CPHA=0 launched bit 0 at the issue tick and still owes
+                    # CNT-1 launches; CPHA=1 launches all of them at the
+                    # leading edges.
+                    self.tx_cnt = (cnt - (0 if self.cd_cpha else 1)) \
+                        if self._sh_tx(op) else 0
                     self.second_half = True
                     self.bit_dly = self.half
                     if self._sh_tx(op):
-                        bit = self._tx_osr()
-                        self.drv["data"] = (bit, 1)
-                        self._tx_osr_advance()
-                    self.drv["clk"] = (0, 1)
+                        if not self.cd_cpha:
+                            bit = self._tx_osr()
+                            self.drv["data"] = (bit, 1)
+                            self._tx_osr_advance()
+                        else:
+                            # hold DATA: the leading edge launches bit 0
+                            lvl, _ = self.drv["data"]
+                            self.drv["data"] = (lvl, 1)
+                    self.drv["clk"] = (self.sck_idle, 1)
                     self.state = SHIFT
                 else:
                     self.imm_active = False
@@ -592,17 +618,24 @@ class EngineModel:
                     # auto-clock (NRZ): first bit at issue, clock pulses
                     self.chain_valid = False
                     self.imm_active = False
-                    if self.cd_msb:
-                        self.drv["data"] = ((imm >> 7) & 1, 1)
-                        self.osr = (imm & 0x7F) << 25
+                    if not self.cd_cpha:
+                        if self.cd_msb:
+                            self.drv["data"] = ((imm >> 7) & 1, 1)
+                            self.osr = (imm & 0x7F) << 25
+                        else:
+                            self.drv["data"] = (imm & 1, 1)
+                            self.osr = imm >> 1
                     else:
-                        self.drv["data"] = (imm & 1, 1)
-                        self.osr = imm >> 1
+                        # CPHA=1: the leading edge launches bit 7/0
+                        lvl, _ = self.drv["data"]
+                        self.drv["data"] = (lvl, 1)
+                        self.osr = ((imm << 24) & 0xFFFFFFFF) if self.cd_msb \
+                            else imm
                     self.bit_cnt = 8
-                    self.tx_cnt = 7
+                    self.tx_cnt = 8 if self.cd_cpha else 7
                     self.second_half = True
                     self.bit_dly = self.half
-                    self.drv["clk"] = (0, 1)
+                    self.drv["clk"] = (self.sck_idle, 1)
                     self.state = SHIFT
                     return
                 # W1 path: imm_sh sources all 8 bits; the OSR survives
@@ -797,12 +830,45 @@ class EngineModel:
             op = self._fields(self.instr)[0]
 
             if self.cd_autock:
+                # two ticks per bit: second_half selects the edge
+                # (1 = leading, away from SCK's idle level)
                 if self.bit_dly > 0:
                     self.bit_dly -= 1
                 if self.bit_dly == 0:
-                    if not self.second_half:
-                        self.drv["clk"] = (0, 1)
-                        if self.bit_cnt == 0:
+                    if self.second_half:
+                        self.drv["clk"] = (self.sck_idle ^ 1, 1)
+                        if self.cd_cpha:
+                            # data changes on the leading edge
+                            if self._sh_tx(op) and self.tx_cnt != 0:
+                                bit = self._tx_osr()
+                                self.drv["data"] = (bit, 1)
+                                self._tx_osr_advance()
+                                self.tx_cnt -= 1
+                            self.bit_cnt -= 1
+                            self.second_half = False
+                            self.bit_dly = self.half
+                        elif self.cd_stretch and self._sh_rx(op):
+                            self.state = STRETCH
+                        else:
+                            if self._sh_rx(op):
+                                self._rx_funnel((level >> self.din) & 1
+                                                if self.din < 19 else 0)
+                            self.bit_cnt -= 1
+                            self.second_half = False
+                            self.bit_dly = self.half
+                    else:
+                        self.drv["clk"] = (self.sck_idle, 1)
+                        if self.cd_cpha:
+                            # sample on the trailing edge; completion is here
+                            if self._sh_rx(op):
+                                self._rx_funnel((level >> self.din) & 1
+                                                if self.din < 19 else 0)
+                            if self.bit_cnt == 0:
+                                self._shift_complete(pins)
+                            else:
+                                self.second_half = True
+                                self.bit_dly = self.half
+                        elif self.bit_cnt == 0:
                             self._shift_complete(pins)
                         else:
                             if self._sh_tx(op) and self.tx_cnt != 0:
@@ -811,17 +877,6 @@ class EngineModel:
                                 self._tx_osr_advance()
                                 self.tx_cnt -= 1
                             self.second_half = True
-                            self.bit_dly = self.half
-                    else:
-                        self.drv["clk"] = (1, 1)
-                        if self.cd_stretch and self._sh_rx(op):
-                            self.state = STRETCH
-                        else:
-                            if self._sh_rx(op):
-                                self._rx_funnel((level >> self.din) & 1
-                                                if self.din < 19 else 0)
-                            self.bit_cnt -= 1
-                            self.second_half = False
                             self.bit_dly = self.half
                 return
 

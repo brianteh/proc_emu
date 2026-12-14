@@ -38,7 +38,7 @@ it); the assembler warns but permits it, the hardware makes it safe.
 
 | Op  | Mnemonic   | Datapath action | PC behavior |
 |-----|------------|-----------------|-------------|
-| 0x0 | NOP_DLY    | Idle; apply side-set | If COND=TIMER_EXPIRED wait IMM×BIT_PERIOD, else wait IMM cycles; then TARGET if COND else PC+1 |
+| 0x0 | NOP_DLY    | Idle; apply side-set | If COND=TIMER_EXPIRED wait IMM×BIT_PERIOD/2, else wait IMM cycles; then TARGET if COND else PC+1 |
 | 0x1 | WAIT_COND  | Stall until COND; watchdog `IMM×BIT_PERIOD/2` cycles (half-bit units, so IMM=255 at BP=8 is 1020 cycles); 0 = infinite | COND true → rebase, PC+1; timeout → TARGET (halt w/ TIMEOUT_ERR if TARGET==PC) |
 | 0x2 | SET_PINS  | Drive DATA/CLK/AUX/SEC from IMM[7:0] (values + oe) | Unconditional TARGET (write TARGET=PC+1 for sequential) |
 | 0x3 | SHIFT_OUT  | Shift CNT=IMM[4:0] (0⇒32) bits, OSR→codec→DATA; auto-pulse CLK if CODEC_CFG enables | First bit lands AT the issue cycle, bit k at issue+k·BIT_PERIOD, completion at issue+CNT·BIT_PERIOD; then TARGET if COND else PC+1 |
@@ -87,7 +87,7 @@ Week 2; LINE_SPEC was replaced by MATCH in the generalisation pass
 | 0x0F/0x10 | TX_EMPTY / TX_NOT_EMPTY | TX FIFO state |
 | 0x11/0x12 | RX_FULL / RX_NOT_FULL | RX FIFO state |
 | 0x13/0x14 | CRC_OK / STUFF_ERR | hardware flags |
-| 0x15 | TIMER_EXPIRED | `now − ts >= IMM × BIT_PERIOD` |
+| 0x15 | TIMER_EXPIRED | `now − ts >= IMM × BIT_PERIOD / 2` — half-bit units, the RTL computes `(IMM*BIT_PERIOD)>>1` (`src/pe_engine.v:245`) |
 
 ## Per-engine configuration registers
 
@@ -95,7 +95,7 @@ Week 2; LINE_SPEC was replaced by MATCH in the generalisation pass
 |--------|------|------|---------|
 | 0x1 | IN_MAP | 16 | [4:0] DIN, [9:5] CIN, [14:10] AIN input vpin ids |
 | 0x3 | BIT_PERIOD | 16 | bit period T in clock cycles |
-| 0x4 | CODEC_CFG | 16 | [1:0] line code (0 NRZ, 1 NRZI, 2 Manchester-TX); [3:2] bit-stuff (0 off, 1 USB 6×1, 2 CAN 5×); [4] MSB-first; [5] DPLL rebase; [7:6] auto-clock; [8] stretch-wait; [9] packet chain |
+| 0x4 | CODEC_CFG | 16 | [1:0] line code (0 NRZ, 1 NRZI, 2 Manchester-TX); [3:2] bit-stuff (0 off, 1 USB 6×1, 2 CAN 5×); [4] MSB-first; [5] DPLL rebase; [7:6] auto-clock; [8] stretch-wait; [9] packet chain; [10] CPOL, [11] CPHA (SPI clock phasing, auto-clock only) |
 | 0x5 | CRC_POLY | 16 | serial LFSR polynomial (width from CRC_CTRL) |
 | 0x6 | CRC_CTRL | 8 | [5:0] width (1..16), [6] init all-ones, [7] feed enable |
 | 0x7 | ENG_CTRL | 8 | [0] run, [1] halt, [2] clear FIFOs |
@@ -141,12 +141,58 @@ instruction, `IMM≠0` jumps to `TARGET`. Writing `POP_TX T, 1` with the default
 entered exactly when the FIFO is not empty. `programs/spi_slave_io.asm` is the
 first program to use this path; it uses `POP_TX IDLE_TX, 1, NEVER`.
 
-**Auto-clock (CODEC_CFG[7:6] ≠ 0), mode-0 phasing:** data changes at the
-falling edge (bit start), the peer is sampled at the rising edge (bit mid,
-+HALF). The clock idles low and returns low at the final start tick, which
-completes the shift at exactly issue+CNT·BIT_PERIOD. With stretch-wait
-(CODEC_CFG[8]) the mid tick defers its sample until the synced CIN reads
-high — a peer holding SCL low simply pauses the transaction.
+**Auto-clock (CODEC_CFG[7:6] ≠ 0), bit cells and clock phasing:** a bit
+cell is two half-bit ticks. SCLK rests at `CPOL` (CODEC_CFG[10]), leaves it
+on the leading tick (`1−CPOL`) and returns to it on the trailing one.
+`CPHA` (CODEC_CFG[11]) says which of the two ticks carries the sample: with
+CPHA=0 a bit is launched on the trailing tick and the peer is sampled on the
+leading one, so bit 0 is already driven at the issue tick; with CPHA=1 the
+launch moves to the leading tick and the sample to the trailing one, so the
+first half bit of the instruction drives nothing new and the OSR still points
+at bit 0 when the first edge arrives. The bit grid does not move either way:
+one BIT_PERIOD per bit, launch-to-sample is exactly HALF, and the shift
+completes at issue+CNT·BIT_PERIOD with SCLK back at `CPOL`.
+
+That gives the four SPI clock modes as `(CPOL, CPHA)`: 0=(0,0), 1=(0,1),
+2=(1,0), 3=(1,1). Mode 0 is both bits at their reset value, so a program
+that never writes [11:10] gets the phasing above. The two bits only move
+where the sample and the data change sit inside the cell; they are inert
+when the auto-clock is off, where the WAIT_COND edge conditions pick the
+edges instead. Three consequences are worth stating for a program:
+
+- **SCLK's idle level is the peer's, and this project's bus releases HIGH.**
+  The engine defines no idle level for a released CLK slot: it only drops
+  `drv_clk_oe` (`release_pins`, `src/pe_engine.v:412`), so an undriven SCLK
+  is whatever the board makes it. This project's convention is released =
+  HIGH (a pull-up: `verif/top/test_emu.py` defaults `EMU_EXT_IN` to `0x1f`,
+  `docs/EXTERNAL_CROSSCHECK.md` calls the idle bus "released-high"). On such
+  a bus **CPOL=1's idle level *is* the released level**, so modes 2 and 3
+  need no parking step, and it is the **CPOL=0** programs (modes 0 and 1)
+  that must park SCLK **low before CS asserts**. The engine drives SCLK to
+  CPOL at the first shift's *issue tick*, which is inside an already-active
+  CS window, so without the park the line falls from the released HIGH to
+  CPOL inside the frame and a CPOL=0 peer reads that as the trailing edge of
+  bit 0. Park with `NOP_DLY ., 2, TIMER_EXPIRED, [CLK=LOW]` before
+  `[AUX=LOW]`, or drive `[CLK=LOW, AUX=LOW]` on the CS instruction itself;
+  both CPOL=0 programs in the tree (`spi_master.asm`, `spi_master_mode1.asm`)
+  follow the rule, and modes 2/3 need no park because their CPOL is the
+  released level. A push-pull peer that releases LOW inverts the two cases:
+  then every CPOL=1 program needs the park instead.
+- **One shift is one byte; the auto-clock is not a frame engine.**
+  Consecutive `SHIFT_*` instructions are 5–6 cycles apart
+  (`S_FETCH → S_FETCH2 → S_EXEC`, `src/pe_engine.v:730-739`), so the half-bit
+  grid breaks at every instruction boundary and a multi-byte SPI transfer
+  needs one CS window per byte. Packet chaining is switched off on this path
+  (`chain_valid <= 1'b0`, `src/pe_engine.v:779`), so the successor's first
+  bit does *not* land on the completion tick. After a shift the drive stays
+  enabled at its last level, so a *later* window opens already parked and
+  only the first window after idle depends on the park program instruction.
+  That is why both suites assert the per-window edge count (16 per byte, no
+  issue-tick edge anywhere) rather than a single aggregate.
+- With stretch-wait (CODEC_CFG[8]) the CPHA=0 leading tick defers its sample
+  until the synced CIN reads high — a peer holding SCL low simply pauses the
+  transaction. The stretch hook belongs to the sampling tick, so a CPHA=1
+  shift (which samples on the trailing tick) does not stretch.
 
 **Unconditional-target rule (fixed in W2 after F13):** every instruction
 completes through "TARGET if COND true else PC+1". The assembler therefore

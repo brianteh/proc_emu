@@ -66,7 +66,7 @@ rather than an implementation detail.
 | Primitive | How it generalises |
 |---|---|
 | `BIT_PERIOD` (0x3) + half-bit delay quantisation | any bit rate, and any *sub-bit* timing (1.5 T sampling, start-bit checks) without a second timer |
-| `CODEC_CFG` (0x4) | codec (NRZ / NRZI / Manchester-TX), stuffer (USB 6-ones / CAN 5-equal), bit order, DPLL re-anchor, auto-clock, stretch-wait, packet chain |
+| `CODEC_CFG` (0x4) | codec (NRZ / NRZI / Manchester-TX), stuffer (USB 6-ones / CAN 5-equal), bit order, DPLL re-anchor, auto-clock, stretch-wait, packet chain, SPI clock phasing (`[10]` CPOL / `[11]` CPHA, auto-clock only) |
 | `WAIT_COND` + watchdog | 16 conditions (pin level/edge on all three input slots, FIFO flags, CRC_OK, STUFF_ERR, TIMER_EXPIRED); the watchdog is in half-bits, so a wait can become a timeout that branches — the basis of the `RESYNC` pattern in `spi_slave_io`/`cpu_port` |
 | `BR_BIT` | any ISR/OSR bit vs a level — bit-banging a byte without a codec |
 | `LOAD_CNT`/`DEC_JNZ` | a byte counter for payload lengths and symbol loops |

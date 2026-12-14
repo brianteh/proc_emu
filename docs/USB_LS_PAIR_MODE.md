@@ -34,11 +34,12 @@ stays the codec's state *and* the D+ pin.
 
 ### 2.1 Config bit
 
-`CODEC_CFG` uses bits [9:0]; [15:10] are free (`pe_engine.v:248-254`).
+`CODEC_CFG` uses bits [11:0] — `[9]` packet chain, `[10]` CPOL and `[11]`
+CPHA (`src/pe_engine.v:261-263`, `docs/ISA.md` CODEC_CFG); `[15:12]` are free.
 
 | Bit | Name | Meaning |
 |---|---|---|
-| 10 | `PAIR_EN` | D+/D− pair mode: the DATA slot is D+, the CLK slot is D− |
+| 12 | `PAIR_EN` | D+/D− pair mode: the DATA slot is D+, the CLK slot is D− |
 
 Nothing else moves. `src/pe_top.v` needs **no change**: the DATA and CLK slots
 are already independent drive slots with their own `OUT_MAP` entries.
@@ -124,7 +125,7 @@ suite fails:
 
 | Change | From | To |
 |---|---|---|
-| Codec | `.codec 0x15` (NRZI \| stuff=USB \| MSB) | `.codec 0x415` (`PAIR_EN` bit 10) |
+| Codec | `.codec 0x15` (NRZI \| stuff=USB \| MSB) | `.codec 0x1415` (`PAIR_EN` bit 12) |
 | Pins | `.map DATA 8`, `.map CLK 31` | `.map DATA <D+>`, `.map CLK <D−>` |
 | Idle | `SET_PINS ., 0x03` (D+ high = K) | `SET_PINS ., 0x0E` (D+ 0, D− release = **J**) |
 | EOP | none | `SET_PINS ., 0x0A` → `NOP_DLY ., 2, TIMER_EXPIRED` → `SET_PINS ., 0x0E` |

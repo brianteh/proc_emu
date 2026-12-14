@@ -109,6 +109,11 @@ register map is exercised the way a Pico would exercise it.
 | `test_top.py` | host SPI transactions, ID/status reads, loader, bridge movement, zero-host loop |
 | `test_translate.py` | protocol A → bridge → protocol B, all four sync/async combinations, rate mismatch |
 | `test_cpu_port.py` | an engine program acting as the host's byte path, full duplex |
+| `test_spi_modes.py` | SPI modes 0-3: SCK idle level, change/sample edge per (CPOL,CPHA), data-valid window, both roles |
+| `test_i2c_target.py` | an I2C target against an independent wired-AND master: address ACK/NACK sweep, SDA stability, STOP->START, empty-FIFO liveness |
+| `test_uart_parity.py` | 8E1/8O1 against a hand-written parity oracle: parity slot position and value, corruption rejected with recovery |
+| `test_codec_cpol.py` | the SPI phasing bits co-simulated cycle-by-cycle against `tools/golden.py` (engine level) |
+| `test_parity_cosim.py` | the parity programs against the cycle-exact model, including the width-1 CRC geometry and measured bit-period floors (engine level) |
 
 Top tests instantiate the real bridge, so they catch integration bugs the
 engine bench cannot: route-table mistakes, host/destination collisions, FIFO
@@ -150,6 +155,21 @@ suite to go red:
 | Bridge route 1 wrong enable | `test_translate_*` |
 | Host MISO/IRQ swapped | `test_top` register reads |
 | `HOST_RX_DATA` returns zero | `test_top` host RX path |
+| `CODEC_CFG[10]` (CPOL) ignored | `test_spi_modes` modes 2/3 **and** `test_codec_cpol` (both must bite) |
+| `CODEC_CFG[11]` (CPHA) ignored | `test_spi_modes` modes 1/3 **and** `test_codec_cpol` |
+| CPOL trailing-edge level hard-wired | `test_spi_modes` (wire edges) **and** `test_codec_cpol` |
+| CPHA launch compensation dropped | `test_spi_modes` (half-bit grid) **and** `test_codec_cpol` |
+
+Firmware mutations, which no script can plant because the defect lives in a
+program rather than in `src/` — each has one specific assertion that must fail:
+
+| Program defect | Which check must kill it |
+|---|---|
+| `uart_parity_tx` parity branch inverted | `test_uart_parity` parity slot value |
+| `uart_parity_tx` append hold removed | `test_append_needs_the_hold` (3-cycle pulse, no edge at `10*BP`) |
+| width-<16 CRC state left unmasked | `test_parity_cosim` (`crc` diverges from the model) |
+| `i2c_target` STOP watchdog `IMM=8` | `test_target_stop_then_start_after_half_a_bit` |
+| `i2c_target` `POP_TX ., 0` on an empty FIFO | `test_target_read_with_empty_tx_fifo` |
 
 Rules learned the hard way (F22) and enforced by the scripts: the mutation is
 applied by **verified exact-string replacement** (a pattern that does not occur
@@ -172,7 +192,7 @@ no data.
 | The hardened netlist behaves | GL sim, optional SDF | silicon |
 | The standard's framing | sigrok / cocotbext | invented protocols |
 | Timing closes | STA in the harden (`WNS`) | dynamic behaviour |
-| Tests are not vacuous | 8 mutants, refusals, corrupt inputs | mutants you did not think of |
+| Tests are not vacuous | 12 scripted mutants (4 in `w2`, 8 in `w3`), 5 firmware-defect checks, refusals, corrupt inputs | mutants you did not think of |
 
 Not used, deliberately: UVM, a commercial simulator, formal property checking.
 Behavioural coverage is named tests plus the wire peers; there is no code

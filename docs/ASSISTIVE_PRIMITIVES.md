@@ -16,10 +16,18 @@
 | `[7:6]` | `autock` | **Auto-clock**: `SHIFT_*` drives `CLK` itself, one pulse per bit (SPI/I2C-style masters) |
 | `[8]` | `stretch` | Receive-side clock stretching (`S_STRETCH`) |
 | `[9]` | `chain` | Hand a completed shift straight into the next instruction (packet chaining, no FETCH gap) |
+| `[10]` | `cpol` | **Clock polarity** (auto-clock only): the level `CLK` rests at, so it also picks which edge is the leading one |
+| `[11]` | `cpha` | **Clock phase** (auto-clock only): `0` = sample on the leading edge and change data on the trailing one, `1` = the reverse |
 
 `BIT_PERIOD` (register 0x3) is the full bit in clock cycles; timed delays are
-quantised in **half-bit** units, so a program can build any sub-bit timing
+quantised in **half-bit** units (`TIMER_EXPIRED` waits `(IMM × BIT_PERIOD)/2`
+cycles, so IMM=2 is one full bit), so a program can build any sub-bit timing
 without a second timer.
+
+The four SPI clock modes are `(CPOL, CPHA)` = 0=(0,0), 1=(0,1), 2=(1,0),
+3=(1,1). `docs/ISA.md` (auto-clock) has the bit-cell picture, including the
+rule that a program whose CPOL differs from the bus's released level must
+park `CLK` before it asserts CS.
 
 ## Instruction-level helpers
 

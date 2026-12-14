@@ -109,6 +109,8 @@ planning.
 | `SETUP_NIX.md` | current | Nix/NixOS: `nix develop` supplies the simulators + cocotb 2.1.0 at the pinned versions, the `make` fast loop, local chip/board emulation, the flow bootstrap, Vivado through an FHS wrapper |
 | `DIFFERENTIATION.md` | current | Prior-art sweep (13 competition repos, PIO/PRU, commercial bridges) and the claims this entry can defend |
 | `TRIAGE.md` | current | One-pass audit on a fresh machine: what was verified, which defects were found and fixed, what a clone still needs, and which documents are stale |
+| `I2C_ROLES.md` | current | The two I2C roles: the master program, the target program, the wire-level contract, the measured peer SDA-hold demand, and what neither role implements |
+| `UART_FRAMING.md` | current | Framing variants (8N1, 8N2/A82, 8E1, 8O1, 9N1) with the program and test that proves each, the measured bit-period floors, and the 60 MHz baud table |
 | `CAPABILITY_TRANSLATOR.md` | current | Emulator *and* translator from the same primitives; why translation is a byte-level differential test; verification ladder |
 | `ARCHITECTURE_PROPOSAL.md` | draft | The original v0 proposal; the fixed-function UART smoke design. Superseded, kept for history |
 

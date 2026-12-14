@@ -41,3 +41,5 @@ tt/
 
 # suite run locks (tools/with_lock.sh)
 .locks/
+# root-level asm.py -o build.<ext> artefacts (build/ is ignored, build.bin was not)
+build.*
