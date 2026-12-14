@@ -14,8 +14,9 @@ bash "$REPO/sync_wsl.sh" >/dev/null
 
 echo "=== assembling programs ==="
 mkdir -p build
-for p in uart_tx uart_tx_rdy uart_rx spi_master spi_master_paced spi_master_rdy spi_slave i2c_master usb_tx usb_rx usb_rx_chain madeup_sync5 madeup_sync5_paced madeup_sync5_tx madeup_sync5_tx_rdy madeup_sync5_gen madeup_sync5_gen_paced madeup_sync5_gen_rdy madeup_async8n2_tx madeup_async8n2_rx madeup_extclk_rx; do
-  python tools/asm.py programs/$p.asm -o build/$p
+# glob, not a hand-written list: a new .asm must not require editing this script
+for p in programs/*.asm; do
+  python3 tools/asm.py "$p" -o "build/$(basename "$p" .asm)"
 done
 
 echo "=== RTL vs golden co-simulation (icarus) ==="
@@ -31,13 +32,13 @@ if [ "${1:-}" = "--synth" ]; then
   [ -f "$LIB" ] || LIB=$(find "$CIEL_PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib" -name '*slow*.lib' | head -1)
   echo "lib: $LIB"
 
-  echo "--- variant A: engine with 64-word FLOP program store ---"
-  yosys -p "read_verilog src/pe_engine.v; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB; write_verilog -noattr build/engine_synth.v" \
+  echo "--- variant A: engine + 64x32 program store (behavioural model) ---"
+  yosys -p "read_verilog -DPE_SRAM_BEHAV src/pe_sram_64x32.v src/pe_engine.v; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB; write_verilog -noattr build/engine_synth.v" \
       > build/synth_engine.log 2>&1 || { tail -30 build/synth_engine.log; exit 1; }
   grep -E "^\s+[0-9]+ cells|Chip area|sequential elements" build/synth_engine.log
 
-  echo "--- variant B: engine core only (PROG_DEPTH=4, store cost removed) ---"
-  yosys -p "read_verilog src/pe_engine.v; chparam -set PROG_DEPTH 4 pe_engine; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB" \
+  echo "--- variant B: engine core only (program store blackboxed) ---"
+  yosys -p "read_verilog -DPE_SRAM_BEHAV src/pe_sram_64x32.v src/pe_engine.v; blackbox pe_sram_64x32; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB" \
       > build/synth_core.log 2>&1 || { tail -30 build/synth_core.log; exit 1; }
   grep -E "^\s+[0-9]+ cells|Chip area|sequential elements" build/synth_core.log
   echo SYNTH_PROBE_OK

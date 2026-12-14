@@ -120,6 +120,22 @@ Placement: four 702.83 x 74.87 um macros fit either stacked (300 um of
 height, ~79% density for the logic) or in a 2 x 2 grid (150 um of height,
 ~57% density; 2 x 702.83 = 1406 um of the 1718 um core width).
 
+## Cross-check: the synthesis probe (2026-12-13)
+
+`tools/w1_build.sh --synth` with Yosys 0.71 and the CMOS5L slow liberty
+(`sg13cmos5l_stdcell_slow_1p08V_125C.lib`) reproduces the per-engine part of
+the decision from the RTL itself:
+
+| Variant | Chip area | Sequential |
+|---|---|---|
+| Engine + 64×32 program store (behavioural flops) | 269,462.7 um² | 135,111.1 um² (50.1 %) |
+| Engine core only (store blackboxed) | 89,171.8 um² | 34,880.0 um² (39.1 %) |
+
+The store therefore costs ~180,291 um² as flops against 52,621 um² for one
+`RM_IHPSG13_2P_64x32_c2` macro — **3.4×**. Three cores plus three macros
+(3×89,171.8 + 3×52,621 = 425,378 um²) leave ~179 kum² of the 604,531 um²
+branch total for the top, host FIFOs and bridge, which is the expected shape.
+
 The blocker is the RTL/toolchain, not area: `route0..3` with source 3 =
 host, a 2-bit destination field, a 4-bit `dst_taken`/`br_en`, the `0x40`
 register base and the 3-engine pin-mux loop all assume three engines.

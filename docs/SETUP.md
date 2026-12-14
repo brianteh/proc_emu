@@ -29,6 +29,12 @@ afterwards.
 `env.sh` is the single place these are defined; source it (every script does)
 and do not duplicate the paths elsewhere.
 
+The CIEL version is pinned (`…/versions/e73adb4045731ddec21634146d536380057f6a26`):
+`CIEL_PDK_ROOT` must point at that exact directory or the synthesis probe and
+the gate-level sim will not find their liberty files. On this workspace the
+PDK (3.1 GB) is installed at that path in both Kali and Ubuntu, so the synth
+probe runs natively; otherwise it is fetched by the TT tool on first use.
+
 `sync_wsl.sh` mirrors a Windows checkout into `~/asic/protoemu` with
 `rsync --delete`. On native Linux there is no `/mnt/d`, so it exits 0 and the
 clone itself is the working copy; set `PROTOEMU_SRC` only if you keep a Windows
@@ -105,6 +111,7 @@ Decoder commands, channel names and the three clocks: `docs/EXTERNAL_CROSSCHECK.
 | `ImportError: cannot import name 'BaseClock'` | cocotb 2.x with old `cocotbext-spi`; use `>=0.6.2` or add the shim |
 | `cocotb requires Verilator 5.036 or later, but using 4.038` | distro Verilator is too old (Ubuntu 22.04 ships 4.038). Icarus suites still run; for `SIM=verilator` use OSS CAD Suite's `verilator` (5.055 here) |
 | `libgpilog.so: undefined reference to __isoc23_strtoul@GLIBC_2.38` | the makefiles picked up OSS CAD Suite's bundled cocotb instead of the venv's. Source `env.sh` (it re-prepends `$VIRTUAL_ENV/bin`) or put the venv first in `PATH` |
+| `undefined symbol: XML_SetHashSalt16Bytes` when `vvp` starts | OSS CAD Suite's wrapped `vvp` forces its own libexpat on cocotb's libpython. `env.sh` shims `iverilog`/`vvp` to the distro build; source it |
 | `fst2vcd: command not found` | `apt install gtkwave`, or use OSS CAD Suite's copy |
 | `env.sh: .../venv/bin/activate: No such file` | venv not created, or `HOME` differs from setup (sudo, container) |
 | `cd: .../asic/protoemu: No such file` | clone it there, or run `sync_wsl.sh` on Windows |

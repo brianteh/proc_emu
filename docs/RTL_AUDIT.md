@@ -90,17 +90,38 @@ built for glibc 2.38) and the Verilator link failed on Ubuntu 22.04:
 now re-prepends `$VIRTUAL_ENV/bin` after the OSS block, so `cocotb-config`
 comes from the venv while `verilator`/`iverilog` still come from OSS CAD Suite.
 
+### F68 — OSS CAD Suite's `vvp` wrapper breaks cocotb's libpython *(fixed in `env.sh`)*
+
+OSS CAD Suite's `iverilog`/`vvp` are wrappers that exec the real binaries under
+the suite's own loader and library path. Cocotb's VPI then dlopens
+`/usr/lib/…/libpython3.10.so.1.0`, which resolves libexpat from that path and
+fails: `undefined symbol: XML_SetHashSalt16Bytes`. The distro Icarus 11 works.
+`env.sh` now creates `~/tools/sim-bin/{iverilog,vvp}` symlinks to the system
+binaries and puts them ahead of the suite, so Icarus runs on the distro build
+while `verilator` and `yosys` still come from OSS CAD Suite.
+
 ## Results after the fixes (2026-12-13)
 
-| Check | Icarus 14.0 | Verilator 5.055 |
+| Check | Icarus 11.0 (distro) | Verilator 5.055 (OSS) |
 |---|---|---|
 | Engine suite | **25/25 PASS** | **25/25 PASS** |
-| Top suite (incl. 2 new wrap tests) | **24/24 PASS** | **24/24 PASS** |
+| Top suite (incl. 2 wrap tests) | **24/24 PASS** | **24/24 PASS** |
 | Mutants (w2 + w3) | **8/8 killed** | (killed via Icarus) |
 | Lint | — | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; host FIFO width warnings 0 |
 
-The synthesis probe (`tools/w1_build.sh --synth`) was not run: it needs the
-IHP liberty from `CIEL_PDK_ROOT`, and the PDK is not installed here.
+### Synthesis probe (PDK installed)
+
+`tools/w1_build.sh --synth`, Yosys 0.71 with the CMOS5L slow liberty
+(`sg13cmos5l_stdcell_slow_1p08V_125C.lib`, CIEL `e73adb40…`):
+
+| Variant | Chip area | Sequential |
+|---|---|---|
+| Engine + 64×32 program store (behavioural) | **269,462.7 µm²** | 135,111.1 µm² (50.14 %) |
+| Engine core only (store blackboxed) | **89,171.8 µm²** | 34,880.0 µm² (39.12 %) |
+
+So the store costs ≈ **180,291 µm²** as flops against **52,621 µm²** for the
+`RM_IHPSG13_2P_64x32_c2` macro — a 3.4× ratio that matches the branch's
+decision to move to SRAM (`docs/SRAM_VARIANT.md`).
 
 ### Dead logic and style (no behaviour change)
 

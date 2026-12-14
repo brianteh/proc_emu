@@ -14,9 +14,18 @@ export CIEL_PDK_ROOT="$HOME/ttsetup/pdk/ciel/ihp-sg13/versions/e73adb4045731ddec
 
 source "$HOME/ttsetup/venv/bin/activate"
 
-# OSS CAD Suite: iverilog, verilator, yosys, ...
+# OSS CAD Suite provides Verilator 5.x and Yosys. Its `vvp`/`iverilog` are
+# wrappers that force the suite's own libexpat, and cocotb's libpython then
+# fails to load on this distro (`XML_SetHashSalt16Bytes`, F68), so Icarus stays
+# the distro build through two shims while everything else comes from the suite.
 if [ -d "$HOME/tools/oss-cad-suite/bin" ]; then
-  export PATH="$HOME/tools/oss-cad-suite/bin:$PATH"
+  mkdir -p "$HOME/tools/sim-bin"
+  for t in iverilog vvp; do
+    if [ -x "/usr/bin/$t" ]; then
+      ln -sf "/usr/bin/$t" "$HOME/tools/sim-bin/$t"
+    fi
+  done
+  export PATH="$HOME/tools/sim-bin:$HOME/tools/oss-cad-suite/bin:$PATH"
 fi
 
 # ... but the venv's cocotb must win the PATH lookup: OSS CAD Suite also ships
