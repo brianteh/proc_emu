@@ -185,12 +185,16 @@ async def load_engine(sim, eng, stem, bp=None, ext_in=0, ext_uio=0, maps=None):
                    else cfg["bit_period"], ext_in=ext_in, ext_uio=ext_uio)
     await spi_xfer(sim, base + 0x4, cfg.get("codec", 0), ext_in=ext_in,
                    ext_uio=ext_uio)
-    await spi_xfer(sim, base + 0x5, cfg.get("crc_poly", 0), ext_in=ext_in,
+    await spi_xfer(sim, base + 0x5, cfg.get("crc_poly", 0) & 0xFFFF, ext_in=ext_in,
                    ext_uio=ext_uio)
     await spi_xfer(sim, base + 0x6, cfg.get("crc_ctrl", 0), ext_in=ext_in,
                    ext_uio=ext_uio)
-    await spi_xfer(sim, base + 0x8, cfg.get("crc_resid", 0), ext_in=ext_in,
+    await spi_xfer(sim, base + 0x8, cfg.get("crc_resid", 0) & 0xFFFF, ext_in=ext_in,
                    ext_uio=ext_uio)
+    await spi_xfer(sim, base + 0x0,
+                   (((cfg.get("crc_resid", 0) >> 16) & 0xFFFF) << 16)
+                   | ((cfg.get("crc_poly", 0) >> 16) & 0xFFFF),
+                   ext_in=ext_in, ext_uio=ext_uio)
     await spi_xfer(sim, base + 0xF, out_map(cfg), ext_in=ext_in,
                    ext_uio=ext_uio)
     return words, cfg

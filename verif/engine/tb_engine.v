@@ -36,7 +36,7 @@ module tb_engine ();
   reg  [31:0] prog_wdata = 32'd0;
   reg         cfg_wr = 1'b0;
   reg  [3:0]  cfg_waddr = 4'd0;
-  reg  [15:0] cfg_wdata = 16'd0;
+  reg  [31:0] cfg_wdata = 32'd0;
   reg         tx_push = 1'b0;
   reg  [7:0]  tx_byte = 8'd0;
   reg         rx_pop = 1'b0;

@@ -100,24 +100,41 @@ fails: `undefined symbol: XML_SetHashSalt16Bytes`. The distro Icarus 11 works.
 binaries and puts them ahead of the suite, so Icarus runs on the distro build
 while `verilator` and `yosys` still come from OSS CAD Suite.
 
-## Results after the fixes (2026-12-13)
+### F69 — CRC-32 widening width bugs *(fixed during primitive #2)*
+
+Widening the LFSR to 32 bits exposed two width slips that the 32-bit probe
+alone did not catch until lint and the append test were added:
+
+- `crc_idx = crc_w - 1` truncated 6 bits to 5 (`WIDTHTRUNC`); fixed with
+  5-bit arithmetic (`crc_w[4:0] - 5'd1`: width 32 maps to index 31).
+- `CRC_OP` append loaded `{1'b0, crc_w[4:0]} - 1` as the bit count: for
+  width 32 that wraps to **63**, so append would shift 64 bits. Fixed to
+  `crc_w - 6'd1` (31) and covered by `test_crc32_append_zeroes_state`
+  (part of `tools/crc32_mutants.sh`, mutant 4 killed).
+
+## Results after the fixes (2026-12-14, incl. CRC-32 primitive)
 
 | Check | Icarus 11.0 (distro) | Verilator 5.055 (OSS) |
 |---|---|---|
-| Engine suite | **25/25 PASS** | **25/25 PASS** |
-| Top suite (incl. 2 wrap tests) | **24/24 PASS** | **24/24 PASS** |
+| Engine suite | **28/28 PASS** | **28/28 PASS** |
+| Top suite | **24/24 PASS** | **24/24 PASS** |
 | Mutants (w2 + w3) | **8/8 killed** | (killed via Icarus) |
-| Lint | — | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; host FIFO width warnings 0 |
+| CRC-32 mutants (`tools/crc32_mutants.sh`) | **4/4 killed** | — |
+| Lint | — | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; host FIFO width warnings 0; no CRC width warnings |
 
 ### Synthesis probe (PDK installed)
 
 `tools/w1_build.sh --synth`, Yosys 0.71 with the CMOS5L slow liberty
-(`sg13cmos5l_stdcell_slow_1p08V_125C.lib`, CIEL `e73adb40…`):
+(`sg13cmos5l_stdcell_slow_1p08V_125C.lib`, CIEL `e73adb40…`), refreshed
+after CRC-32:
 
 | Variant | Chip area | Sequential |
 |---|---|---|
-| Engine + 64×32 program store (behavioural) | **269,462.7 µm²** | 135,111.1 µm² (50.14 %) |
-| Engine core only (store blackboxed) | **89,171.8 µm²** | 34,880.0 µm² (39.12 %) |
+| Engine + 64×32 program store (behavioural) | **289,743.0 µm²** | 137,560.6 µm² (47.48 %) |
+| Engine core only (store blackboxed) | **109,047.7 µm²** | 37,329.5 µm² (34.23 %) |
+
+(Pre-CRC-32 baseline for the delta: 269,462.7 / 89,171.8 µm²; CRC-32 costs
++19,875.9 µm² of core logic, local to the engine.)
 
 So the store costs ≈ **180,291 µm²** as flops against **52,621 µm²** for the
 `RM_IHPSG13_2P_64x32_c2` macro — a 3.4× ratio that matches the branch's
@@ -128,8 +145,8 @@ decision to move to SRAM (`docs/SRAM_VARIANT.md`).
 | Item | Where | Note |
 |---|---|---|
 | `ts` written, never read | `pe_engine.v:196,395,1033` | 16 dead flops + a write port; the timer uses `dly_cnt`, not `ts` |
-| `crc_top`, `pc_next1`, `pc_next2` | `pe_engine.v:262,277,278` | declared wires, never used; synthesis prunes them |
-| `codec_cfg[15:10]`, `crc_ctrl[15:8]` | `pe_engine.v:233,234` | free config bits (the pair-mode plan uses [10]) |
+| `pc_next1`, `pc_next2` | `pe_engine.v` | declared wires, never used; synthesis prunes them (CRC-32 now uses `crc_top`) |
+| `codec_cfg[15:10]`, `crc_ctrl[15:9]` | `pe_engine.v` | free config bits (the pair-mode plan uses [10]); `crc_ctrl[8]` is now the CRC reflect bit |
 | `prog_waddr[7:6]` | `pe_engine.v:37` | 64-word store, 8-bit port: two unused address bits |
 | `sh[7]`, `wr_sh[31:24]` | `spi_slave.v:63,64` | partial words unused |
 | `a_din` | `pe_sram_64x32.v:21` | port A is read-only by design |

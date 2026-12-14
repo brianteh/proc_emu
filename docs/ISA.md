@@ -93,13 +93,25 @@ Week 2; LINE_SPEC was replaced by MATCH in the generalisation pass
 
 | Offset | Name | Bits | Meaning |
 |--------|------|------|---------|
+| 0x0 | CRC_HI | 32 | [15:0] CRC_POLY[31:16], [31:16] CRC_RESID[31:16] (CRC-32 halves; host writes are 32-bit) |
 | 0x1 | IN_MAP | 16 | [4:0] DIN, [9:5] CIN, [14:10] AIN input vpin ids |
 | 0x3 | BIT_PERIOD | 16 | bit period T in clock cycles |
 | 0x4 | CODEC_CFG | 16 | [1:0] line code (0 NRZ, 1 NRZI, 2 Manchester-TX); [3:2] bit-stuff (0 off, 1 USB 6×1, 2 CAN 5×); [4] MSB-first; [5] DPLL rebase; [7:6] auto-clock; [8] stretch-wait; [9] packet chain |
-| 0x5 | CRC_POLY | 16 | serial LFSR polynomial (width from CRC_CTRL) |
-| 0x6 | CRC_CTRL | 8 | [5:0] width (1..16), [6] init all-ones, [7] feed enable |
+| 0x5 | CRC_POLY | 16 | serial LFSR polynomial[15:0] (width from CRC_CTRL) |
+| 0x6 | CRC_CTRL | 9 | [5:0] width (1..32; 0→1, >32 clamps), [6] init all-ones, [7] feed enable, [8] reflected mode (right-shifting LFSR, LSB-first data bit) |
 | 0x7 | ENG_CTRL | 8 | [0] run, [1] halt, [2] clear FIFOs |
-| 0x8 | CRC_RESID | 16 | the residue CRC_OP verify compares against |
+| 0x8 | CRC_RESID | 16 | residue[15:0] the CRC_OP verify compares against (masked by width) |
+
+**CRC-32 / reflected mode:** the LFSR is 32 bits wide; the high polynomial
+and residue halves are written packed in offset `0x0`. `CRC_CTRL[8]=1`
+selects the reflected (right-shifting) recurrence
+`c' = (c >> 1) ^ (poly if (c[0] ^ b) else 0)`, and `CRC_OP` append shifts the
+state out LSB-first through the codec. Reflection needs no extra bit-reversal
+hardware: the program supplies the reflected polynomial (CRC-32/ISO-HDLC:
+`0xEDB88320`, `crc_ctrl = 0x1E0`, residue `0x340BC6D9` for `"123456789"`)
+and shifts data LSB-first (`CODEC_CFG[4]=0`). Reset is all-zeros; init-ones
+is selectable; the register is masked to the configured width after every
+step.
 
 **Receive convention (F11):** both funnel modes assemble the byte at
 `isr[7:0]`; they differ only in bit order. `PUSH_RX` pushes `isr[7:0]`

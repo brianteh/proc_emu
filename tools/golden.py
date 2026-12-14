@@ -83,9 +83,9 @@ class EngineModel:
         self.match_mask = (match >> 8) & 0xFF
         self.crc_poly = crc_poly
         w = crc_ctrl & 0x3F
-        self.crc_w = 1 if w == 0 else min(w, 16)
+        self.crc_w = 1 if w == 0 else min(w, 32)
         self.crc_ctrl = (crc_ctrl & ~0x3F) | self.crc_w
-        self.crc_mask = 0xFFFF if self.crc_w >= 16 else (1 << self.crc_w) - 1
+        self.crc_mask = 0xFFFFFFFF if self.crc_w >= 32 else (1 << self.crc_w) - 1
         self.crc_resid = crc_resid
 
         self.pc = 0
@@ -205,6 +205,10 @@ class EngineModel:
         return (self.codec >> 9) & 1
 
     @property
+    def cd_reflect(self):
+        return (self.crc_ctrl >> 8) & 1
+
+    @property
     def stuff_thr(self):
         return {STUFF_USB: 6, STUFF_CAN: 5}.get(self.cd_stuff, 7)
 
@@ -220,8 +224,21 @@ class EngineModel:
 
     # ------------------------------------------------------------- bit paths
     def _crc_step(self, c, b):
+        if self.cd_reflect:
+            return ((c >> 1) ^ (self.crc_poly if ((c & 1) ^ b) else 0)) & self.crc_mask
         top = (c >> (self.crc_w - 1)) & 1
         return ((c << 1) & self.crc_mask) ^ (self.crc_poly if (top ^ b) else 0)
+
+    def _crc_out_bit(self):
+        if self.cd_reflect:
+            return self.crc & 1
+        return (self.crc >> (self.crc_w - 1)) & 1
+
+    def _crc_advance(self):
+        if self.cd_reflect:
+            self.crc = (self.crc >> 1) & self.crc_mask
+        else:
+            self.crc = (self.crc << 1) & self.crc_mask
 
     def tx_bit_path(self, logical):
         """Drive one logical bit through codec+stuffer (caller owns the
@@ -462,9 +479,9 @@ class EngineModel:
         elif op == OP_CRC_OP:
             self.imm_active = False
             self.crc_app = True
-            self.tx_bit_path((self.crc >> (self.crc_w - 1)) & 1)
+            self.tx_bit_path(self._crc_out_bit())
             if self.consumed_data:
-                self.crc = (self.crc << 1) & self.crc_mask
+                self._crc_advance()
                 self.bit_cnt = self.crc_w - 1
             else:
                 self.bit_cnt = self.crc_w
@@ -636,9 +653,9 @@ class EngineModel:
                     self.crc_app = True
                     self.imm_active = False
                     self._prefetch_chain()
-                    self.tx_bit_path((self.crc >> (self.crc_w - 1)) & 1)
+                    self.tx_bit_path(self._crc_out_bit())
                     if self.consumed_data:
-                        self.crc = (self.crc << 1) & self.crc_mask
+                        self._crc_advance()
                     self.bit_cnt = (self.crc_w - 1) if self.consumed_data \
                         else self.crc_w
                     if self.bit_cnt == 0:
@@ -841,9 +858,9 @@ class EngineModel:
                     # data tick (or an owed stuff bit)
                     if self._sh_tx(op):
                         if self.crc_app:
-                            self.tx_bit_path((self.crc >> (self.crc_w - 1)) & 1)
+                            self.tx_bit_path(self._crc_out_bit())
                             if self.consumed_data:
-                                self.crc = (self.crc << 1) & self.crc_mask
+                                self._crc_advance()
                         elif self.imm_active:
                             self.tx_bit_path((self.imm_sh >> 7) & 1
                                              if self.cd_msb

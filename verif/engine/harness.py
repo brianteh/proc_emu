@@ -134,7 +134,7 @@ def read_rtl(dut):
         # 2b state
         "sticky_stuff": _rd(dut.sticky_stuff, "sticky_stuff"),
         "sticky_crcerr": _rd(dut.sticky_crcerr, "sticky_crcerr"),
-        "crc": _rd(dut.dut.crc, "crc") & 0xFFFF,
+        "crc": _rd(dut.dut.crc, "crc") & 0xFFFFFFFF,
     }
 
 
@@ -204,10 +204,13 @@ async def load_and_start(dut, stem, model_bp):
     in_map = ((cfg["map"]["AIN"] & 0x1F) << 10) | ((cfg["map"]["CIN"] & 0x1F) << 5) \
         | (cfg["map"]["DIN"] & 0x1F)
     await cfg_write(dut, 0x1, in_map)
+    poly = cfg.get("crc_poly", 0) & 0xFFFFFFFF
+    resid = cfg.get("crc_resid", 0) & 0xFFFFFFFF
     await cfg_write(dut, 0x4, cfg.get("codec", 0))
-    await cfg_write(dut, 0x5, cfg.get("crc_poly", 0))
+    await cfg_write(dut, 0x5, poly & 0xFFFF)
     await cfg_write(dut, 0x6, cfg.get("crc_ctrl", 0))
-    await cfg_write(dut, 0x8, cfg.get("crc_resid", 0))
+    await cfg_write(dut, 0x8, resid & 0xFFFF)
+    await cfg_write(dut, 0x0, (((resid >> 16) & 0xFFFF) << 16) | ((poly >> 16) & 0xFFFF))
     await cfg_write(dut, 0x3, model_bp)
 
     model = EngineModel(
@@ -217,9 +220,9 @@ async def load_and_start(dut, stem, model_bp):
                 "AIN": cfg["map"]["AIN"]},
         prog_depth=len(words),
         codec=cfg.get("codec", 0),
-        crc_poly=cfg.get("crc_poly", 0),
+        crc_poly=poly,
         crc_ctrl=cfg.get("crc_ctrl", 0),
-        crc_resid=cfg.get("crc_resid", 0),
+        crc_resid=resid,
     )
     return words, cfg, model
 

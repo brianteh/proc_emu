@@ -199,11 +199,11 @@ def handle_directive(p: Program, text: str, lineno: int):
     elif d == ".codec":
         p.cfg["codec"] = int(parts[1], 0) & 0xFFFF
     elif d == ".crc_poly":
-        p.cfg["crc_poly"] = int(parts[1], 0) & 0xFFFF
+        p.cfg["crc_poly"] = int(parts[1], 0) & 0xFFFFFFFF
     elif d == ".crc_ctrl":
         p.cfg["crc_ctrl"] = int(parts[1], 0) & 0xFFFF
     elif d == ".crc_resid":
-        p.cfg["crc_resid"] = int(parts[1], 0) & 0xFFFF
+        p.cfg["crc_resid"] = int(parts[1], 0) & 0xFFFFFFFF
     elif d == ".chain":
         p.cfg["chain"] = 1 if int(parts[1], 0) else 0
     elif d == ".map":

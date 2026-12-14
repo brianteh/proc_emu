@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Apache-2.0
+"""
+test_crc32.py — CRC-32/ISO-HDLC in reflected mode, with binascii as the oracle.
+
+The program feeds "123456789" through the 32-bit right-shifting LFSR with
+the reflected polynomial 0xEDB88320 and verifies the state against
+crc32(msg) ^ 0xFFFFFFFF. Everything is also cycle-compared RTL vs golden by
+CoSim, so the model and the RTL must agree on all 32 CRC bits every cycle.
+"""
+
+import binascii
+
+import cocotb
+
+from harness import CoSim, WireWorld, cfg_write, engine_start, load_and_start
+
+MSG = b"123456789"
+EXPECTED_STATE = binascii.crc32(MSG) ^ 0xFFFFFFFF      # 0x340BC6D9
+REF_POLY = 0xEDB88320
+
+
+def _run_cycles(model_bp=8):
+    return len(MSG) * 8 * model_bp + 400
+
+
+@cocotb.test()
+async def test_crc32_reflected_matches_binascii(dut):
+    assert EXPECTED_STATE == 0x340BC6D9, hex(EXPECTED_STATE)
+    words, cfg, model = await load_and_start(dut, "crc32_probe", 8)
+    assert model.crc_w == 32, model.crc_w
+    assert model.cd_reflect == 1
+    assert model.crc_poly == REF_POLY, hex(model.crc_poly)
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+    await engine_start(dut, model)
+
+    sim = CoSim(dut, world, model)
+    for _ in range(_run_cycles()):
+        await sim.step()
+
+    assert model.crc_ok, f"CRC-32 verify failed; state={model.crc:#010x}"
+    assert not model.sticky_crcerr, "sticky_crcerr set on the good residue"
+    assert model.crc == EXPECTED_STATE, hex(model.crc)
+
+
+@cocotb.test()
+async def test_crc32_append_zeroes_state(dut):
+    """CRC_OP append shifts the 32-bit state out LSB-first; feeding a
+    reflected LFSR its own state must zero it. This exercises the 32-bit
+    append bit count and the reflected crc_top/crc_shift path."""
+    words, cfg, model = await load_and_start(dut, "crc32_append", 8)
+    assert model.crc_w == 32 and model.cd_reflect == 1
+    assert cfg["crc_resid"] == 0
+
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+    await engine_start(dut, model)
+
+    sim = CoSim(dut, world, model)
+    for _ in range(_run_cycles() + 32 * 8 * 8):
+        await sim.step()
+
+    assert model.crc == 0, f"append did not zero the LFSR: {model.crc:#010x}"
+    assert model.crc_ok, "CRC verify against residue 0 failed"
+    assert not model.sticky_crcerr
+    assert not model.running, "engine should have halted after GOOD"
+
+
+@cocotb.test()
+async def test_crc32_wrong_residue_reports_error(dut):
+    words, cfg, model = await load_and_start(dut, "crc32_probe", 8)
+    bad = EXPECTED_STATE ^ 0x80000000
+    # override RESID after the file loaded it: low half at 0x8, high half at
+    # 0x0 in {resid[31:16], poly[31:16]}
+    await cfg_write(dut, 0x8, bad & 0xFFFF)
+    await cfg_write(dut, 0x0,
+                    (((bad >> 16) & 0xFFFF) << 16) | ((REF_POLY >> 16) & 0xFFFF))
+    model.crc_resid = bad
+
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+    await engine_start(dut, model)
+
+    sim = CoSim(dut, world, model)
+    for _ in range(_run_cycles()):
+        await sim.step()
+
+    assert model.sticky_crcerr, "wrong residue did not set sticky_crcerr"
+    assert not model.crc_ok
+    assert not model.running, "engine should halt on a CRC error"

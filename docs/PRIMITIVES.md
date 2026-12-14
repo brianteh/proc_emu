@@ -26,18 +26,33 @@ Three tests, in order. A primitive that fails the first is a liability:
    and the re-harden are: every RTL change invalidates a 4–6 h DRT run plus
    DRC/LVS/precheck. Batch changes.
 
+   **g12 routing evidence (the current DRT run, `sram_g12`):** global routing
+   finished **with congestion** (`GRT-0115`), 38,872 nets, NDRs disabled for
+   the clock nets (`GRT-0296`), 196 antenna violations, 257 diodes inserted.
+   The design is routing-limited, not area-limited. The harden decision
+   therefore favours **local `pe_engine` logic** and rejects additions that
+   create wide global muxes (a symbol-table ROM or edge-capture RAM with host
+   read port) unless the routing picture improves.
+
 ## 2. What already generalises (and the evidence)
 
 ### CRC — a parameterised LFSR, not a constant
 
 | Parameter | Register | Range |
 |---|---|---|
-| polynomial | `CFG_CRC_POLY` 0x5 | any 16-bit poly |
-| width | `CFG_CRC_CTRL[5:0]` 0x6 | 1..16 (0 → 16, >16 clamps) |
-| init | `CFG_CRC_CTRL[6]` | 0x0000 or all-ones |
+| polynomial | `CFG_CRC_POLY` 0x5 (low) + `CFG_CRC_HI` 0x0 (high) | any 32-bit poly |
+| width | `CFG_CRC_CTRL[5:0]` 0x6 | 1..32 (0 → 1, >32 clamps) |
+| shift direction | `CFG_CRC_CTRL[8]` | 0 = left/MSB-first, 1 = reflected/right-shifting, LSB-first |
+| init | `CFG_CRC_CTRL[6]` | 0x0000 or all-ones (masked to width) |
 | feed enable | `CFG_CRC_CTRL[7]` | on/off per region |
-| check value | `CFG_CRC_RESID` 0x8 | compared masked by width |
+| check value | `CFG_CRC_RESID` 0x8 (low) + `CFG_CRC_HI` 0x0 (high) | compared masked by width |
 | operation | `CRC_OP` imm | 0 reset, 1 append, 2 verify, 3 pause/resume |
+
+Reflected mode uses the same recurrence mirrored:
+`c' = (c >> 1) ^ (poly if (c[0] ^ b) else 0)`, with `CRC_OP` append shifting
+the state out LSB-first. No bit-reversal hardware is needed: the program
+supplies the reflected polynomial and shifts data LSB-first
+(`CODEC_CFG[4]=0`), exactly as a software CRC-32 routine does.
 
 Two details that make it more general than it looks:
 
@@ -52,14 +67,23 @@ In use: `usb_tx`, `usb_rx`, `usb_rx_chain` all set `poly 0x1021`, `ctrl 0xD0`
 (width 16, init all-ones, feed on) with the residue supplied by the test —
 CRC-16/CCITT as *configuration*, not as silicon.
 
-**What is fixed is the shape, not the parameters:** 16 bits maximum, and a
-left-shifting (non-reflected) LFSR — `crc_step = {c[14:0],1'b0} ^ poly`. Init
-is limited to {0, all-ones}. That covers USB CRC5/16, CAN CRC15 and the whole
-CRC-8/16 MSB-first family; it cannot compute CRC-32 (Ethernet FCS, storage,
-PCIe) or a reflected CRC (CRC-16/ARC, iButton, most storage). Koopman's
+**What was fixed is now configurable:** the LFSR is 32 bits wide (CRC-32
+Land) and the shift direction is a control bit (`CRC_CTRL[8]`, reflected
+mode with the mirrored polynomial recurrence). That covers USB CRC5/16,
+CAN CRC15, the CRC-8/16/32 MSB-first family, and reflected CRCs including
+Ethernet FCS (CRC-32/ISO-HDLC) and CRC-16/ARC. Still fixed: init is limited
+to {0, all-ones}, the XOR-out must be folded into `CRC_RESID` (the standard
+trick), and reflection is done by supplying the reflected polynomial +
+LSB-first data rather than by hardware bit reversal. Koopman's
 *CRC Polynomial Selection for Embedded Networks* is the reference for which
-polynomials matter at each width, and the reason 16 vs 32 is a real boundary
-rather than an implementation detail.
+polynomials matter at each width.
+
+Area cost of the CRC-32 pass (measured with `synth_probe.sh`, IHP SG13CMOS5L
+slow 1.08 V 125 °C): core-only `pe_engine` 89,171.8 → 109,047.7 µm²
+(+19,875.9, sequential 34,880.0 → 37,329.5), with SRAM store 269,462.7 →
+289,743.0 µm². This is local to the engine (32-bit LFSR, two 32-bit config
+words, a reflect mux) — no new global mux, so it does not worsen the g12
+routing congestion.
 
 ### The rest of the configuration
 
@@ -84,7 +108,7 @@ new `.asm`, not new silicon. That is the design's actual generalisation claim.
 |---|---|---|
 | **`LINE_SPEC` (0xA)** | Docs: 5 symbols. RTL + golden: **2** (drive DATA low/high); values 2–15 halted the lane with `sticky_config` and released the pins | A symbol table that was never a table — and never fully implemented |
 | `stuff_thr` | 3-bit constant chosen by the stuffer mode (6 for USB, 5 for CAN) | arbitrary thresholds need RTL |
-| CRC shape | 16-bit, left shift only | no CRC-32, no reflected variants |
+| CRC shape | 16-bit, left shift only (now fixed: 32-bit + reflected mode) | no CRC-32, no reflected variants |
 | line codes | Manchester **transmit** only | no Manchester decode, no 4b5b / 8b10b / Miller |
 | pattern match | `BR_BIT` tests one bit | no masked multi-bit compare for sync words/addresses |
 | capture | per-lane `now`, watchdogs | no timestamped edge history, so no inference from an unknown bus |
@@ -130,10 +154,17 @@ program filter on what it *sent* as easily as on what it received.
 | # | Primitive | RTL cost | Unlocks | Test |
 |---|---|---|---|---|
 | 1 | **`MATCH`** | done: 16 config flops + 8-bit XOR-OR tree | sync words, magic bytes, address filters, frame-boundary search | `test_match.py` (done) |
-| 2 | **CRC-32 + reflect bit** | 32-bit LFSR, shift-direction bit, input/output bit reversal | Ethernet FCS, storage, industrial CRCs | golden Ethernet-FCS vectors + a CRC-32 made-up protocol |
-| 3 | **Symbol table** (`SYM <idx>`) | ~16 × 4 slots × (level, half-bits) ≈ 600 bits of ROM, or read from the program store | Manchester/Miller/PPM/PWM as data | DALI-like Manchester + one 1-of-4 PPM |
-| 4 | **Edge capture ring** | small RAM (e.g. 64 × {cycle, levels}) + host read port | protocol inference from an unknown bus | capture a deliberately odd waveform and classify on the host |
-| 5 | Small helpers | trivial | `stuff_thr` register, COBS/SLIP escape, pulse-width opcode, bit-reverse | one test each |
+| 2 | **CRC-32 + reflect bit** | done: 32-bit LFSR, reflect shift-direction mux, 32-bit poly/resid (high halves packed at +0x0), +19,876 µm² core, local only | Ethernet FCS, storage, industrial CRCs | `test_crc32.py` (done: binascii oracle 0x340BC6D9, append-zeroes-state, wrong-residue sticky flag; 4/4 mutants killed) |
+| 3 | **Symbol table** (`SYM <idx>`, deferred) | ~16 × 4 slots × (level, half-bits) ≈ 600 bits of ROM, or read from the program store; wide mux/ROM routing on an already congested g12 | Manchester/Miller/PPM/PWM as data (Manchester-TX already exists) | DALI-like Manchester + one 1-of-4 PPM |
+| 4 | **Edge capture ring** deferred | small RAM (e.g. 64 × {cycle, levels}) + host read port; a second RAM + wide host mux worsens the g12 congestion/antenna picture | protocol inference from an unknown bus | capture a deliberately odd waveform and classify on the host |
+| 5 | Small helpers | trivial, local registers | `stuff_thr` register, COBS/SLIP escape, pulse-width opcode, bit-reverse | one test each |
+
+**Tile-fit decision (8×4, from g12):** item #2 is implemented now because its
+whole cost is local to `pe_engine` and adds no global mux; #3 and #4 are
+deferred until the routing congestion reported by `sram_g12` (GRT-0115, NDRs
+disabled, 196 antennas) is resolved — both would add exactly the kind of wide
+mux/RAM read port that congestion punishes. Item #5 is local and small, so it
+comes next and is the candidate for the next harden.
 
 Not worth adding: more protocol-specific opcodes (the `LINE_SPEC` lesson),
 parallel/nibble ports (the engine is a 1-bit sequencer and the pin budget is
@@ -146,8 +177,9 @@ Area is cheap here — the five items above together are a few kµm² against a
 of 4–6 h, and any RTL edit restarts it, followed by fill, DRC, LVS, precheck
 and STA. Two consequences:
 
-- **Batch the RTL changes.** Add `MATCH` + CRC-32 + the symbol table in one
-  edit of `pe_engine.v` before the next harden, not three.
+- **Batch the RTL changes.** Add `MATCH` + CRC-32 + the local small helpers
+  in one edit of `pe_engine.v` before the next harden; defer the global-mux
+  items (#3/#4) given the g12 congestion.
 - **Keep the golden model in lockstep.** Every opcode or config field must
   land in `tools/golden.py` in the same commit, or the cycle-exact co-sim
   (the project's strongest evidence) silently stops covering the new silicon.
@@ -158,7 +190,7 @@ and STA. Two consequences:
 |---|---|
 | `LINE_SPEC` retired, `MATCH` implemented and tested | **done** (`ISA.md`, `pe_engine.v`, `pe_top.v`, `golden.py`, `test_match.py`) |
 | `docs/ISA.md` no longer claims unimplemented symbols | **done** |
-| CRC-32 / reflect | proposed, not implemented |
-| Symbol table | proposed, not implemented |
-| Edge capture | proposed, not implemented |
-| `stuff_thr` register, COBS, pulse-width | proposed, not implemented |
+| CRC-32 / reflect | **done** (`pe_engine.v`, `pe_top.v` +0x0 packed highs/readback, `golden.py`, `asm.py` 32-bit, `test_crc32.py` 3 tests, `crc32_mutants.sh` 4/4 killed; engine 28/28 both sims, top 24/24 both sims, lint clean, area +19,876 µm² core) |
+| Symbol table | **deferred** (g12 congestion: wide ROM/mux) |
+| Edge capture | **deferred** (g12 congestion: RAM + host read port) |
+| `stuff_thr` register, COBS, pulse-width | next — local, small; evaluate redundancy with existing stuffer/codec |

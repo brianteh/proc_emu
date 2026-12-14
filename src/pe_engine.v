@@ -39,7 +39,7 @@ module pe_engine #(
 
     input  wire           cfg_wr,
     input  wire [3:0]     cfg_waddr,
-    input  wire [15:0]    cfg_wdata,
+    input  wire [31:0]    cfg_wdata,
 
     input  wire [18:0]    vpin_in,
     input  wire [18:0]    vpin_rise,
@@ -130,10 +130,12 @@ module pe_engine #(
   localparam CFG_BIT_PERIOD = 4'h3;
   localparam CFG_CODEC      = 4'h4;   // [1:0] codec, [3:2] stuff, [4] msb,
                                       // [5] dpll, [7:6] autock, [8] stretch
-  localparam CFG_CRC_POLY   = 4'h5;
-  localparam CFG_CRC_CTRL   = 4'h6;   // [5:0] width, [6] init ones, [7] feed
+  localparam CFG_CRC_POLY   = 4'h5;   // poly[15:0]
+  localparam CFG_CRC_CTRL   = 4'h6;   // [5:0] width, [6] init ones, [7] feed,
+                                      // [8] reflected (right-shifting) mode
   localparam CFG_ENG_CTRL   = 4'h7;   // [0] start, [1] stop, [2] clear FIFOs
-  localparam CFG_CRC_RESID  = 4'h8;
+  localparam CFG_CRC_RESID  = 4'h8;   // resid[15:0]
+  localparam CFG_CRC_HI     = 4'h0;   // [15:0] poly[31:16], [31:16] resid[31:16]
   localparam CFG_MATCH      = 4'h2;   // [15:8] mask, [7:0] pattern
 
 
@@ -223,7 +225,7 @@ module pe_engine #(
   reg        rx_prev_dec;   // last decoded bit (CAN run bookkeeping)
   reg        tx_stuff_pend;  // stuff bit owed by the TX stream
   reg        man_bit;        // Manchester: current bit (second half)
-  reg [15:0] crc;            // LFSR state
+  reg [31:0] crc;            // LFSR state (width from CRC_CTRL[5:0], up to 32)
   reg        crc_app;        // CRC append in progress
   reg        crc_ok_q;       // last CRC_OP verify result
 
@@ -231,7 +233,8 @@ module pe_engine #(
   reg [4:0]  din_map, cin_map, ain_map;
   reg [15:0] bit_period;
   reg [15:0] codec_cfg;
-  reg [15:0] crc_poly, crc_ctrl, crc_resid;
+  reg [31:0] crc_poly, crc_resid;
+  reg [15:0] crc_ctrl;
   reg [7:0]  match_pat, match_mask;   // MATCH: masked 8-bit compare
 
   // decoded instruction fields
@@ -255,11 +258,19 @@ module pe_engine #(
   wire        cd_stretch = codec_cfg[8];
   wire        cd_chain   = codec_cfg[9];
 
-  // crc config decode
-  wire [5:0]  crc_w    = crc_ctrl[5:0];
-  wire        crc_en   = crc_ctrl[7];
-  wire [15:0] crc_mask = (crc_w >= 6'd16) ? 16'hFFFF : ((16'd1 << crc_w) - 16'd1);
-  wire        crc_top  = crc[crc_w[4:0] - 5'd1];
+  // crc config decode. CRC_CTRL[8] selects the reflected (right-shifting)
+  // LFSR used by CRC-32/ISO-HDLC; the program supplies the reflected
+  // polynomial and shifts data LSB-first.
+  wire [5:0]  crc_w      = crc_ctrl[5:0];
+  wire        crc_en     = crc_ctrl[7];
+  wire        crc_reflect = crc_ctrl[8];
+  wire [31:0] crc_mask   = (crc_w >= 6'd32) ? 32'hFFFFFFFF
+                                            : ((32'd1 << crc_w) - 32'd1);
+  // 1..32 -> 0..31; 5-bit wrap maps width 32 (crc_w[4:0] == 0) to 31
+  wire [4:0]  crc_idx    = crc_w[4:0] - 5'd1;
+  wire        crc_top    = crc_reflect ? crc[0] : crc[crc_idx];
+  wire [31:0] crc_shift  = crc_reflect ? {1'b0, crc[31:1]}
+                                       : {crc[30:0], 1'b0};
 
   // stuffer thresholds
   wire [2:0]  stuff_thr = (cd_stuff == 2'd1) ? 3'd6   // USB: after six 1s
@@ -415,13 +426,19 @@ module pe_engine #(
     end
   endtask
 
-  // serial CRC update (MSB-first, non-reflected); caller applies mask
-  function [15:0] crc_step;
-    input [15:0] c;
+  // serial CRC update, 1..32 bits wide. Non-reflected is MSB-first with a
+  // left shift; reflected is LSB-first with a right shift and the reflected
+  // polynomial (CRC-32/ISO-HDLC). Masked to the configured width so the
+  // register matches the golden model at every width.
+  function [31:0] crc_step;
+    input [31:0] c;
     input        b;
     begin
-      crc_step = {c[14:0], 1'b0} ^ ((c[crc_w[4:0] - 5'd1] ^ b) ? crc_poly
-                                                              : 16'd0);
+      if (crc_reflect)
+        crc_step = ((c >> 1) ^ ((c[0] ^ b) ? crc_poly : 32'd0)) & crc_mask;
+      else
+        crc_step = ((c << 1) ^ ((c[crc_idx] ^ b) ? crc_poly : 32'd0))
+                   & crc_mask;
     end
   endfunction
 
@@ -592,7 +609,7 @@ module pe_engine #(
       rx_prev_dec    <= 1'b0;
       tx_stuff_pend  <= 1'b0;
       man_bit        <= 1'b0;
-      crc            <= 16'd0;
+      crc            <= 32'd0;
       crc_app        <= 1'b0;
       crc_ok_q       <= 1'b0;
       din_map        <= 5'd31;
@@ -600,9 +617,9 @@ module pe_engine #(
       ain_map        <= 5'd31;
       bit_period     <= 16'd0;
       codec_cfg      <= 16'd0;
-      crc_poly       <= 16'd0;
+      crc_poly       <= 32'd0;
       crc_ctrl       <= 16'd0;
-      crc_resid      <= 16'd0;
+      crc_resid      <= 32'd0;
       match_pat      <= 8'd0;
       match_mask     <= 8'hFF;   // definite compare until configured
       drv_data_lvl   <= 1'b0; drv_data_oe <= 1'b0;
@@ -633,8 +650,8 @@ module pe_engine #(
             cin_map <= cfg_wdata[9:5];
             ain_map <= cfg_wdata[14:10];
           end
-          CFG_BIT_PERIOD: bit_period <= cfg_wdata;
-          CFG_CODEC:      codec_cfg  <= cfg_wdata;
+          CFG_BIT_PERIOD: bit_period <= cfg_wdata[15:0];
+          CFG_CODEC:      codec_cfg  <= cfg_wdata[15:0];
           CFG_MATCH: begin
             // {mask[15:8], pattern[7:0]}: an 8-bit masked compare.  A mask bit
             // of 1 means "this bit must match"; 0 means don't care.  Reset
@@ -643,13 +660,17 @@ module pe_engine #(
             match_pat  <= cfg_wdata[7:0];
             match_mask <= cfg_wdata[15:8];
           end
-          CFG_CRC_POLY:   crc_poly   <= cfg_wdata;
-          CFG_CRC_CTRL:   crc_ctrl   <= (cfg_wdata[5:0] == 6'd0)
+          CFG_CRC_CTRL:    crc_ctrl <= (cfg_wdata[5:0] == 6'd0)
                                         ? {cfg_wdata[15:6], 6'd1}
-                                        : ((cfg_wdata[5:0] > 6'd16)
-                                           ? {cfg_wdata[15:6], 6'd16}
-                                           : cfg_wdata);
-          CFG_CRC_RESID:  crc_resid  <= cfg_wdata;
+                                        : ((cfg_wdata[5:0] > 6'd32)
+                                           ? {cfg_wdata[15:6], 6'd32}
+                                           : cfg_wdata[15:0]);
+          CFG_CRC_POLY:    crc_poly[15:0]  <= cfg_wdata[15:0];
+          CFG_CRC_RESID:   crc_resid[15:0] <= cfg_wdata[15:0];
+          CFG_CRC_HI: begin
+            crc_poly[31:16]  <= cfg_wdata[15:0];
+            crc_resid[31:16] <= cfg_wdata[31:16];
+          end
           CFG_ENG_CTRL: begin
             if (cfg_wdata[0]) begin
               running_q <= 1'b1;
@@ -861,23 +882,24 @@ module pe_engine #(
                 case (f_imm[1:0])
                   2'b00: begin
                     // reset the LFSR
-                    crc <= crc_ctrl[6] ? crc_mask : 16'd0;
+                    crc <= crc_ctrl[6] ? crc_mask : 32'd0;
                     pc  <= cond_true_r ? f_target : (pc + 8'd1);
                     state <= S_FETCH;
                   end
                   2'b01: begin
-                    // append: shift the LFSR MSB-first through the codec
-                    // and stuffer over width bit periods
+                    // append: shift the LFSR out through the codec and
+                    // stuffer over width bit periods (MSB-first, or LSB-first
+                    // in reflected mode via crc_top/crc_shift)
                     crc_app <= 1'b1;
                     imm_active <= 1'b0;
                     chain_instr <= next_instr;
                     chain_valid <= cd_chain && chain_ok(next_instr);
                     pf_latch    <= 1'b1;
-                    tx_drive_bit(crc[crc_w[4:0] - 5'd1]);
+                    tx_drive_bit(crc_top);
                     if (consumed_data)
-                      crc <= {crc[14:0], 1'b0};
-                    bit_cnt_next = consumed_data ? ({1'b0, crc_w[4:0]} - 6'd1)
-                                                 : {1'b0, crc_w[4:0]};
+                      crc <= crc_shift & crc_mask;
+                    bit_cnt_next = consumed_data ? (crc_w - 6'd1)
+                                                 : crc_w;
                     bit_cnt <= bit_cnt_next;
                     if (bit_cnt_next == 6'd0) begin
                       crc_app <= 1'b0;
@@ -1121,9 +1143,9 @@ module pe_engine #(
                   // and owns the advance; the task owns pend/codec/feed
                   if (sh_tx) begin
                     if (crc_app) begin
-                      tx_drive_bit(crc[crc_w[4:0] - 5'd1]);
+                      tx_drive_bit(crc_top);
                       if (consumed_data)
-                        crc <= {crc[14:0], 1'b0};
+                        crc <= crc_shift & crc_mask;
                     end else if (imm_active) begin
                       tx_drive_bit(cd_msb ? imm_sh[7] : imm_sh[0]);
                       if (consumed_data) begin
@@ -1172,9 +1194,9 @@ module pe_engine #(
                   end else if (ci_op == OP_CRC_OP) begin
                     imm_active <= 1'b0;
                     crc_app    <= 1'b1;
-                    tx_drive_bit(crc[crc_w[4:0] - 5'd1]);
+                    tx_drive_bit(crc_top);
                     if (consumed_data) begin
-                      crc <= {crc[14:0], 1'b0};
+                      crc <= crc_shift & crc_mask;
                       bit_cnt <= {1'b0, crc_w[4:0]} - 6'd1;
                     end else begin
                       bit_cnt <= {1'b0, crc_w[4:0]};
