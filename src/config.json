@@ -16,10 +16,10 @@
   "RIGHT_MARGIN_MULT": 6,
   "FP_SIZING": "absolute",
   "GRT_ALLOW_CONGESTION": 1,
-  "GRT_ADJUSTMENT": 0.5,
+  "GRT_ADJUSTMENT": 0.3,
   "GRT_LAYER_ADJUSTMENTS": [0, 0, 0, 0, 0],
   "GRT_MACRO_EXTENSION": 0,
-  "//grt": "D4+D3 were tried on 2026-12-14 and reverted: the Metal4 capacity reduction plus a one-GCell macro halo cut Metal4 demand 34 % but raised GRT congestion 65.4 -> 70.0 % and left DRT at 23,738 violations in iteration 2 (baseline: 5,507). See docs/DRT_CONVERGENCE.md sections 7-8 before reusing either knob.",
+  "//grt": "D4+D3 were tried on 2026-12-14 and reverted: the Metal4 capacity reduction plus a one-GCell macro halo cut Metal4 demand 34 % but raised GRT congestion 65.4 -> 70.0 % and left DRT at 23,738 violations in iteration 2 (baseline: 5,507). See docs/DRT_CONVERGENCE.md sections 7-8 before reusing either knob. GRT_ADJUSTMENT 0.5 was tried in sram_g10 on 2026-12-14 and reverted to 0.3: the reported Resource scales with (1 - adjustment), so raw capacity was unchanged (814,417 -> 816,524 after removing nine obstruction blockages, +0.26 %) but adjusted capacity fell 28.6 % and reported usage rose 67.88 -> 93.75 % (M3 116.53 % with 40,405 overflow). sram_g10 was halted before DRT.",
   "IO_PIN_H_LENGTH": 2,
   "IO_PIN_V_LENGTH": 2,
   "PDN_VPITCH": 50.0,
@@ -63,15 +63,15 @@
         },
         "u_top.u_e1.u_store.u_macro": {
           "location": [
-            20.16,
-            180.0
+            1000.32,
+            20.16
           ],
           "orientation": "FS"
         },
         "u_top.u_e2.u_store.u_macro": {
           "location": [
             20.16,
-            339.84
+            300.0
           ],
           "orientation": "FS"
         }
@@ -89,7 +89,7 @@
   "PDN_CFG": "dir::pdn_cfg.tcl",
   "EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER": true,
   "EXTEND_STRIPES_TRACK_CLEARANCE": 0,
-  "//floorplan": "2026-12-14, option A of docs/IHP_SRAM_INTEGRATION.md: the same column set (x=20.16, so one set of Metal4 stripes feeds all three macros) but 84.97 um channels instead of 15.37 (y = 20.16, 180.00, 339.84, all origin on the 0.48 um grid). Each macro is FS, so its 150-pin face is at y+74.87 and looks into a channel. NEXT EXPERIMENT (2026-12-14, run sram_g10 after sram_g9): FP_MACRO_VERTICAL_HALO 43 -> 85, GRT_ADJUSTMENT 0.5, and ROUTING_OBSTRUCTIONS removed (set to null). sram_g9 measured macro 2 -- the only pin face whose corridor was 43 um and then opened into the cell strip -- at 58 % of all violations (2,769 of 4,769 at pass 22) against 581 for macro 1 and 232 for macro 0, both of which open into 85 um empty channels, so a halo of 85 gives macro 2 the same corridor and still leaves 207 um of cells above the band (356 kum2, plus 702 kum2 right of it, against 423 kum2 of cells). ROUTING_OBSTRUCTIONS went because measurement showed them inert as routing blockages -- GRT's Metal4 resource did not move when 152 kum2 were blocked -- while TritonRoute filed them as DRC objects: 998 of macro 2's 2,697 records at pass 28 named 'obstruction', always exactly three times (Metal2+Metal3+Metal4 at the same site), 28.8 % of the whole report, and zero outside the macros. EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER stays true: the macro's own M4 pins are 50 % of that layer regardless, so stripe density was aimed at the wrong object and would only cost IR margin.",
+  "//floorplan": "2026-12-14, sram_g11: option B of docs/IHP_SRAM_INTEGRATION.md -- 2 + 1, every pin face looking into open cell area. e0 (20.16, 20.16), e1 (1000.32, 20.16), e2 (20.16, 300.00), all FS (pins up), all on the 0.48 um grid. Bottom macro bodies are 277.33 um apart (e0 ends x=722.99, e1 starts 1000.32); e0's face (95.03) looks into 204.97 um below e2; e1's face looks into 612 um; e2's face (374.87) looks into 332 um to the die top. FP_MACRO_VERTICAL_HALO 85, ROUTING_OBSTRUCTIONS null. Replaces the 2 + 1 probe sram_full2 (2026-12-13), which had e1 at x=740.16 (17 um gap) and e2 at y=600 (its face only 36 um from the die edge), halo 10, adjustment 0.3, and died at iteration 0 with 57,203 initial-route violations; it never produced a pass-1 report. EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER stays true: the macro's own M4 pins are 50 % of that layer regardless, so stripe density was aimed at the wrong object and would only cost IR margin. GRT_ADJUSTMENT is 0.3 (not the 0.5 used in sram_g10, which was halted at GRT: reported usage 93.75 %, M3 116.53 % with 40,405 overflow).",
   "FP_MACRO_VERTICAL_HALO": 85,
   "ROUTING_OBSTRUCTIONS": null,
   "ERROR_ON_PDN_VIOLATIONS": 0,
