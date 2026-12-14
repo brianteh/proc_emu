@@ -161,14 +161,40 @@ program filter on what it *sent* as easily as on what it received.
 | 4 | **Edge capture ring** **done** (SRAM reuse) | no new RAM: engine 2's existing 64×32 two-port store is a 64 × {cycle[15:0], vpin_sync[15:0]} ring; engine halted while armed; ~78 control flops, +4,638.4 µm² core, one host read mux. Capture consumes **0 pins** — it passively taps vpins 0–15 (all 13 input-capable engine pins + 3 output-only); engines 0/1 keep all 19 vpins selectable | protocol inference from an unknown bus | `test_capture.py` 5/5 both sims, `capture_mutants.sh` 5/5 killed (`docs/EDGE_CAPTURE.md` §11) |
 | 5 | Small helpers | local | **`stuff_thr`** done: 4-bit field in `CODEC_CFG[13:10]` (0 = legacy 6/5), +2 rle flops, +360 µm² core. **Bit-reverse dropped:** reversing a byte then shifting LSB-first equals shifting the original MSB-first, and the same holds for the RX funnel + `PUSH_RX`; `CODEC_CFG[4]` already selects that bit order, so a separate reverse primitive would be the less capable duplicate. Remaining: COBS/SLIP escape (byte-level, can be built from `MATCH` + FIFO + branches), pulse-width (needs an opcode; all 16 are occupied) | `stuff_thr`: CAN-FD-style threshold, custom rates, legacy default preserved | `test_stuff_thr.py` done: 5 tests, independent USB/CAN stuffer oracles, TX/RX, default fallback; 5/5 mutants killed |
 
-**Tile-fit decision (8×4, from g12):** item #2 and #4 are implemented because
-their cost is local to `pe_engine`/one engine and adds no global mux; #4 in
-particular reuses engine 2's already placed/DRC-clean 64×32 macro rather than
-adding a second RAM or 512 flops (`docs/EDGE_CAPTURE.md` §11); it still needs
-the engine halted, so it is a host-mediated mode, not live capture. Item #3
-(symbol table) remains deferred until the routing congestion reported by
-`sram_g12` (GRT-0115, NDRs disabled, 196 antennas) is resolved. Item #5 is
-local and small and is the candidate for the next harden.
+**Tile-fit decision (8×4, from g12):** items #2 and #4 are implemented because
+their cost is local to `pe_engine`/one engine and adds no global mux; #4
+reuses engine 2's already placed/DRC-clean 64×32 macro rather than adding a
+second RAM or 512 flops (`docs/EDGE_CAPTURE.md` §11). #3 is rejected for this
+revision, and #5's remaining items are rejected/dropped below. The g12 DRT is
+still converging in its late iterations, so the conservative decision stands.
+
+**Final decisions for the remaining helpers (2026-12-15):**
+
+- **#3 symbol table — rejected for this RTL revision.** Two independent
+  blockers: (a) g12 is routing-limited (GRT-0115 congestion; DRT still
+  fluctuating at 736–1003 violations in its late iterations), and a
+  symbol ROM/mux is exactly the wide global structure that hurts; (b) all 16
+  opcodes are occupied, so `SYM <idx>` would require removing or overloading
+  a functional opcode — not a redundancy removal. If routing closes and an
+  opcode is freed, it would supersede the fixed Manchester-TX codec; until
+  then no RTL.
+- **COBS/SLIP — no hardware primitive.** Byte-level escaping is expressible
+  with `MATCH`/`BR_BIT` + the FIFO and branch instructions, but it is
+  instruction-heavy and there is no free opcode. No RTL was added, so there is
+  no lint/area delta to report; revisit only as a codec/stuffer mode if the
+  opcode/mode budget changes.
+- **Pulse-width — rejected.** Measuring a width needs a result destination and
+  an opcode; all 16 are used and none is made redundant by the new primitives.
+- **Bit-reverse — dropped** as redundant with `CODEC_CFG[4]` (see the table
+  above).
+
+Opcode budget evidence (`programs/*.asm` usage): NOP_DLY 64, WAIT_COND 12,
+SET_PINS 17, SHIFT_OUT 23, SHIFT_IN 63, SHIFT_IO 5, SHIFT_IMM 31, POP_TX 9,
+PUSH_RX 18, CRC_OP 11, MATCH 1, LOAD_CNT 0, DEC_JNZ 0, BR_BIT 3, FLAG_SYNC 0,
+HALT_IRQ 8 — every opcode is assigned; the three currently unused by programs
+(LOAD_CNT/DEC_JNZ/FLAG_SYNC) are functional primitives with golden-model
+implementations, not duplicates of a new one, so they are not candidates for a
+"less capable" removal without a separate decision to drop them.
 
 **Redundancy note:** if #3 (symbol table) is later implemented, the fixed
 Manchester-TX codec (`CODEC_CFG[1:0]=2`) becomes the less capable primitive —
@@ -189,8 +215,8 @@ of 4–6 h, and any RTL edit restarts it, followed by fill, DRC, LVS, precheck
 and STA. Two consequences:
 
 - **Batch the RTL changes.** Add `MATCH` + CRC-32 + the local small helpers
-  in one edit of `pe_engine.v` before the next harden; defer the global-mux
-  items (#3/#4) given the g12 congestion.
+  in one edit of `pe_engine.v` before the next harden; #3 is rejected and #4
+  reuses an existing macro, so no new global-mux item is queued.
 - **Keep the golden model in lockstep.** Every opcode or config field must
   land in `tools/golden.py` in the same commit, or the cycle-exact co-sim
   (the project's strongest evidence) silently stops covering the new silicon.
@@ -202,7 +228,7 @@ and STA. Two consequences:
 | `LINE_SPEC` retired, `MATCH` implemented and tested | **done** (`ISA.md`, `pe_engine.v`, `pe_top.v`, `golden.py`, `test_match.py`) |
 | `docs/ISA.md` no longer claims unimplemented symbols | **done** |
 | CRC-32 / reflect | **done** (`pe_engine.v`, `pe_top.v` +0x0 packed highs/readback + `test_top.py::test_crc_hi_config_roundtrip`, `golden.py`, `asm.py` 32-bit, `test_crc32.py` 4 tests incl. chained append, `crc32_mutants.sh` 5/5 killed; lint clean, area +19,876 µm² core) |
-| Symbol table | **deferred** (g12 congestion: wide ROM/mux) |
+| Symbol table | **rejected for this revision** — g12 routing-limited (wide ROM/mux) and no free opcode (all 0x0..0xF assigned); revisit only if routing closes and an opcode is freed |
 | Edge capture | **done** — engine 2's existing 64×32 program SRAM is a 64-record ring in `CAPTURE=1` mode; global `0x0F` control/status, engine-2 `+0x0E` read, start guard; `test_capture.py` 5/5 both sims, `capture_mutants.sh` 5/5 killed, +4,638.4 µm² core (`docs/EDGE_CAPTURE.md` §11) |
-| programmable `stuff_thr` register (`CODEC_CFG[13:10]`) | **done** (`pe_engine.v`, `golden.py`, `test_stuff_thr.py` 5 tests, `stuff_thr_mutants.sh` 5/5 killed; engine 34/34 both sims, top 25/25 both sims, lint clean, +360.0 µm² core) |
-| COBS/SLIP escape, pulse-width, bit-reverse | **bit-reverse dropped** — redundant with `CODEC_CFG[4]`: reverse-then-LSB-shift equals the original MSB-first shift, and the RX funnel + `PUSH_RX` has the same identity, so the existing bit-order control is the more capable primitive. COBS/SLIP not implemented (byte-level, composable from `MATCH` + FIFO + loops); pulse-width not implemented (needs an opcode and all 0x0..0xF are occupied; revisit only with a redundancy swap) |
+| programmable `stuff_thr` register (`CODEC_CFG[13:10]`) | **done** (`pe_engine.v`, `golden.py`, `test_stuff_thr.py` 5 tests, `stuff_thr_mutants.sh` 5/5 killed; engine 34/34 both sims, top 30/30 both sims, lint clean, +360.0 µm² core) |
+| COBS/SLIP escape, pulse-width, bit-reverse | **bit-reverse dropped** — redundant with `CODEC_CFG[4]`; **COBS/SLIP rejected as hardware** (byte-level, instruction-heavy in software, no free opcode; no RTL/lint/area delta); **pulse-width rejected** (needs an opcode and all 0x0..0xF are occupied; no existing primitive is made redundant) |
