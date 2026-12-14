@@ -217,8 +217,8 @@ module pe_engine #(
   reg [7:0]  flags;
 
   // codec / stuffer / dpll / crc state (2b)
-  reg [2:0]  tx_rle;         // TX run length (logical stream)
-  reg [2:0]  rx_rle;         // RX run length (decoded stream)
+  reg [3:0]  tx_rle;         // TX run length (logical stream, up to 15)
+  reg [3:0]  rx_rle;         // RX run length (decoded stream, up to 15)
   reg        tx_last;        // last logical TX bit (CAN rule)
   reg        edge_seen;      // a D+ transition was observed since the
                              // last NRZI sample (gap-proof decode)
@@ -257,6 +257,7 @@ module pe_engine #(
   wire        cd_autock  = |codec_cfg[7:6];
   wire        cd_stretch = codec_cfg[8];
   wire        cd_chain   = codec_cfg[9];
+  wire [3:0]  cd_stuff_thr = codec_cfg[13:10];  // 0 = mode default
 
   // crc config decode. CRC_CTRL[8] selects the reflected (right-shifting)
   // LFSR used by CRC-32/ISO-HDLC; the program supplies the reflected
@@ -272,10 +273,12 @@ module pe_engine #(
   wire [31:0] crc_shift  = crc_reflect ? {1'b0, crc[31:1]}
                                        : {crc[30:0], 1'b0};
 
-  // stuffer thresholds
-  wire [2:0]  stuff_thr = (cd_stuff == 2'd1) ? 3'd6   // USB: after six 1s
-                          : (cd_stuff == 2'd2) ? 3'd5 // CAN: after five equal
-                          : 3'd7;                     // never
+  // stuffer thresholds: CODEC_CFG[13:10] overrides (1..15) when nonzero;
+  // 0 keeps the legacy mode defaults (USB after six 1s, CAN after five equal)
+  wire [3:0]  stuff_thr = (cd_stuff_thr != 4'd0) ? cd_stuff_thr
+                          : (cd_stuff == 2'd1) ? 4'd6   // USB: after six 1s
+                          : (cd_stuff == 2'd2) ? 4'd5   // CAN: after five equal
+                          : 4'd15;                      // never
 
   // shift kinds (append counts as TX)
   wire sh_tx = (f_op == OP_SHIFT_OUT) || (f_op == OP_SHIFT_IO) ||
@@ -457,9 +460,9 @@ module pe_engine #(
         drive = (cd_stuff == 2'd1) ? 1'b0 : ~tx_last;
         tx_stuff_pend <= 1'b0;
         if (cd_stuff == 2'd1)
-          tx_rle <= 3'd0;             // inserted 0 resets the ones-run
+          tx_rle <= 4'd0;             // inserted 0 resets the ones-run
         else begin
-          tx_rle  <= 3'd1;            // CAN: new run of the inserted bit
+          tx_rle  <= 4'd1;            // CAN: new run of the inserted bit
           tx_last <= drive;
         end
         consumed_data = 1'b0;
@@ -472,19 +475,19 @@ module pe_engine #(
         // run-length bookkeeping
         if (cd_stuff == 2'd1) begin               // USB: count 1s
           if (logical) begin
-            tx_rle <= tx_rle + 3'd1;
-            if (tx_rle + 3'd1 >= stuff_thr)
+            tx_rle <= tx_rle + 4'd1;
+            if (tx_rle + 4'd1 >= stuff_thr)
               tx_stuff_pend <= 1'b1;
           end else
-            tx_rle <= 3'd0;
+            tx_rle <= 4'd0;
           tx_last <= logical;
         end else if (cd_stuff == 2'd2) begin      // CAN: count equal bits
           if (logical == tx_last) begin
-            tx_rle <= tx_rle + 3'd1;
-            if (tx_rle + 3'd1 >= stuff_thr)
+            tx_rle <= tx_rle + 4'd1;
+            if (tx_rle + 4'd1 >= stuff_thr)
               tx_stuff_pend <= 1'b1;
           end else
-            tx_rle <= 3'd1;
+            tx_rle <= 4'd1;
           tx_last <= logical;
         end
       end
@@ -535,13 +538,13 @@ module pe_engine #(
         // USB: the bit after six 1s must be a stuffed 0
         if (decoded != 1'b0)
           sticky_stuff <= 1'b1;
-        rx_rle        <= 3'd0;
+        rx_rle        <= 4'd0;
         consumed_data = 1'b0;
       end else if ((cd_stuff == 2'd2) && (rx_rle >= stuff_thr)) begin
         // CAN: the bit after five equal must be the complement
         if (decoded == rx_prev_dec)
           sticky_stuff <= 1'b1;
-        rx_rle        <= 3'd1;
+        rx_rle        <= 4'd1;
         consumed_data = 1'b0;
       end else begin
         rx_funnel(decoded);
@@ -551,14 +554,14 @@ module pe_engine #(
         // run-length bookkeeping
         if (cd_stuff == 2'd1) begin               // USB: count 1s
           if (decoded)
-            rx_rle <= rx_rle + 3'd1;
+            rx_rle <= rx_rle + 4'd1;
           else
-            rx_rle <= 3'd0;
+            rx_rle <= 4'd0;
         end else if (cd_stuff == 2'd2) begin       // CAN: equal bits
           if (decoded == rx_prev_dec)
-            rx_rle <= rx_rle + 3'd1;
+            rx_rle <= rx_rle + 4'd1;
           else
-            rx_rle <= 3'd1;
+            rx_rle <= 4'd1;
         end
       end
       rx_prev_dec <= decoded;
@@ -602,8 +605,8 @@ module pe_engine #(
       pf_next        <= 32'd0;
       loop_cnt       <= 8'd0;
       flags          <= 8'd0;
-      tx_rle         <= 3'd0;
-      rx_rle         <= 3'd0;
+      tx_rle         <= 4'd0;
+      rx_rle         <= 4'd0;
       tx_last        <= 1'b0;
       edge_seen      <= 1'b0;
       rx_prev_dec    <= 1'b0;
@@ -679,8 +682,8 @@ module pe_engine #(
               pc        <= 8'd0;
               // stream state resets with the program (F13 lesson: no
               // stale stuff/CRC state across programs)
-              tx_rle        <= 3'd0;
-              rx_rle        <= 3'd0;
+              tx_rle        <= 4'd0;
+              rx_rle        <= 4'd0;
               tx_stuff_pend <= 1'b0;
               rx_prev_dec   <= 1'b0;
               crc_app       <= 1'b0;
@@ -1197,9 +1200,9 @@ module pe_engine #(
                     tx_drive_bit(crc_top);
                     if (consumed_data) begin
                       crc <= crc_shift & crc_mask;
-                      bit_cnt <= {1'b0, crc_w[4:0]} - 6'd1;
+                      bit_cnt <= crc_w - 6'd1;
                     end else begin
-                      bit_cnt <= {1'b0, crc_w[4:0]};
+                      bit_cnt <= crc_w;
                     end
                   end else if (ci_op == OP_SHIFT_IN) begin
                     imm_active <= 1'b0;

@@ -90,7 +90,7 @@ routing congestion.
 | Primitive | How it generalises |
 |---|---|
 | `BIT_PERIOD` (0x3) + half-bit delay quantisation | any bit rate, and any *sub-bit* timing (1.5 T sampling, start-bit checks) without a second timer |
-| `CODEC_CFG` (0x4) | codec (NRZ / NRZI / Manchester-TX), stuffer (USB 6-ones / CAN 5-equal), bit order, DPLL re-anchor, auto-clock, stretch-wait, packet chain |
+| `CODEC_CFG` (0x4) | codec (NRZ / NRZI / Manchester-TX), stuffer (USB ones / CAN equal) with programmable threshold 1..15 in [13:10], bit order, DPLL re-anchor, auto-clock, stretch-wait, packet chain |
 | `WAIT_COND` + watchdog | 16 conditions (pin level/edge on all three input slots, FIFO flags, CRC_OK, STUFF_ERR, TIMER_EXPIRED); the watchdog is in half-bits, so a wait can become a timeout that branches — the basis of the `RESYNC` pattern in `spi_slave_io`/`cpu_port` |
 | `BR_BIT` | any ISR/OSR bit vs a level — bit-banging a byte without a codec |
 | `LOAD_CNT`/`DEC_JNZ` | a byte counter for payload lengths and symbol loops |
@@ -107,7 +107,7 @@ new `.asm`, not new silicon. That is the design's actual generalisation claim.
 | Item | State before this pass | Why it did not generalise |
 |---|---|---|
 | **`LINE_SPEC` (0xA)** | Docs: 5 symbols. RTL + golden: **2** (drive DATA low/high); values 2–15 halted the lane with `sticky_config` and released the pins | A symbol table that was never a table — and never fully implemented |
-| `stuff_thr` | 3-bit constant chosen by the stuffer mode (6 for USB, 5 for CAN) | arbitrary thresholds need RTL |
+| `stuff_thr` | now a 4-bit register in `CODEC_CFG[13:10]` (0 = legacy 6/5 default, 1..15 override) | thresholds other than 5/6 without new RTL per mode |
 | CRC shape | 16-bit, left shift only (now fixed: 32-bit + reflected mode) | no CRC-32, no reflected variants |
 | line codes | Manchester **transmit** only | no Manchester decode, no 4b5b / 8b10b / Miller |
 | pattern match | `BR_BIT` tests one bit | no masked multi-bit compare for sync words/addresses |
@@ -157,7 +157,7 @@ program filter on what it *sent* as easily as on what it received.
 | 2 | **CRC-32 + reflect bit** | done: 32-bit LFSR, reflect shift-direction mux, 32-bit poly/resid (high halves packed at +0x0), +19,876 µm² core, local only | Ethernet FCS, storage, industrial CRCs | `test_crc32.py` (done: binascii oracle 0x340BC6D9, append-zeroes-state, wrong-residue sticky flag; 4/4 mutants killed) |
 | 3 | **Symbol table** (`SYM <idx>`, deferred) | ~16 × 4 slots × (level, half-bits) ≈ 600 bits of ROM, or read from the program store; wide mux/ROM routing on an already congested g12 | Manchester/Miller/PPM/PWM as data (Manchester-TX already exists) | DALI-like Manchester + one 1-of-4 PPM |
 | 4 | **Edge capture ring** deferred | small RAM (e.g. 64 × {cycle, levels}) + host read port; a second RAM + wide host mux worsens the g12 congestion/antenna picture | protocol inference from an unknown bus | capture a deliberately odd waveform and classify on the host |
-| 5 | Small helpers | trivial, local registers | `stuff_thr` register, COBS/SLIP escape, pulse-width opcode, bit-reverse | one test each |
+| 5 | Small helpers | local | **`stuff_thr`** done: 4-bit field in `CODEC_CFG[13:10]` (0 = legacy 6/5), +2 rle flops, +360 µm² core. Remaining: COBS/SLIP escape (can be composed in program with `MATCH` + branches), pulse-width / bit-reverse (all 16 opcodes are occupied; would need an opcode swap) | `stuff_thr`: CAN-FD-style threshold, custom rates, legacy default preserved | `test_stuff_thr.py` done: 5 tests, independent USB/CAN stuffer oracles, TX/RX, default fallback; 5/5 mutants killed |
 
 **Tile-fit decision (8×4, from g12):** item #2 is implemented now because its
 whole cost is local to `pe_engine` and adds no global mux; #3 and #4 are
@@ -190,7 +190,8 @@ and STA. Two consequences:
 |---|---|
 | `LINE_SPEC` retired, `MATCH` implemented and tested | **done** (`ISA.md`, `pe_engine.v`, `pe_top.v`, `golden.py`, `test_match.py`) |
 | `docs/ISA.md` no longer claims unimplemented symbols | **done** |
-| CRC-32 / reflect | **done** (`pe_engine.v`, `pe_top.v` +0x0 packed highs/readback, `golden.py`, `asm.py` 32-bit, `test_crc32.py` 3 tests, `crc32_mutants.sh` 4/4 killed; engine 28/28 both sims, top 24/24 both sims, lint clean, area +19,876 µm² core) |
+| CRC-32 / reflect | **done** (`pe_engine.v`, `pe_top.v` +0x0 packed highs/readback, `golden.py`, `asm.py` 32-bit, `test_crc32.py` 4 tests incl. chained append, `crc32_mutants.sh` 5/5 killed; lint clean, area +19,876 µm² core) |
 | Symbol table | **deferred** (g12 congestion: wide ROM/mux) |
 | Edge capture | **deferred** (g12 congestion: RAM + host read port) |
-| `stuff_thr` register, COBS, pulse-width | next — local, small; evaluate redundancy with existing stuffer/codec |
+| programmable `stuff_thr` register (`CODEC_CFG[13:10]`) | **done** (`pe_engine.v`, `golden.py`, `test_stuff_thr.py` 5 tests, `stuff_thr_mutants.sh` 5/5 killed; engine 34/34 both sims, top 24/24 both sims, lint clean, +360.0 µm² core) |
+| COBS/SLIP escape, pulse-width, bit-reverse | not implemented — no free opcode (0x0..0xF all used); COBS/SLIP can already be built from `MATCH` + FIFO + loops; revisit only with a redundancy swap |

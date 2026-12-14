@@ -67,6 +67,28 @@ async def test_crc32_append_zeroes_state(dut):
 
 
 @cocotb.test()
+async def test_crc32_chained_append_zeroes_state(dut):
+    """Same append-zeroes-state check with CODEC_CFG[9]=1: the final
+    SHIFT_IMM chains into CRC_OP append (chained 32-bit bit count)."""
+    words, cfg, model = await load_and_start(dut, "crc32_append_chain", 8)
+    assert model.crc_w == 32 and model.cd_reflect == 1
+    assert model.cd_chain == 1
+    assert cfg["crc_resid"] == 0
+
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+    await engine_start(dut, model)
+
+    sim = CoSim(dut, world, model)
+    for _ in range(_run_cycles() + 32 * 8 * 8):
+        await sim.step()
+
+    assert model.crc == 0, f"chained append did not zero the LFSR: {model.crc:#010x}"
+    assert model.crc_ok and not model.sticky_crcerr
+    assert not model.running
+
+
+@cocotb.test()
 async def test_crc32_wrong_residue_reports_error(dut):
     words, cfg, model = await load_and_start(dut, "crc32_probe", 8)
     bad = EXPECTED_STATE ^ 0x80000000

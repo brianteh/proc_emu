@@ -96,7 +96,7 @@ Week 2; LINE_SPEC was replaced by MATCH in the generalisation pass
 | 0x0 | CRC_HI | 32 | [15:0] CRC_POLY[31:16], [31:16] CRC_RESID[31:16] (CRC-32 halves; host writes are 32-bit) |
 | 0x1 | IN_MAP | 16 | [4:0] DIN, [9:5] CIN, [14:10] AIN input vpin ids |
 | 0x3 | BIT_PERIOD | 16 | bit period T in clock cycles |
-| 0x4 | CODEC_CFG | 16 | [1:0] line code (0 NRZ, 1 NRZI, 2 Manchester-TX); [3:2] bit-stuff (0 off, 1 USB 6×1, 2 CAN 5×); [4] MSB-first; [5] DPLL rebase; [7:6] auto-clock; [8] stretch-wait; [9] packet chain |
+| 0x4 | CODEC_CFG | 16 | [1:0] line code (0 NRZ, 1 NRZI, 2 Manchester-TX); [3:2] bit-stuff (0 off, 1 USB count 1s insert 0, 2 CAN count equal insert complement); [4] MSB-first; [5] DPLL rebase; [7:6] auto-clock; [8] stretch-wait; [9] packet chain; [13:10] stuff threshold (0 = mode default 6 USB / 5 CAN, 1..15 override) |
 | 0x5 | CRC_POLY | 16 | serial LFSR polynomial[15:0] (width from CRC_CTRL) |
 | 0x6 | CRC_CTRL | 9 | [5:0] width (1..32; 0→1, >32 clamps), [6] init all-ones, [7] feed enable, [8] reflected mode (right-shifting LFSR, LSB-first data bit) |
 | 0x7 | ENG_CTRL | 8 | [0] run, [1] halt, [2] clear FIFOs |

@@ -93,5 +93,10 @@ mutate "append bit count off by one" \
   "bit_cnt_next = consumed_data ? (crc_w - 6'd1)" \
   "bit_cnt_next = consumed_data ? (crc_w - 6'd2)"
 
+# 5. chained CRC append count wraps at width 32 (the F69b defect)
+mutate "chained append bit count wraps" \
+  "bit_cnt <= crc_w - 6'd1;" \
+  "bit_cnt <= {1'b0, crc_w[4:0]} - 6'd1;"
+
 echo "------------------------------------------------------------------"
 echo "ALL_CRC32_MUTANTS_KILLED"

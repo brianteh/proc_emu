@@ -210,7 +210,10 @@ class EngineModel:
 
     @property
     def stuff_thr(self):
-        return {STUFF_USB: 6, STUFF_CAN: 5}.get(self.cd_stuff, 7)
+        thr = (self.codec >> 10) & 0xF
+        if thr:
+            return thr
+        return {STUFF_USB: 6, STUFF_CAN: 5}.get(self.cd_stuff, 15)
 
     @property
     def crc_en(self):

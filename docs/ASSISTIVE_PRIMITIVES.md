@@ -10,12 +10,13 @@
 | Bits | Name | What it does |
 |---|---|---|
 | `[1:0]` | `codec` | Line coding: `0` = plain NRZ, `1`/`2` = coded line (Manchester-style second half is generated when `codec == 2`) |
-| `[3:2]` | `stuffer` | `1` = USB bit-stuffing (after six 1s), `2` = CAN stuffing (after five equal bits) |
+| `[3:2]` | `stuffer` | `1` = USB bit-stuffing (after six 1s by default), `2` = CAN stuffing (after five equal bits by default); threshold programmable via `[13:10]` |
 | `[4]` | `msb` | Bit order for `SHIFT_*`, `PUSH_RX`/`POP_TX` and the CRC |
 | `[5]` | `dpll` | Re-anchor the bit timer on every input-data edge (self-clocked streams) |
 | `[7:6]` | `autock` | **Auto-clock**: `SHIFT_*` drives `CLK` itself, one pulse per bit (SPI/I2C-style masters) |
 | `[8]` | `stretch` | Receive-side clock stretching (`S_STRETCH`) |
 | `[9]` | `chain` | Hand a completed shift straight into the next instruction (packet chaining, no FETCH gap) |
+| `[13:10]` | `stuff_thr` | Programmable bit-stuffing run length: `0` = legacy mode default (USB 6 ones, CAN 5 equal), `1..15` = explicit threshold (same count/insert rule as the selected stuffer mode) |
 
 `BIT_PERIOD` (register 0x3) is the full bit in clock cycles; timed delays are
 quantised in **half-bit** units, so a program can build any sub-bit timing

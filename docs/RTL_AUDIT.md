@@ -109,18 +109,21 @@ alone did not catch until lint and the append test were added:
   5-bit arithmetic (`crc_w[4:0] - 5'd1`: width 32 maps to index 31).
 - `CRC_OP` append loaded `{1'b0, crc_w[4:0]} - 1` as the bit count: for
   width 32 that wraps to **63**, so append would shift 64 bits. Fixed to
-  `crc_w - 6'd1` (31) and covered by `test_crc32_append_zeroes_state`
-  (part of `tools/crc32_mutants.sh`, mutant 4 killed).
+  `crc_w - 6'd1` (31) in both the non-chained site and the chained handover
+  (`ci_op == OP_CRC_OP`), and covered by `test_crc32_append_zeroes_state`
+  and `test_crc32_chained_append_zeroes_state` (`tools/crc32_mutants.sh`
+  mutants 4 and 5 killed).
 
-## Results after the fixes (2026-12-14, incl. CRC-32 primitive)
+## Results after the fixes (2026-12-14, incl. CRC-32 + stuff_thr primitives)
 
 | Check | Icarus 11.0 (distro) | Verilator 5.055 (OSS) |
 |---|---|---|
-| Engine suite | **28/28 PASS** | **28/28 PASS** |
+| Engine suite | **34/34 PASS** | **34/34 PASS** |
 | Top suite | **24/24 PASS** | **24/24 PASS** |
 | Mutants (w2 + w3) | **8/8 killed** | (killed via Icarus) |
-| CRC-32 mutants (`tools/crc32_mutants.sh`) | **4/4 killed** | — |
-| Lint | — | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; host FIFO width warnings 0; no CRC width warnings |
+| CRC-32 mutants (`tools/crc32_mutants.sh`) | **5/5 killed** | — |
+| stuff_thr mutants (`tools/stuff_thr_mutants.sh`) | **5/5 killed** | — |
+| Lint | — | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; host FIFO width warnings 0; no CRC/stuffer width warnings |
 
 ### Synthesis probe (PDK installed)
 
@@ -130,11 +133,12 @@ after CRC-32:
 
 | Variant | Chip area | Sequential |
 |---|---|---|
-| Engine + 64×32 program store (behavioural) | **289,743.0 µm²** | 137,560.6 µm² (47.48 %) |
-| Engine core only (store blackboxed) | **109,047.7 µm²** | 37,329.5 µm² (34.23 %) |
+| Engine + 64×32 program store (behavioural) | **291,775.1 µm²** | 137,854.5 µm² (47.25 %) |
+| Engine core only (store blackboxed) | **109,407.7 µm²** | 37,623.4 µm² (34.39 %) |
 
-(Pre-CRC-32 baseline for the delta: 269,462.7 / 89,171.8 µm²; CRC-32 costs
-+19,875.9 µm² of core logic, local to the engine.)
+(Pre-CRC-32 baseline: 269,462.7 / 89,171.8 µm². CRC-32 costs +19,875.9 µm²
+of core logic; programmable `stuff_thr` adds +360.0 µm² on top of that
+(109,047.7 → 109,407.7). Both are local to the engine.)
 
 So the store costs ≈ **180,291 µm²** as flops against **52,621 µm²** for the
 `RM_IHPSG13_2P_64x32_c2` macro — a 3.4× ratio that matches the branch's
@@ -146,7 +150,7 @@ decision to move to SRAM (`docs/SRAM_VARIANT.md`).
 |---|---|---|
 | `ts` written, never read | `pe_engine.v:196,395,1033` | 16 dead flops + a write port; the timer uses `dly_cnt`, not `ts` |
 | `pc_next1`, `pc_next2` | `pe_engine.v` | declared wires, never used; synthesis prunes them (CRC-32 now uses `crc_top`) |
-| `codec_cfg[15:10]`, `crc_ctrl[15:9]` | `pe_engine.v` | free config bits (the pair-mode plan uses [10]); `crc_ctrl[8]` is now the CRC reflect bit |
+| `codec_cfg[15:14]`, `crc_ctrl[15:9]` | `pe_engine.v` | free config bits; `codec_cfg[13:10]` = stuff_thr, [10] was the old pair-mode plan bit; `crc_ctrl[8]` is the CRC reflect bit |
 | `prog_waddr[7:6]` | `pe_engine.v:37` | 64-word store, 8-bit port: two unused address bits |
 | `sh[7]`, `wr_sh[31:24]` | `spi_slave.v:63,64` | partial words unused |
 | `a_din` | `pe_sram_64x32.v:21` | port A is read-only by design |
