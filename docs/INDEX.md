@@ -109,6 +109,7 @@ planning.
 | `ASSISTIVE_PRIMITIVES.md` | current | The catalogue a new protocol is built from: codec, stuffer, DPLL, CRC, side-sets, conditions — and their limits |
 | `PRIMITIVES.md` | current | Review of the same primitives: what generalises (parameterised CRC), what was dead (LINE_SPEC → MATCH), ranked additions against a re-harden |
 | `VERILOG_RTL_GUIDELINES.md` | current | Talk outline + review checklist for synthesizable RTL in this repo, adapted from Teman's *How to write Synthesizeable RTL*, with an RTL line for every rule |
+| `RTL_AUDIT.md` | current | The checklist applied to every `src/*.v`: verdict per item, the two deliberate deviations, lint evidence, and F65 (host FIFO pointer width) |
 | `DATA_PATH.md` | current | End-to-end byte movement with cycle counts and RTL line references |
 | `HOST_INTERFACE.md` | current | The SPI slave, the 7-bit register map, what it can load/configure and what it cannot touch |
 | `SRAM_VARIANT.md` | record | The three-engine branch: area, routing, DRC pressure, the fourth-engine estimate |
@@ -154,6 +155,7 @@ planning.
 | What does this opcode do? | `ISA.md` (encoding), `DATA_PATH.md` (runtime behaviour) |
 | How do I write a new protocol? | `ISA.md` → `ASSISTIVE_PRIMITIVES.md` → `MADEUP_PROTOCOLS.md` |
 | How should I write Verilog in this repo? | `VERILOG_RTL_GUIDELINES.md` (rules + review checklist), then `VERIFICATION.md` |
+| Does the RTL pass the checklist? | `RTL_AUDIT.md` (per-item verdict, lint evidence, open findings) |
 | How fast can a translation run? | `TRANSLATION_TOPOLOGY.md`, `FLOW_CONTROL_STAGES.md` |
 | Why did my translation drop bytes? | `FLOW_CONTROL_STAGES.md` §budget (`sticky_rxovr` is not visible at the top) |
 | Area / timing / utilisation | `W4_PROGRESS.md`, `W4_MILESTONES.md`, `SRAM_VARIANT.md` |

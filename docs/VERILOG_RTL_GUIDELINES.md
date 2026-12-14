@@ -267,30 +267,66 @@ Both are exactly slides 7 and 10: combinational logic uses `=`, and a
 next-state cloud is combinational. Even teaching material ships the bug the
 rule catches.
 
-## Slide 26 — Review checklist (use this on every PR)
+## Slide 26 — The lecture's summary (its final checklist)
+
+After writing the code, go over this list:
+
+1. Clock and reset signals **do not appear on the RHS** of any `always @*` or
+   `assign`.
+2. **No clock-domain crossing** occurs.
+3. All combinational `if`s have a corresponding `else`.
+4. All `case` options are covered and/or a `default` case is provided.
+5. All LHS in an `if`/`else`/`case` are assigned for all conditions.
+6. An LHS in an `assign`/`always @*` is an LHS **only in that block**.
+7. All combinational sensitivity lists use the `always @*` notation.
+8. All sequential blocks have `(posedge clk or negedge rst_)`.
+9. **No logic in sequential blocks** — `always @posedge` blocks map directly to
+   a flip-flop from the standard-cell library.
+10. No combinational loops: no LHS is affected by itself in the RHS.
+
+## Slide 27 — How this repository measures up (audited 2026-12-13)
+
+| # | Verdict | Why |
+|---|---|---|
+| 1 | pass | six combinational blocks, none reads `clk`/`rst_n`; no `assign` does |
+| 2 | pass | one clock; every external pin passes through `pe_sync` first |
+| 3 | pass in effect | defaults at the top of each `@*` block instead of a literal `else`; no latch |
+| 4 | pass | every `case` has `default`; the one that does not enumerates all four 2-bit values |
+| 5 | pass in effect | defaults cover all paths; Verilator reports no latch |
+| 6 | pass | Verilator MULTIDRIVEN = 0; the `drv_*` writes from tasks are one inlined block |
+| 7 | pass | all six use `@*`; no hand lists (and F64 explains why) |
+| 8 | **deliberate deviation** | this design uses synchronous reset: `always @(posedge clk) if (!rst_n)`. Do not change it to match the slide |
+| 9 | **qualified deviation** | every `<=` LHS is a flop, but the clocked block also computes blocking temps; they infer no state (Verilator: one BLKSEQ) |
+| 10 | pass | Verilator UNOPTFLAT = 0 |
+
+Full evidence, the exact commands, tool versions and the findings are in
+`docs/RTL_AUDIT.md` — including **F65**, a real defect the audit found: the
+host FIFO pointers are 4 bits wide into 8-entry arrays.
+
+## Slide 28 — Repository additions (not in the lecture)
 
 1. Every `always @(posedge clk)` uses `<=` only; every `always @*` uses `=` only.
-2. Every register is reset in the same block.
+2. Every register is reset in the same block (synchronous reset, see slide 27).
 3. Every combinational output has a default and is assigned on all paths.
-4. No latch: every `if`/`case` is complete or has a `default`.
-5. One assignment site per signal.
-6. No signal is read after being written in the same clocked block.
-7. No hand-written sensitivity lists.
-8. Widths and signs explicit; no silent truncation.
-9. No `#delay`, `initial`, `$display`, `real`, `1'bz`, hierarchical refs in `src/`.
-10. Inputs only through `pe_sync`; no raw pins.
-11. New combinational logic is not added to the pin-resolver path without a timing note.
-12. `tools/golden.py` updated in the same commit.
-13. Both simulators green; mutants still killed.
-14. New public behaviour → a line in `docs/ISA.md` / `DATA_PATH.md`.
-15. The commit message says what hardware changed, not what the diff looks like.
+4. One assignment site per signal; no signal is read after being written in the same clocked block.
+5. Widths and signs explicit; no silent truncation (the host FIFO bug is exactly this).
+6. No `#delay`, `initial`, `$display`, `real`, `1'bz`, hierarchical refs in `src/`.
+7. Inputs only through `pe_sync`; no raw pins.
+8. New combinational logic is not added to the pin-resolver path without a timing note.
+9. `tools/golden.py` updated in the same commit.
+10. Both simulators green; mutants still killed.
+11. New public behaviour → a line in `docs/ISA.md` / `DATA_PATH.md`.
+12. The commit message says what hardware changed, not what the diff looks like.
+13. Lint before you push: `verilator --lint-only -Wall -Wno-fatal` with
+    `-DPE_SRAM_BEHAV`; a new WIDTH/LATCH/MULTIDRIVEN is a finding, not noise.
 
-## Slide 27 — Where to go next
+## Slide 29 — Where to go next
 
 - `docs/ISA.md` — the instruction set you are implementing.
 - `docs/DATA_PATH.md` — how a byte moves, with cycle counts and RTL lines.
 - `docs/ASSISTIVE_PRIMITIVES.md` + `docs/PRIMITIVES.md` — what the RTL gives a
   protocol, and what is worth adding.
+- `docs/RTL_AUDIT.md` — the checklist applied to this codebase, with evidence.
 - `docs/VERIFICATION.md` — how a change is proven, and what is not.
 - `src/pe_engine.v` — read the header, then `tx_drive_bit` and `rx_sample_bit`;
   they are the two places almost every protocol change touches.
