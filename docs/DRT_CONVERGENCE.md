@@ -521,6 +521,14 @@ For future hardens:
 - Keep `DRT_SAVE_DRC_REPORT_ITERS = 1`: it is what makes both `drt_map.py` and
   `drt_profile.py` possible, and the reports are flushed per pass while the log
   is block-buffered.
+- **No run is stopped on a fixed pass.** The rip-up passes make early numbers
+  meaningless — on this design pass 17 took 3,327 to 6,653 and pass 25 took
+  2,526 to 5,301 — so a "call it at pass 16–18" is not evidence, it is a coin
+  flip on where the trough lands. Runs go to `DRT_OPT_ITERS` (64) on their own;
+  `tools/drt_watchdog.sh` stays opt-in (`GATE=1`) and is never armed by default.
+  The only legitimate reasons to stop one early are a broken configuration (the
+  D4+D3 run, whose GRT congestion had already disqualified it) or a host
+  problem.
 
 Why the floorplan of record was chosen on the two metrics this section says
 mislead — GRT usage and pass-0 count — is recorded in
