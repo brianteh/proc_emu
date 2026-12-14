@@ -156,15 +156,24 @@ program filter on what it *sent* as easily as on what it received.
 | 1 | **`MATCH`** | done: 16 config flops + 8-bit XOR-OR tree | sync words, magic bytes, address filters, frame-boundary search | `test_match.py` (done) |
 | 2 | **CRC-32 + reflect bit** | done: 32-bit LFSR, reflect shift-direction mux, 32-bit poly/resid (high halves packed at +0x0), +19,876 µm² core, local only | Ethernet FCS, storage, industrial CRCs | `test_crc32.py` (done: binascii oracle 0x340BC6D9, append-zeroes-state, wrong-residue sticky flag; 4/4 mutants killed) |
 | 3 | **Symbol table** (`SYM <idx>`, deferred) | ~16 × 4 slots × (level, half-bits) ≈ 600 bits of ROM, or read from the program store; wide mux/ROM routing on an already congested g12 | Manchester/Miller/PPM/PWM as data (Manchester-TX already exists) | DALI-like Manchester + one 1-of-4 PPM |
-| 4 | **Edge capture ring** deferred | small RAM (e.g. 64 × {cycle, levels}) + host read port; a second RAM + wide host mux worsens the g12 congestion/antenna picture | protocol inference from an unknown bus | capture a deliberately odd waveform and classify on the host |
+| 4 | **Edge capture ring** (deferred; SRAM-reuse variant now recommended) | no new RAM: reuse one engine's existing 64×32 two-port store as 64 × {cycle[15:0], vpin_sync[15:0]}, engine halted while armed; ~78 control flops + one host read mux. Still routing-sensitive but avoids a second macro/512-flop FIFO | protocol inference from an unknown bus | capture a deliberately odd waveform and classify on the host (`docs/EDGE_CAPTURE.md` §11) |
 | 5 | Small helpers | local | **`stuff_thr`** done: 4-bit field in `CODEC_CFG[13:10]` (0 = legacy 6/5), +2 rle flops, +360 µm² core. Remaining: COBS/SLIP escape (can be composed in program with `MATCH` + branches), pulse-width / bit-reverse (all 16 opcodes are occupied; would need an opcode swap) | `stuff_thr`: CAN-FD-style threshold, custom rates, legacy default preserved | `test_stuff_thr.py` done: 5 tests, independent USB/CAN stuffer oracles, TX/RX, default fallback; 5/5 mutants killed |
 
-**Tile-fit decision (8×4, from g12):** item #2 is implemented now because its
-whole cost is local to `pe_engine` and adds no global mux; #3 and #4 are
-deferred until the routing congestion reported by `sram_g12` (GRT-0115, NDRs
-disabled, 196 antennas) is resolved — both would add exactly the kind of wide
-mux/RAM read port that congestion punishes. Item #5 is local and small, so it
-comes next and is the candidate for the next harden.
+**Tile-fit decision (8×4, from g12):** item #2 is implemented because its
+whole cost is local to `pe_engine` and adds no global mux; #3 is deferred
+until the routing congestion reported by `sram_g12` (GRT-0115, NDRs disabled,
+196 antennas) is resolved. #4's storage problem is now solved differently:
+reuse an idle engine's existing 64×32 program SRAM in a capture mode instead
+of adding a second RAM or 512 flops (`docs/EDGE_CAPTURE.md` §11); it still
+needs the engine halted, so it is a host-mediated mode, not live capture.
+Item #5 is local and small and is the candidate for the next harden.
+
+**Redundancy note:** if #3 (symbol table) is later implemented, the fixed
+Manchester-TX codec (`CODEC_CFG[1:0]=2`) becomes the less capable primitive —
+a symbol table can express Manchester as data, so the dedicated codec should
+be removed at that point. Conversely, CRC-32/reflect and programmable
+`stuff_thr` superseded no existing primitive: they generalised the CRC and
+stuffer rather than replacing a separate block.
 
 Not worth adding: more protocol-specific opcodes (the `LINE_SPEC` lesson),
 parallel/nibble ports (the engine is a 1-bit sequencer and the pin budget is
@@ -192,6 +201,6 @@ and STA. Two consequences:
 | `docs/ISA.md` no longer claims unimplemented symbols | **done** |
 | CRC-32 / reflect | **done** (`pe_engine.v`, `pe_top.v` +0x0 packed highs/readback + `test_top.py::test_crc_hi_config_roundtrip`, `golden.py`, `asm.py` 32-bit, `test_crc32.py` 4 tests incl. chained append, `crc32_mutants.sh` 5/5 killed; lint clean, area +19,876 µm² core) |
 | Symbol table | **deferred** (g12 congestion: wide ROM/mux) |
-| Edge capture | **deferred** (g12 congestion: RAM + host read port) |
+| Edge capture | **deferred, now lower-cost** — reuse engine 2's existing 64×32 program SRAM as a 64-record ring in a halted capture mode (`docs/EDGE_CAPTURE.md` §11: ~78 control flops, no second RAM, host dump via engine-2 `+0x0E` read); implement with the next RTL batch |
 | programmable `stuff_thr` register (`CODEC_CFG[13:10]`) | **done** (`pe_engine.v`, `golden.py`, `test_stuff_thr.py` 5 tests, `stuff_thr_mutants.sh` 5/5 killed; engine 34/34 both sims, top 25/25 both sims, lint clean, +360.0 µm² core) |
 | COBS/SLIP escape, pulse-width, bit-reverse | not implemented — no free opcode (0x0..0xF all used); COBS/SLIP can already be built from `MATCH` + FIFO + loops; revisit only with a redundancy swap |

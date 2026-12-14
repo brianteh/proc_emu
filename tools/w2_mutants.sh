@@ -96,8 +96,8 @@ mutate() {
 
 # 1. USB stuffer threshold 6 -> 5: a stuff bit inserted one bit early
 mutate "USB stuff threshold off-by-one" \
-  "3'd6   // USB: after six 1s" \
-  "3'd5   // USB: after six 1s"
+  "4'd6   // USB: after six 1s" \
+  "4'd5   // USB: after six 1s"
 
 # 2. NRZI decode inverted: a transition now decodes as 1
 mutate "NRZI decode inverted" \

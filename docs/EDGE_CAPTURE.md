@@ -17,8 +17,10 @@
 in a small on-chip buffer; the host arms it, dumps it, and analyses the log.
 
 **Does not:** classify wires, measure a period, decode a frame or recover a CRC.
-Those are host-side jobs over the log. No engine is consumed, and no ISA opcode
-changes.
+Those are host-side jobs over the log. It changes no ISA opcode; the SRAM-reuse
+variant (§11) uses one engine's program store while that engine is halted, so
+the honest statement is "one engine is unavailable while capturing", not
+"free".
 
 Why this shape: a 1 MHz bus produces an edge every ~30 cycles; the CPU port
 drains a byte every 152 cycles and the host bus one 32-bit word every ~320.
@@ -54,7 +56,9 @@ enough for one to a few frames, which is the intended use.
                                     host register 0x0E (read)
 ```
 
-New module `src/pe_cap.v`, no dependence on `pe_engine`:
+New module `src/pe_cap.v`, no dependence on `pe_engine` (storage option only;
+**§11 replaces this with the engine's existing 64×32 macro** — the control and
+test plan below still apply):
 
 | Port | Meaning |
 |---|---|
@@ -139,7 +143,7 @@ The last test is the acceptance criterion. Everything else is plumbing.
 
 | Item | Size |
 |---|---|
-| record storage | 16 × 32 = 512 flops (registers; a 16-deep RAM is also possible) |
+| record storage | 16 × 32 = 512 flops (registers) in this plan; **§11 reuses an engine's 64 × 32 SRAM for 64 records at zero storage flops** |
 | cycle counter | 16 flops |
 | edge OR + pointers + status | ~30 flops |
 | register decode | two address arms |
@@ -168,7 +172,87 @@ this should be batched with the other RTL items in `docs/PRIMITIVES.md`
 
 | Phase | State |
 |---|---|
-| 1 — capture block + host readout + 4 tests | **planned, not built** |
+| 1 — capture block + host readout + 4 tests | **planned, not built**; SRAM-reuse variant recommended (§11) |
 | 2 — capture as crossbar source 4 (stream to the CPU port / UART) | planned |
 | 3 — trigger, rolling ring, pre/post split | planned |
 | Host-side analysis (classify / decode / CRC) | planned, software only |
+
+## 11. Option: reuse an engine's program SRAM (recommended, 2026-12-15)
+
+The 512-flop FIFO in §8 is not necessary. Every engine in the SRAM variant
+already has a **64 × 32 two-port macro** (`src/pe_sram_64x32.v`:
+`RM_IHPSG13_2P_64x32_c2`; port A fetch, port B host load / chain prefetch).
+A capture record from §2 is exactly one 32-bit word
+(`{cycle[15:0], vpin_sync[15:0]}`), so **one engine's store is a 64-entry
+capture ring** — 4× the planned depth, with no new memory and no 512 flops.
+
+### How it uses the two ports
+
+| Phase | Port A | Port B |
+|---|---|---|
+| capture armed | idle (engine halted, no fetch) | capture writes: `addr = cap_wptr`, `din = {cap_now, vpin_sync[15:0]}` |
+| capture stopped / host dump | read `cap_rptr` into a 32-bit shadow | idle |
+| normal program load/run | fetch (`S_FETCH`) | host load / chain prefetch |
+
+The engine must be **halted** while armed: port A is the instruction fetch and
+port B is the chain-prefetch/host-load port, so capture and execution are
+mutually exclusive. This is acceptable for the intended host-mediated mode
+(arm → capture N edges → stop → dump → host decodes); the other two engines
+keep running. It is **not** live capture during execution, and should not be
+described as such. Choose one engine (e.g. `u_e2`) as the capture store; add a
+`CAPTURE` parameter to `pe_engine` so engines 0/1 prune the logic.
+
+### Register map, without breaking existing addresses
+
+| Address | Use |
+|---|---|
+| global `0x0F` write | **CAP_CTRL**: `[0]` arm, `[1]` clear, `[2]` stop |
+| global `0x0F` read | **CAP_STATUS**: `[6:0]` count, `[7]` full, `[8]` overrun, `[9]` armed |
+| engine-2 `+0x0E` read | **CAP_DATA**: returns the record at the capture read pointer and increments it; engine-2 `+0x0E` *write* stays `PROG_DATA` |
+
+Engine `+0x0E` has **no read decode today** (`pe_top.v` read cases cover
+`+0xD`, `+0xA..+0xC`, `+0xF`), so this adds no compatibility break. Global
+`0x0E` stays `BRIDGE_EN` readback. `CAP_DATA` must be a **prefetched shadow**
+register: the macro has one-cycle read latency and `spi_slave.v` captures
+`rdata` one clock after the command byte (`spi_slave.v:151-158`). The shadow
+reloads from `cap_rptr` every cycle while not armed, so back-to-back host
+transactions (≥ 5 SPI bytes apart) always see a valid word. No ISA opcode and
+no `tools/golden.py` change: capture is a halt-the-engine mode, not an
+instruction.
+
+### Timestamp
+
+The engine's `now` only advances while `running && running_q`
+(`pe_engine.v:718-719`), so capture needs its **own** free-running 16-bit
+counter (16 flops), exactly as §3 specified. Wrap at 65,536 cycles
+(1.09 ms at 60 MHz); the host takes deltas.
+
+### Cost and tile fit
+
+| Item | Flops |
+|---|---|
+| cycle counter | 16 |
+| write/read pointers, count, status | ~20 |
+| 32-bit prefetched read shadow | 32 |
+| edge OR / arm-stop / overrun | ~10 |
+| **total** | **~78**, vs **512** for the register FIFO |
+
+No new macro (saves a second 64×32 SRAM or a 512-flop standard-cell array),
+and only one extra 32-bit host read mux plus the capture wires from
+`vpin_sync[15:0]`/edge strobes into the chosen engine. Given the g12 evidence
+(GRT-0115 congestion; DRT still ~1,166 violations after 13 optimization
+iterations, 2026-12-15 00:06), reusing an already placed/DRC-clean macro is
+lower routing risk than adding flops or a second RAM. It still invalidates the
+harden, so batch it with the remaining RTL items.
+
+### Limits (state them in the test plan)
+
+1. The chosen engine cannot execute a program while capturing; its store is
+   overwritten and must be reloaded afterwards.
+2. 64 records, 16 vpins (`vpin_sync[15:0]`; vpins 16–18 not captured), 16-bit
+   timestamp wrap.
+3. Stop-on-full/overrun; no trigger or pre/post split (still phase 3).
+4. Host must halt/clear the engine before arming; add a hardware guard so
+   `ENG_CTRL[0]` cannot start the engine while `CAP_STATUS.armed` is set.
+5. The four tests in §7 still apply, with depth 64 instead of 16.
+
