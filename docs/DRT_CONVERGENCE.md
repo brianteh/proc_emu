@@ -910,4 +910,76 @@ but the M3 pin-face spacing remains, the next step is the standalone
 (`-via_in_pin_bottom_layer/-top_layer`, `-min_access_points`, `-repair_pdn_vias`)
 or a local-LEF keepout margin.
 
+## 18. sram_g13/g14: the new RTL makes cell-area M2 the bottleneck; sram_g15
+
+### 18.1 What changed in the netlist (the edge-capture/CRC/stuff_thr batch)
+
+`main` after `9bfe39f` includes CRC-32/reflect (three engines), programmable
+stuffing threshold and edge capture in engine 2's store. The netlist grew:
+
+| metric | sram_g12 | sram_g13/g14/g15 |
+|---|---|---|
+| instances (floorplan) | 34,042 | 43,031 (+26 %) |
+| stdcell area (Yosys) | 431,635 µm² | 527,344 µm² (+22 %) |
+| original placement area | 478,746 µm² | 588,392 µm² (+23 %) |
+| GRT nets | 38,872 | 48,411 (+25 %) |
+| stdcell pins | 114,170 | 143,169 (+25 %) |
+
+The array area / die is fixed (8x4 tile), so that 23 % more logic has to fit in
+the same rows. The symptom: DRT's initial route became M2/M3 cell-area
+short storms (macro class vanished only once GRT 0.0 was on).
+
+### 18.2 sram_g13 (halo 43, track clearance 0.48, GRT 0.0/100)
+
+GRT was clean: usage 49.93 %, congestion 0/0/0, only **1** net with a guide
+box crossing a macro (the guide fix works). Track clearance added 136
+full-height Metal4 obstruction boxes (blockages 7,080 -> 7,216), withdrew
+~11 % of M4 resource, and 813 of 1,816 M4 guide boxes overlapped those strips.
+DRT initial route hit **122,535** violations (g12: 37,360), almost all M2/M3
+shorts (M4 only 1,264); halo 43 left free row area 890,994 µm² -> min feasible
+density 0.67, GPL inflation +29.99 %, 3.03 Mµm wire. Iteration 1 ran 13 min to
+40 % at 121,675; stopped. Both the density and the clearance obstruction were
+wrong to combine; track clearance was dropped.
+
+### 18.3 sram_g14 (halo 10, clearance 0, GRT 0.0/100)
+
+Free row area 989,428 µm² (cut 266 rows / 545,320 sites), min density 0.60,
+GPL placed cell area 718,999 (72.7 % occupancy), inflation +15.82 %.
+GRT usage 47.53 %, congestion 4 (0/1/3), M4 only 7.07 % used; clean macro
+guides. DRT initial route **103,466**; pass 1 **81,422** (log count).
+
+Two findings from g14's `drc-1` report:
+
+1. **Macro class is gone.** At pass 1: 18,389 signal-vs-signal (91.9 %),
+   1,617 power (8.1 %), 8 macro pin (0.0 %); all regions are cell areas/cell
+   channel (above band 12,947, channel 1 3,490, right band 3,425). The GRT 0.0
+   fix removed the macro interior and edge classes completely.
+2. **The DRC report writer caps each violation type at 10,000.** `drc-1` has
+   20,014 records = 10,000 `Short` + 10,000 `Metal Spacing` (both Metal2)
+   plus 14 misc, while the log says 81,422. `tools/drt_counts.py` reads the
+   report, so for runs above ~10k per type the per-pass series undercounts and
+   **the log `DRT-0199 Number of violations` line must be used** for the total.
+
+G14 was stopped at the start of iteration 2, before the iteration-3 collapse
+that sram_g12 showed (14,324 -> 1,942 at iteration 3); that was premature: a
+later run must be allowed through iteration 3 before judging a floor.
+
+### 18.4 sram_g15: halos to zero for maximum rows, full 64-pass run
+
+`FP_MACRO_VERTICAL_HALO: 0`, `FP_MACRO_HORIZONTAL_HALO: 0`; same 2 + 1
+coordinates, GRT 0.0/100, obstructions null, track clearance 0, stripes
+every-other true, DRT 64, antenna repair iters 0 (exploratory). Halos are only
+the `cut_rows`/`tapcell` frame: cut_rows now leaves 249 rows / 573,585 sites,
+free row area **1,040,713 µm²** (+51 kµm² over g14), min feasible density
+**0.57**, GPL placed area 701,512 (67.4 % occupancy — actually below g12's
+69.8 %), inflation +14.07 %. The pin faces still open into 205/332/612 µm of
+cell area; there is simply no 10-43 µm row cut around the macros.
+
+Operational note: sram_g12's main 64-pass run (floor 842) was followed by the
+post-DRT antenna loop: check_antennas 55+58 -> 64 diodes -> drt-run-1
+(another 64 passes, ~2.5 h, floor 1638) -> 8 more diodes -> drt-run-2; g12 was
+stopped at the start of run-2. This is why exploratory g13/g14/g15 set
+`DRT_ANTENNA_REPAIR_ITERS: 0`; the final passing run re-enables it.
+
+
 
