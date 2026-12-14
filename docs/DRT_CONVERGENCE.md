@@ -580,6 +580,56 @@ So the bottleneck is a single sentence, and it is checkable on every run: **the
 top macro's body, where signal wires, the power columns and the macro's own
 obstruction geometry meet** — not the corridors, which hold 7 % between them.
 
+## 15. Queued experiment: give macro 2 the corridor the others have
+
+`sram_g9` (floorplan A: 85 µm channels, halo 43, footprints obstructed on
+Metal2–Metal4, clearance 0) reached pass 22 at 4,769 violations:
+
+| region | pass 22 |
+|---|---|
+| **inside macro 2** (top; corridor = 43 µm of halo, then 6,038 cells in 249 µm) | **2,769 — 58 %** |
+| inside macro 1 (corridor = 85 µm, empty) | 581 |
+| inside macro 0 (corridor = 85 µm, empty) | 232 |
+| channel 1 / channel 0 | 342 / 9 |
+| cell area above the band / right of it | 762 / 246 |
+
+Three identical macros, three different corridors, and the counts track the
+corridor: 232, 581, 2,769. The queued change is therefore two numbers:
+
+```json
+"FP_MACRO_VERTICAL_HALO": 85,     // was 43
+"GRT_ADJUSTMENT": 0.5,            // was the 0.3 default; ORFS says higher eases DRT
+```
+
+Halo 85 gives macro 2 the same cell-free corridor as the other two and still
+leaves 207 µm of cells above the band — 356 kµm² there plus 702 kµm² right of it,
+against 423 kµm² of cells at a 55 % target. The GRT adjustment is orthogonal and
+free to try in the same run.
+
+Expected, honestly: macro 2 falling into the 600–900 bracket macro 1 occupies,
+i.e. a total around 2,300–2,600. That is *below* the abandoned floorplan's 2,283
+plateau only if the other classes also fall, and it is **not** DRC-clean. The
+arithmetic is in §15.1.
+
+### 15.1 The ladder after this run, and the ceiling of configuration
+
+| step | change | targets | cost |
+|---|---|---|---|
+| 2 | one-pass `detailed_route` probe to establish whether `dbObstruction` is honoured at all (GRT's Metal4 resource did not move when 152 kµm² were blocked) | the 1,362 signal-vs-signal markers *inside* the array | 20 min |
+| 3 | if inert: point `MACROS.lef` at a project-local LEF whose `OBS` covers the footprint | same class, via the form TritonRoute certainly honours | a LEF copy + one config line |
+| 4 | `EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER: false` (17 → 10 stripe pairs per macro) | the 837 power + 688 macro-pin markers inside the array | PDN re-run + a PSM/IR check |
+| 5 | shared store: one `2P_256x32`, three 64-word windows (`docs/SHARED_STORE_PROPOSAL.md`) | removes two pin faces structurally | RTL + re-verification |
+
+The ceiling is worth stating plainly: with 58 % of the residual inside one macro
+whose face still needs 150 nets, and ~600 each left even in the *empty* 85 µm
+corridors, the configuration ladder plausibly lands at **1.8–2.4 k** — better than
+the old plateau, still not zero. Only step 5 changes the class of the problem.
+
+**This configuration is for the next run.** It must not be used to resume
+`sram_g9`: a resumed run re-reads `src/config.json`, and the floorplan numbers in
+that run's own record are what its results mean.
+
+
 Why the floorplan of record was chosen on the two metrics this section says
 mislead — GRT usage and pass-0 count — is recorded in
 `docs/IHP_SRAM_INTEGRATION.md` §4, along with the rule that replaces them.
