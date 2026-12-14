@@ -133,7 +133,7 @@ def straps_and_die(def_path):
     return (die[0] if die else None), (die[1] if die else None), straps
 
 
-def draw(ax, recs, rects, straps, die, title):
+def draw(ax, recs, rects, straps, die, title, crop=None):
     width = die[0] or 1724.16
     height = die[1] or 710.64
     for net, x, w in straps:
@@ -151,6 +151,9 @@ def draw(ax, recs, rects, straps, die, title):
                    label=f"{layer} ({len(pts)})", zorder=3)
     ax.set_xlim(0, width)
     ax.set_ylim(0, height)
+    if crop:
+        ax.set_xlim(crop[0], crop[2])
+        ax.set_ylim(crop[1], crop[3])
     ax.set_aspect("equal")
     ax.set_title(title, fontsize=9)
     ax.set_xlabel("x (µm)", fontsize=7)
@@ -168,6 +171,8 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--pdk-root", default=os.environ.get("PDK_ROOT", os.path.expanduser("~/ttsetup/pdk")))
     ap.add_argument("--pdn-def", default=None, help="PDN DEF to take the Metal4 stripes from (default: inside run_dir)")
+    ap.add_argument("--crop", nargs=4, type=float, metavar=("X0", "Y0", "X1", "Y1"),
+                    help="zoom the plot to this window (um)")
     args = ap.parse_args()
 
     reps = reports(args.run_dir)
@@ -210,10 +215,11 @@ def main():
             sys.exit(f"no report for pass {n}; have {sorted(reps)}")
         recs = parse_report(reps[n])
         fig, ax = plt.subplots(figsize=(15.5, 6.6))
-        draw(ax, recs, rects, straps, die, f"pass {n} — {len(recs)} violations")
+        draw(ax, recs, rects, straps, die, f"pass {n} — {len(recs)} violations", crop=args.crop)
         fig.tight_layout()
-        dest = os.path.join(out_dir, f"pass-{n:02d}.png")
-        fig.savefig(dest, dpi=150)
+        tag = "" if not args.crop else "-crop"
+        dest = os.path.join(out_dir, f"pass-{n:02d}{tag}.png")
+        fig.savefig(dest, dpi=160)
         print(dest, counts[n])
 
 

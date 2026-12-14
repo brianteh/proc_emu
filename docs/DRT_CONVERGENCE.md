@@ -408,3 +408,60 @@ python3 tools/drt_map.py runs/<tag> --pass 10  # one pass
 For looking at a run live rather than drawing one pass — the OpenROAD web viewer,
 headless screenshots of it, and the layer panel that makes the power grid legible
 — see `docs/VIEWING_LAYOUT.md`.
+
+## 12. What is actually wrong (pass 15, 2026-12-14)
+
+Classifying the pass-15 report (3,415 violations) by region, layer and the nets
+involved, with the macro rectangles and channel heights drawn in:
+
+| where | count | share |
+|---|---|---|
+| inside the three SRAM bodies | 1,856 | 54 % |
+| the 15.37 µm channel between macro rows 1 and 2 | 1,113 | 33 % |
+| in the channel between rows 0 and 1 | 43 | 1 % |
+| above the band | 423 | 12 % |
+| the empty right half of the die | 1 | 0.03 % |
+
+| layer | count |
+|---|---|
+| Metal4 | 2,195 (64 %) |
+| Metal2 | 656 |
+| Metal3 | 538 |
+| Via3 | 26 |
+
+| nets involved | count |
+|---|---|
+| signal against signal | 2,169 |
+| touching VPWR/VGND or a macro pin | 1,267 |
+
+So the residual is **not** the strap-edge class the day was spent on. It is
+signal-to-signal shorts, inside and around the SRAMs, and the geometry says why:
+
+- the macro has **150 signal pins, all on one face, all on Metal2** (LEF
+  `RECT` shapes at the edge, 0.26 µm tall);
+- each macro's escape therefore lands in a **15.37 µm channel**, which offers
+  about 36 Metal1 + 32 Metal3 horizontal tracks (≈68) for those 150 nets, and
+  Metal1/Metal3 are obstructed everywhere *over* the macro body, so they cannot
+  be spread out there;
+- what is left over the arrays is the **Metal4 gutters** between the macro's own
+  power columns — 4.42 µm of gutter per 8.84 µm pitch, i.e. ~9 tracks, carrying
+  every signal that wants to cross the band;
+- and the die's right half, where there is nothing but standard cells, has
+  **one** violation.
+
+That is a floorplan problem, not a strap problem: three 703 × 74.87 µm macros
+stacked with 15.37 µm between them put a 150-pin escape into a corridor built
+for roughly a fifth of that traffic, on a die whose top signal layer is also its
+power layer.
+
+It also settles the change list: D2 (block Metal4 over the macros) would remove
+the only through-path over the arrays and must **not** be run; D1/D4/D3/clearance
+all act on the straps, i.e. the wrong object. The layout that measured best on
+global routing (64.16 % on the tight stack) is the one that cannot be
+detail-routed — GRT overflow was the wrong objective function for this choice.
+
+The remaining honest move is a floorplan with real channels (the 85 µm-channel
+variant, or 2 + 1 placement), which earlier measured *worse* on GRT (66.5 % /
+67.9 %) and may well be the one that routes: the band would be
+3 × 74.87 + 2 × 85 ≈ 395 µm of the 710 µm core height, leaving ~947 kµm² for
+logic at ~55 % density — enough for the 447 kµm² of cells.
