@@ -55,6 +55,26 @@ async def test_top_id_and_registers(dut):
 
 
 @cocotb.test()
+async def test_crc_hi_config_roundtrip(dut):
+    """Engine +0x0 is the 32-bit packed CRC-32 high half
+    {CRC_RESID[31:16], CRC_POLY[31:16]}; verify per-engine isolation and
+    that the low halves remain 16-bit readbacks."""
+    dut._log.info("top CRC_HI config roundtrip")
+    sim = await bring_up(dut)
+    packed = {0x10: 0x340BEDB8, 0x20: 0x12345678, 0x30: 0xCAFEBABE}
+    for addr, val in packed.items():
+        await spi_xfer(sim, addr, val)
+    for addr, val in packed.items():
+        rb = await spi_xfer(sim, addr, read=True)
+        assert rb == val, f"CRC_HI[{addr:#04x}] read {rb:#010x} != {val:#010x}"
+
+    await spi_xfer(sim, 0x15, 0x8320)      # engine 0 CRC_POLY low
+    await spi_xfer(sim, 0x18, 0xC6D9)      # engine 0 CRC_RESID low
+    assert (await spi_xfer(sim, 0x15, read=True)) == 0x8320
+    assert (await spi_xfer(sim, 0x18, read=True)) == 0xC6D9
+
+
+@cocotb.test()
 async def test_uart_tx_from_engine_fifo(dut):
     """Load uart_tx, push a byte into the engine TX FIFO, decode the wire."""
     dut._log.info("top UART TX test")

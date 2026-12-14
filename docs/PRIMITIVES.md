@@ -190,8 +190,8 @@ and STA. Two consequences:
 |---|---|
 | `LINE_SPEC` retired, `MATCH` implemented and tested | **done** (`ISA.md`, `pe_engine.v`, `pe_top.v`, `golden.py`, `test_match.py`) |
 | `docs/ISA.md` no longer claims unimplemented symbols | **done** |
-| CRC-32 / reflect | **done** (`pe_engine.v`, `pe_top.v` +0x0 packed highs/readback, `golden.py`, `asm.py` 32-bit, `test_crc32.py` 4 tests incl. chained append, `crc32_mutants.sh` 5/5 killed; lint clean, area +19,876 µm² core) |
+| CRC-32 / reflect | **done** (`pe_engine.v`, `pe_top.v` +0x0 packed highs/readback + `test_top.py::test_crc_hi_config_roundtrip`, `golden.py`, `asm.py` 32-bit, `test_crc32.py` 4 tests incl. chained append, `crc32_mutants.sh` 5/5 killed; lint clean, area +19,876 µm² core) |
 | Symbol table | **deferred** (g12 congestion: wide ROM/mux) |
 | Edge capture | **deferred** (g12 congestion: RAM + host read port) |
-| programmable `stuff_thr` register (`CODEC_CFG[13:10]`) | **done** (`pe_engine.v`, `golden.py`, `test_stuff_thr.py` 5 tests, `stuff_thr_mutants.sh` 5/5 killed; engine 34/34 both sims, top 24/24 both sims, lint clean, +360.0 µm² core) |
+| programmable `stuff_thr` register (`CODEC_CFG[13:10]`) | **done** (`pe_engine.v`, `golden.py`, `test_stuff_thr.py` 5 tests, `stuff_thr_mutants.sh` 5/5 killed; engine 34/34 both sims, top 25/25 both sims, lint clean, +360.0 µm² core) |
 | COBS/SLIP escape, pulse-width, bit-reverse | not implemented — no free opcode (0x0..0xF all used); COBS/SLIP can already be built from `MATCH` + FIFO + loops; revisit only with a redundancy swap |
