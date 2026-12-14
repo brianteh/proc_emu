@@ -47,7 +47,10 @@ Two engines, invented protocols on both sides, host used only as the loader:
 So all four class combinations are exercised: sync→async, async→sync,
 async→async, and sync→sync, each with at least one rate-mismatched variant.
 
-Suite: **15/15** (`test_top` + `test_translate`).
+Suite: **15/15** (`test_top` + `test_translate`), the count at the time of this
+run; `DIFFERENTIATION.md` quotes 17/17 for the same pair from a later run, and
+the suites have grown again since (read `results.xml` for the current number,
+not these records).
 
 ## Flow control for a sustained sync→sync mismatch
 

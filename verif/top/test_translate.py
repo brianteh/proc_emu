@@ -22,7 +22,8 @@ the existing top tests exercise; vpin 3 (ui_in[6]) carries received data.
 
 import cocotb
 
-from harness_top import TopSim, bring_up, load_engine, spi_xfer, start_engine
+from harness_top import (TopSim, bring_up, eng_base, load_engine, spi_xfer,
+                         start_engine)
 from linecode import async8n2_wave, decode_async8n2, decode_uart, uart_wave
 
 RX_VP = 3                                    # ui_in[6]
@@ -542,7 +543,7 @@ async def dup_uart_in(sim, byte, bp=64):
 
 async def dup_wait_tx(sim, eng, limit=60):
     """Wait until an engine's TX FIFO holds a byte (the bridge delivered)."""
-    base = 0x10 + 0x10 * eng
+    base = eng_base(eng)
     for _ in range(limit):
         st = await spi_xfer(sim, base + 0xB, read=True, ext_in=DUP_EXT)
         if st & 0x1F:

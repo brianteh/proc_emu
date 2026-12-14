@@ -408,11 +408,15 @@ true and both incomplete.
   for those protocols the floors remain necessary-but-not-sufficient for a
   real link.
 - **There is no break detector.** A UART receiver resyncs on a data falling
-  edge, so a line held low wedges it until the line returns to idle;
-  `test_a_held_low_line_is_decoded_as_data_not_a_break` drives that waveform, and
-  the receiver has no break-detection state to recover into — a real break
-  condition would be reported to the host by a different mechanism, which the
-  microcode does not implement.
+  edge, so a line held low is never reported as a break: with no falling edge
+  in front of it, nothing happens at all and the receiver stays armed
+  (`test_low_line_is_attended_only_from_a_falling_edge`, first half); with one
+  in front of it, the frame after the low is decoded from the middle of its
+  own bits (`0xCB` in 8E1, `0xEB` in 8O1, never the transmitted byte). The
+  receiver does not wedge — it is still waiting, and the byte after the low
+  is either replaced or lost depending on the stop sample. Reporting a break
+  to the host would need a different mechanism, which the microcode does not
+  implement.
 - **I2C target assumes a >=6-cycle (100 ns) peer SDA hold.** The discriminator
   needs ~6 engine cycles after the SCL fall before it can read SDA reliably;
   `t_HD;DAT` minimum in standard/fast mode is 0 ns, so a conformant master that

@@ -57,7 +57,8 @@ from cocotb.triggers import (ClockCycles, FallingEdge, SimTimeoutError,
                              ValueChange, with_timeout)
 from cocotb.utils import get_sim_time
 
-from harness_top import bring_up, load_engine, spi_xfer, start_engine
+from harness_top import (bring_up, eng_base, load_engine, rx_count_from,
+                         spi_xfer, start_engine)
 
 # ---------------------------------------------------------------- the bench
 BENCH_CLK_NS = 10        # harness_top clocks the chip at 100 MHz
@@ -280,9 +281,11 @@ async def wire_frame(dut, sim, n_edges, cap_cycles):
 
 # ------------------------------------------------------------- the host view
 async def rx_count(sim):
-    """pe_top engine +0xC RX_STATUS: count is (status >> 1) & 0x1F."""
-    st = await spi_xfer(sim, ENG1 + RX_STATUS, read=True, ext_in=RX_EXT)
-    return (st >> 1) & 0x1F
+    """Engine 1's own RX FIFO depth (pe_top +0xC RX_STATUS: head[7:0] at
+    [15:8], count at [5:1], full at [0]), read without popping. rx_count_from
+    owns the decode, so the shift lives in one place."""
+    st = await spi_xfer(sim, eng_base(1) + RX_STATUS, read=True, ext_in=RX_EXT)
+    return rx_count_from(st)
 
 
 async def rx_bytes(sim):

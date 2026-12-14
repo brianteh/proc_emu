@@ -38,7 +38,8 @@ The checks below trust neither program:
 import cocotb
 from cocotb.triggers import FallingEdge
 
-from harness_top import bring_up, load_engine, spi_xfer, start_engine
+from harness_top import (bring_up, eng_base, load_engine, rx_count_from,
+                         spi_xfer, start_engine)
 
 # Pin plan (docs/ISA.md, chip top): vpin 8 = uio[3], the UART TX of the demo
 # programs; vpin 3 = ui_in[6], the receive pin those programs read.
@@ -213,10 +214,12 @@ async def drive_frame(sim, bits, bp, tail_bits=3, lead_bits=2):
 
 
 async def rx_count(sim):
-    """pe_top +0xC RX_STATUS is {head[7:0] at 15:8, 2'd0, count[5:1],
-    full at bit 0} -- the count is shifted by one, it is not the host layout."""
-    st = await spi_xfer(sim, ENG1 + RX_STATUS, read=True, ext_in=1 << RX_VPIN)
-    return (st >> 1) & 0x1F
+    """Engine 1's own RX FIFO depth (pe_top +0xC RX_STATUS is
+    {head[7:0] at 15:8, 2'd0, count[5:1], full at bit 0}): the count is
+    shifted by one, it is not the host layout. rx_count_from decodes it."""
+    st = await spi_xfer(sim, eng_base(1) + RX_STATUS, read=True,
+                        ext_in=1 << RX_VPIN)
+    return rx_count_from(st)
 
 
 async def rx_pop(sim):

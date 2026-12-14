@@ -90,8 +90,8 @@ import os
 
 import cocotb
 
-from harness_top import (bring_up, load_engine, load_program, spi_xfer,
-                         start_engine)
+from harness_top import (bring_up, eng_base, load_engine, load_program,
+                         rx_count_from, spi_xfer, start_engine)
 
 # ---------------------------------------------------------------- the program
 TX_STEM = "ps2_device_tx"
@@ -228,12 +228,13 @@ class PS2Bus:
                               ext_uio=self.ext_uio())
 
     async def rx_count(self):
-        """Engine 0 RX FIFO depth (0x1C: [0] full, [5:1] count)."""
-        return ((await self.host(0x1C, read=True)) >> 1) & 0x1F
+        """Engine 0 RX FIFO depth (`+0xC` RX_STATUS: head[7:0] at 15:8,
+        count[5:1], full at bit 0), decoded by harness_top.rx_count_from."""
+        return rx_count_from(await self.host(eng_base(0) + 0xC, read=True))
 
     async def rx_bytes(self):
-        st = await self.host(0x1C, read=True)
-        n = (st >> 1) & 0x1F
+        st = await self.host(eng_base(0) + 0xC, read=True)
+        n = rx_count_from(st)
         return [(await self.host(0x1A, read=True)) & 0xFF for _ in range(n)]
 
     async def tx_count(self):

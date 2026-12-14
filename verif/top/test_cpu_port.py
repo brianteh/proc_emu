@@ -24,7 +24,8 @@ Two claims are measured here, not inferred:
 
 import cocotb
 
-from harness_top import (bring_up, load_engine, spi_xfer, start_engine)
+from harness_top import (bring_up, eng_base, load_engine, rx_count,
+                         rx_count_from, spi_xfer, start_engine)
 from linecode import decode_uart, uart_wave
 
 CPU_CLK, CPU_MOSI, CPU_CS = 0, 1, 2       # engine vpins -> ui_in[3..5]
@@ -129,13 +130,14 @@ async def test_cpu_port_ready_follows_the_rx_fifo(dut):
         await cpu_frame(sim, 0x11 + i)
     for _ in range(40):                       # let the frame tail settle
         await sim.step(ext_in=CPU_IDLE)
-    st = await spi_xfer(sim, 0x1C, read=True, ext_in=CPU_IDLE)   # RX_STATUS
+    st = await spi_xfer(sim, eng_base(0) + 0xC, read=True,
+                        ext_in=CPU_IDLE)   # RX_STATUS
     # pe_top: {16'd0, head[15:8], 2'd0, count[5:1], full[0]}
-    rx_count, rx_full = (st >> 1) & 0x1F, st & 1
-    dut._log.info("RX count %d  full %d  READY %d", rx_count, rx_full,
+    rx_depth, rx_full = rx_count_from(st), st & 1
+    dut._log.info("RX count %d  full %d  READY %d", rx_depth, rx_full,
                   ready(sim))
-    assert rx_count == 8 and rx_full == 1, (
-        f"the RX FIFO holds {rx_count} bytes (full={rx_full}), not 8, so the "
+    assert rx_depth == 8 and rx_full == 1, (
+        f"the RX FIFO holds {rx_depth} bytes (full={rx_full}), not 8, so the "
         f"frames did not all reach it")
     assert ready(sim) == 0, "READY stayed high with a full RX FIFO"
     assert ovr(sim) == 1, (
@@ -218,17 +220,16 @@ async def test_link_ack_byte(dut):
     await start_engine(sim, 0)
 
     async def wait_rx(eng, n, limit=400):
-        base = 0x10 + 0x10 * eng
-        st = 0
+        seen = 0
         for _ in range(limit):
-            st = await spi_xfer(sim, base + 0xC, read=True)
-            if ((st >> 1) & 0x1F) >= n:
+            seen = await rx_count(sim, eng)
+            if seen >= n:
                 return
         raise AssertionError(
-            f"engine {eng}: only {((st >> 1) & 0x1F)} of {n} bytes arrived")
+            f"engine {eng}: only {seen} of {n} bytes arrived")
 
     async def pop_rx(eng, n):
-        base = 0x10 + 0x10 * eng
+        base = eng_base(eng)
         return [(await spi_xfer(sim, base + 0xA, read=True)) & 0xFF
                 for _ in range(n)]
 

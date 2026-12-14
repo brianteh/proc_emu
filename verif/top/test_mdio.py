@@ -68,8 +68,8 @@ What is asserted:
 
 import cocotb
 
-from harness_top import (bring_up, load_engine, load_program, spi_xfer,
-                         start_engine)
+from harness_top import (bring_up, eng_base, load_engine, load_program,
+                         rx_count_from, spi_xfer, start_engine)
 
 # The program is the source of truth for its own clock, pins and class.
 WORDS, CFG = load_program("mdio_master")
@@ -86,7 +86,7 @@ ENG_CLK_HZ = 60e6               # the chip's target clock (AGENTS.md §3.5)
 OD_MASK = 1 << MDIO_VP          # PIN_CLASS: vpin 6 open-drain
 MDIO_BIT = 1 << (MDIO_VP - 5)   # uio_oe / uio_out bit for the MDIO vpin
 MDC_BIT = 1 << (MDC_VP - 5)     # uio_oe / uio_out bit for the MDC vpin
-RX_STATUS = 0x1C                # engine 0 RX FIFO status
+RX_STATUS = eng_base(0) + 0xC    # engine 0 RX FIFO status
 RX_DATA = 0x1A                  # engine 0 RX FIFO data
 HOST_STATUS = 0x01              # global STATUS: [0] irq
 # The auto-clock runs one shift per instruction and the low phase of the MDC
@@ -324,7 +324,7 @@ class MdioPhy:
         return [e["wire"] for e in self.edges[before:before + FRAME_EDGES]]
 
     async def rx_bytes(self):
-        n = ((await self.host(RX_STATUS, read=True)) >> 1) & 0x1F
+        n = rx_count_from(await self.host(RX_STATUS, read=True))
         return [(await self.host(RX_DATA, read=True)) & 0xFF for _ in range(n)]
 
     async def irq(self):

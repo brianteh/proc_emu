@@ -127,7 +127,7 @@ register map is exercised the way a Pico would exercise it.
 | `test_cpu_port.py` | an engine program acting as the host's byte path, full duplex |
 | `test_spi_modes.py` | SPI modes 0-3: SCK idle level, change/sample edge per (CPOL,CPHA), data-valid window, both roles |
 | `test_i2c_target.py` | an I2C target against an independent wired-AND master: address ACK/NACK sweep, SDA stability, STOP->START, empty-FIFO liveness |
-| `test_uart_parity.py` | 8E1/8O1 against a hand-written parity oracle: parity slot position and value, corruption rejected with recovery |
+| `test_uart_parity.py` | 8E1/8O1 against a hand-written parity oracle: parity slot position and value, corruption rejected with recovery, the skew/no-idle floors, 9N1 transmit, and a held-low line asserted in both directions (no fall in front → not attended; a fall in front → the following byte is decoded from mid-frame) |
 | `test_codec_cpol.py` | the SPI phasing bits co-simulated cycle-by-cycle against `tools/golden.py` (engine level) |
 | `test_parity_cosim.py` | the parity programs against the cycle-exact model, including the width-1 CRC geometry and measured bit-period floors (engine level) |
 | `test_spi_multi.py` | packet-chained SPI: N bytes in ONE CS window at the same half-bit grid, with the unchained pause as the negative control |
@@ -137,7 +137,7 @@ register map is exercised the way a Pico would exercise it.
 | `test_onewire.py` | a 1-Wire master against a DS18B20-shaped wired-AND peer: reset/presence/slot windows, ROM + scratchpad, plus late-presence and push-pull refusals |
 | `test_ps2.py` | a PS/2 device in both directions: the 11-clock frame, odd parity, the inhibit rule, and five refusal cases (parity, data bit, odd-weight parity, stop, start) |
 | `test_jtag.py` | a JTAG TAP: reset from every state, BYPASS and IDCODE only, an exact IR decode that sends undefined opcodes to BYPASS, and the standard Shift-IR exit (last bit clocked with TMS=1) |
-| `test_can.py` | CAN 2.0A on one wired-AND pin: CRC-15 against the published check value, hardware stuffing, the ACK slot driven by the *receiver* in a real two-node exchange, and refusal cases for SOF/RTR/IDE/r0/DLC/delimiter |
+| `test_can.py` | CAN 2.0A on one wired-AND pin: CRC-15 against the published check value, hardware stuffing, the ACK slot driven by the *receiver* in a real two-node exchange, the receiver's sample grid asserted against the engine's own `bit_dly` ticks (101 samples, 2-cycle bound), and refusal cases for SOF/RTR/IDE/r0/DLC/delimiter |
 | `test_ir_nec.py` | IR NEC envelope: the 9.000/4.500 ms leader measured from edges, 32 slots classified by SPACE, a peer-built frame decoded, and complement/leader refusals (the bad-complement bytes are pushed and flagged, never silently dropped) |
 | `test_midi.py` | MIDI electrical framing at 31250 baud: LSB-first 8N1 on the wire, a peer at ±5 % with an idle bit and contiguous windows, a missing stop bit refused, and a wrong baud not autodetected |
 | `test_ws2812.py` | WS2812B cells: every cell exactly `3 × BIT_PERIOD` cycles, GRB order on a non-palindromic pixel, the reset gap from the last falling edge, and push-pull drive with the line idling LOW |
@@ -251,7 +251,13 @@ sigrok-cli -i build/waves/uart_tx.icarus.vcd -I vcd --show
 1. Add the program to `programs/` and to `run_rtl_test.sh`'s assembly loop is
    automatic (`programs/*.asm`); the engine bench loads from `build/`.
 2. Write the test against `load_and_start` + `CoSim` so every cycle is compared
-   — never against the RTL's pins alone.
+   — never against the RTL's pins alone. In the chip-top bench, use
+   `harness_top.eng_base(eng)` for the register base and
+   `rx_count(sim, eng, ext_in=...)` / `rx_count_from(status)` for the RX FIFO
+   depth: the base (`0x10 + 0x10*eng`) and the `{head[7:0], 2'b0, count[5:1],
+   full}` layout of `+0xC` are now defined once, in the harness, and a
+   hand-rolled `(status >> 1) & 0x1F` is the drift this removed (the top's
+   FIFO is 8 deep, so the count saturates below the field width).
 3. Add a wire peer for the frame, not just byte assertions.
 4. Run both simulators.
 5. If the change is to the datapath, add a mutant that the new test must kill.

@@ -166,6 +166,64 @@ def out_map(cfg):
             (cfg["map"]["DATA"] & 0x1F))
 
 
+# ------------------------------------------------- engine register access
+# src/pe_top.v, header: "per engine e, base 0x10 + 0x10*e"; the three engines
+# therefore sit at 0x10, 0x20 and 0x30, and a per-engine address is
+# `eng_base(e) + <offset>` where the offsets (+0xB TX_STATUS, +0xC RX_STATUS,
+# ...) are the ones docs/HOST_INTERFACE.md and pe_top.v list.
+RX_STATUS_OFFSET = 0xC
+
+
+def eng_base(eng):
+    """The host-register base of engine `eng` (0, 1 or 2).
+
+    src/pe_top.v: "per engine e, base 0x10 + 0x10*e", so engine 0 -> 0x10,
+    engine 1 -> 0x20, engine 2 -> 0x30. Any other engine is an error: the
+    chip has three, and a fourth base would silently read the top's global
+    registers (0x00..0x0F) or nothing at all."""
+    if eng not in (0, 1, 2):
+        raise ValueError(
+            f"engine must be one of the three engines 0, 1, 2 "
+            f"(bases 0x10, 0x20, 0x30), got {eng!r}")
+    return 0x10 + 0x10 * eng
+
+
+def rx_count_from(status):
+    """The RX FIFO depth out of a raw per-engine `+0xC` RX_STATUS word.
+
+    src/pe_top.v:399-401 (the per-engine read case):
+
+        4'hC: h_rdata = {16'd0,
+                         (rx_count0 != 5'd0) ? rx_head0 : 8'd0,
+                         2'd0, rx_count0, rx_full0};
+
+    i.e. head[7:0] at [15:8] (zero when the FIFO is empty), two zero bits at
+    [7:6], the 5-bit count at [5:1] and `full` at [0]. The count is shifted
+    one place right of the host FIFOs' layout (0x05/0x06 put [4:0] count and
+    [5] full), so decoding it in one place is the point: a caller that
+    re-derives it by hand is one edit away from reading a stale field.
+
+    The chip top's per-engine FIFO is 8 deep (src/pe_top.v:62, FIFO_DEPTH),
+    so this saturates at 8 even though the field is 5 bits wide: 31 is not a
+    reachable count at this level."""
+    return (status >> 1) & 0x1F
+
+
+async def rx_count(sim, eng, ext_in=0):
+    """Read engine `eng`'s RX_STATUS (`eng_base(eng) + 0xC`) over the host
+    SPI and return the RX FIFO depth, without popping anything.
+
+    `ext_in` is held on the engine vpins for the whole transaction, as
+    spi_xfer does; a receive pin left at the wrong level can clock an edge,
+    so callers pass the idle pattern their stimulus uses.
+
+    The decode is rx_count_from's: head[7:0] at [15:8], count[5:1], full[0].
+    The top's FIFO is 8 deep, so the count saturates at 8."""
+    status = await spi_xfer(sim, eng_base(eng) + RX_STATUS_OFFSET, read=True,
+                            ext_in=ext_in)
+    return rx_count_from(status)
+
+
 async def load_engine(sim, eng, stem, bp=None, ext_in=0, ext_uio=0, maps=None,
                       apply_pin_class=True):
     """Load program + config for one engine through the host SPI.
@@ -181,7 +239,7 @@ async def load_engine(sim, eng, stem, bp=None, ext_in=0, ext_uio=0, maps=None,
     words, cfg = load_program(stem)
     if maps:
         cfg["map"] = {**cfg["map"], **maps}
-    base = 0x10 + 0x10 * eng
+    base = eng_base(eng)
 
     await spi_xfer(sim, base + 0xD, 0, ext_in=ext_in, ext_uio=ext_uio)
     for w in words:
@@ -214,6 +272,6 @@ async def load_engine(sim, eng, stem, bp=None, ext_in=0, ext_uio=0, maps=None,
 
 
 async def start_engine(sim, eng, ext_in=0, ext_uio=0, loopback=False):
-    base = 0x10 + 0x10 * eng
+    base = eng_base(eng)
     await spi_xfer(sim, base + 0x7, 0x0001, ext_in=ext_in,
                    ext_uio=ext_uio, loopback=loopback)

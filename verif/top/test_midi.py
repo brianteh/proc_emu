@@ -48,7 +48,8 @@ What the checks trust:
 
 import cocotb
 
-from harness_top import bring_up, load_engine, spi_xfer, start_engine
+from harness_top import (bring_up, eng_base, load_engine, rx_count_from,
+                         spi_xfer, start_engine)
 from linecode import decode_uart
 
 # Pin plan (docs/ISA.md, chip top): vpin 8 = uio[3] is the MIDI TX line;
@@ -250,10 +251,12 @@ async def push_batch(sim, peer, bytes_, want_total):
 
 
 async def rx_count(sim):
-    """Engine 1 RX_STATUS is {head[7:0], 2'd0, count[5:1], full}; the count
-    is shifted by one and is not the host-FIFO layout."""
-    st = await spi_xfer(sim, ENG1 + RX_STATUS, read=True, ext_in=RX_IDLE)
-    return (st >> 1) & 0x1F
+    """Engine 1's own RX FIFO depth (pe_top +0xC RX_STATUS: head[7:0] at
+    [15:8], count at [5:1], full at [0]), read without popping. The decode
+    is rx_count_from's, so the one-place shift lives in one place."""
+    st = await spi_xfer(sim, eng_base(1) + RX_STATUS, read=True,
+                        ext_in=RX_IDLE)
+    return rx_count_from(st)
 
 
 async def rx_pop(sim):

@@ -100,8 +100,8 @@ What is asserted, and the mutation each check kills:
 
 import cocotb
 
-from harness_top import bring_up, load_engine, load_program, spi_xfer, \
-    start_engine
+from harness_top import bring_up, eng_base, load_engine, load_program, \
+    spi_xfer, start_engine
 
 import os
 
@@ -113,7 +113,7 @@ VP_TDI = CFG["map"]["DIN"]
 VP_TDO = CFG["map"]["DATA"]
 
 ENG = 0
-BASE = 0x10 + 0x10 * ENG
+BASE = eng_base(ENG)
 ENG_CTRL = BASE + 0x7
 TX_DATA = BASE + 0x9
 TX_STATUS = BASE + 0xB       # {26'd0, tx_count0, tx_full0} — src/pe_top.v:398

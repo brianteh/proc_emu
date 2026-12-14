@@ -123,7 +123,8 @@ import os
 
 import cocotb
 
-from harness_top import bring_up, load_engine, load_program
+from harness_top import bring_up, eng_base, load_engine, load_program, \
+    rx_count_from
 from linecode import serial_crc_residue
 
 # ---------------------------------------------------------------- the model
@@ -459,10 +460,6 @@ ENG_TX, ENG_RX, ENG_TX_STATUS, ENG_RX_STATUS = 0x9, 0xA, 0xB, 0xC
 ENG_ENG_CTRL = 0x7
 
 
-def eng_base(eng):
-    return 0x10 + 0x10 * eng
-
-
 # ----------------------------------------------------------------- the bench
 class Wire:
     """One open-drain CAN line: dominant (0) wins over recessive (1).
@@ -763,9 +760,11 @@ async def transmit(wire, frame, bp, lead=4, tail=8):
 
 async def rx_count(wire, eng):
     """pe_top +0xC RX_STATUS is {head[7:0] at 15:8, 2'd0, count[5:1], full}:
-    the count is shifted one place, it is not the host's byte layout."""
+    the count is shifted one place, it is not the host's byte layout.
+    rx_count_from decodes it; the word is still read through the wire so the
+    transfer stays in this bench's per-cycle trace."""
     st = await wire.host_xfer(eng_base(eng) + ENG_RX_STATUS, read=True)
-    return (st >> 1) & 0x1F
+    return rx_count_from(st)
 
 
 async def refuse(dut, frame, what, delivered=0, expect=None, start=None,

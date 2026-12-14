@@ -217,7 +217,7 @@ Reference numbers, so a run that disagrees is a run to investigate:
 | `nix develop .#flow` | openroad 26Q3, yosys 0.71, klayout 0.30.14, magic 8.3.703, netgen 6.2.2605, uv 0.13.10 |
 | `ciel fetch …` | 1.0 GB at `~/ttsetup/pdk/ciel/ihp-sg13/versions/e73adb40…/` |
 | `docker run --rm ghcr.io/librelane/librelane:3.1.0.dev8 …` | LibreLane **v3.1.0.dev8** (7.6 GB image) with openroad 26Q4, yosys 0.70+plugins, klayout 0.30.13, magic 8.3.706, netgen 1.5.331, iverilog 13.0 — these are the versions the harden actually uses; the `.#flow` shell is for inspection and for `ENGINE=podman`-less runs |
-| `make verify` | engine 25/25 Icarus, 25/25 Verilator, 4 mutants killed, `SYNTH_PROBE_OK` — `pe_engine` **271,624 µm²** (49.74 % sequential) |
+| `make verify` | engine 25/25 Icarus, 25/25 Verilator, 4 mutants killed, `SYNTH_PROBE_OK` — **recorded before the protocol batch; the engine suite is 41 and the mutant set 22 today** — `pe_engine` **271,624 µm²** (49.74 % sequential) |
 | `make synth PDK=1` | `tt_um_protoemu` **860,889 µm²** (50.66 % sequential), IHP slow corner, SRAM behavioural |
 
 `make synth PDK=1` maps to the PDK's standard cells instead of generic ones —

@@ -63,8 +63,8 @@ convention verif/top/test_i2c_target.py uses when it reads BP=600 as a
 
 import cocotb
 
-from harness_top import (bring_up, load_engine, load_program, spi_xfer,
-                         start_engine)
+from harness_top import (bring_up, eng_base, load_engine, load_program,
+                         rx_count_from, spi_xfer, start_engine)
 
 WORDS, CFG = load_program("onewire_master")
 BP = CFG["bit_period"]                 # 32 cycles at 60 MHz (533 ns)
@@ -368,8 +368,9 @@ async def run_until_halted(sim, ow, limit=cyc(4000), dut=None):
 
 
 async def rx_bytes(sim, ow):
-    st = await spi_xfer(sim, 0x1C, read=True, ext_uio=ow.ext_uio())
-    n = (st >> 1) & 0x1F
+    st = await spi_xfer(sim, eng_base(0) + 0xC, read=True,
+                        ext_uio=ow.ext_uio())
+    n = rx_count_from(st)
     return [(await spi_xfer(sim, 0x1A, read=True, ext_uio=ow.ext_uio())) & 0xFF
             for _ in range(n)]
 

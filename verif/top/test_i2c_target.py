@@ -45,8 +45,8 @@ What is asserted (all of it on the wire, never on program state):
 
 import cocotb
 
-from harness_top import (bring_up, load_engine, load_program, spi_xfer,
-                         start_engine)
+from harness_top import (bring_up, eng_base, load_engine, load_program,
+                         rx_count_from, spi_xfer, start_engine)
 
 # The program is the source of truth for its own timing, pins and address.
 WORDS, CFG = load_program("i2c_target")
@@ -239,13 +239,16 @@ class I2CMaster:
 
     # ------------------------------------------------------- chip registers
     async def rx_count(self):
-        """Engine 0's RX FIFO depth, without consuming anything."""
-        return ((await self.host(0x1C, read=True)) >> 1) & 0x1F
+        """Engine 0's RX FIFO depth, without consuming anything.
+        `+0xC` is RX_STATUS: head[7:0] at [15:8], count at [5:1], full at [0]
+        (src/pe_top.v), decoded by harness_top.rx_count_from."""
+        st = await self.host(eng_base(0) + 0xC, read=True)
+        return rx_count_from(st)
 
     async def rx_bytes(self):
         """Drain engine 0's RX FIFO through the host SPI (0x1C status)."""
-        st = await self.host(0x1C, read=True)
-        n = (st >> 1) & 0x1F
+        st = await self.host(eng_base(0) + 0xC, read=True)
+        n = rx_count_from(st)
         return [(await self.host(0x1A, read=True)) & 0xFF for _ in range(n)]
 
     async def tx_push(self, byte):
