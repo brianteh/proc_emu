@@ -38,7 +38,7 @@ budget).
 | Record | `{cycle[15:0], levels[15:0]}` = 32 bits |
 | Stamp | free-running 16-bit cycle counter, **absolute**, wrap at 65 536 cycles (1.09 ms at 60 MHz); the host takes deltas, mirroring how the ISA's own timestamps work |
 | Edge strobe | `|(vpin_rise[15:0] | vpin_fall[15:0])` — the synchroniser already produces both |
-| Depth | 16 records (phase 1); configurable later |
+| Depth | 64 records with the SRAM-reuse variant (§11), 16 in the flop-only plan |
 | Stop | on full. `full` and `overrun` are sticky; an overrun means *edges happened and were not recorded*, which the host must know rather than infer |
 
 16 records at 1 MHz is **480 µs** of bus, and 16 at 115 200 baud is 1.39 ms —
@@ -87,16 +87,21 @@ control, read = status — and takes `0x0E` away from its current *read*:
 
 `CAP_CTRL` (write): `[0]` arm (start capturing), `[1]` clear (empty the buffer
 and clear `full`/`overrun`), `[2]` stop (freeze).
-`CAP_STATUS` (read): `[4:0]` count, `[5]` full, `[6]` overrun, `[7]` armed.
+`CAP_STATUS` (read): `[6:0]` count, `[7]` full, `[8]` overrun, `[9]` armed.
+
+> **Superseded by §11 for the recommended SRAM-reuse variant:** keep global
+> `0x0E` as `BRIDGE_EN` readback and put `CAP_DATA` on **engine-2 `+0x0E`
+> read** instead. That avoids the compatibility break below.
 
 Removing the `0x0E` readback is a small compatibility break and must be said in
 `docs/HOST_INTERFACE.md`: any host reading `0x0E` should read `0x07`.
 
 ## 5. Readout paths
 
-**Phase 1 — host bus (this plan).** One `0x0E` read per record: 5-byte
-transaction ≈ 5.3 µs, so **16 records ≈ 85 µs** to dump. The CPU then has
-`{cycle, levels}` for 16 edges.
+**Phase 1 — host bus (this plan).** One 32-bit read per record: 5-byte
+transaction ≈ 5.3 µs, so **16 records ≈ 85 µs** (flop plan) or **64 records
+≈ 340 µs** (SRAM-reuse variant, §11). The CPU then has `{cycle, levels}` for
+each captured edge.
 
 **Phase 2 — streamed through the crossbar.** Make the capture FIFO a **fifth
 crossbar source** (`BR_EN[4]`, `route4`): its bytes can then go to any
@@ -156,10 +161,11 @@ this should be batched with the other RTL items in `docs/PRIMITIVES.md`
 
 ## 9. Risks and limits, stated up front
 
-1. **Bounded, not live.** 16 edges; a continuous bus overruns in microseconds.
-   A rolling ring with a trigger and pre/post split is the phase-2 answer.
-2. **Two vpins short.** vpins 16–18 are not captured; if those matter, the
-   record needs 19 level bits and a 35-bit record.
+1. **Bounded, not live.** 16 edges in the flop plan, 64 with the SRAM-reuse
+   variant (§11); a continuous bus overruns in microseconds. A rolling ring
+   with a trigger and pre/post split is the phase-2 answer.
+2. **Three vpins short.** vpins 16–18 are not captured; if those matter, the
+   record needs 19 level bits and a 35-bit record (see §11 pin accounting).
 3. **Register-map break** at `0x0E` (documented, one reader affected).
 4. **No trigger in phase 1.** Arming is by host command only; "capture around
    an event" needs the phase-2 trigger.
@@ -255,4 +261,49 @@ harden, so batch it with the remaining RTL items.
 4. Host must halt/clear the engine before arming; add a hardware guard so
    `ENG_CTRL[0]` cannot start the engine while `CAP_STATUS.armed` is set.
 5. The four tests in §7 still apply, with depth 64 instead of 16.
+
+### Pin accounting — capture consumes no pins
+
+The 16-bit `levels` field is not an allocation of 16 physical pins; it is the
+first 16 entries of the 19-vpin engine space. The 24 digital pins break down as:
+
+| Physical pins | Direction | vpins | Count |
+|---|---|---|---|
+| `ui_in[2:0]` | host SPI (CS/SCLK/MOSI) | — | 3 |
+| `ui_in[7:3]` | input-only | 0–4 | 5 |
+| `uio[7:0]` | bidirectional | 5–12 | 8 |
+| `uo_out[0:1]` | host MISO/IRQ | — | 2 |
+| `uo_out[7:2]` | output-only | 13–18 | 6 |
+| **total digital pins** | | | **24** |
+
+So:
+
+- **Input-capable digital pins on the chip: 16** (8 `ui_in` + 8 `uio`).
+- **Engine-facing input-capable vpins: 13** (`ui_in[7:3]` + `uio[7:0]`;
+  the other 3 `ui_in` pins are the host SPI).
+- **Engine-facing output-only vpins: 6** (`uo_out[7:2]`).
+- **Total engine vpins: 19** (`vpins 0–18`).
+
+Capture watches `vpin_sync[15:0]` = **vpins 0–15**, which is:
+
+```text
+vpins 0..12  = all 13 input-capable engine vpins
+vpins 13..15 = 3 of the 6 output-only vpins
+```
+
+Therefore:
+
+| Question | Answer |
+|---|---|
+| Pins consumed by capture | **0** — it is a passive tap |
+| Pins left for engines 0 and 1 | **all 19 vpins**, subject to the existing one-driver rule |
+| Pins whose activity is visible in the log | **16**: every input-capable engine pin + 3 output-only pins |
+| Pins not visible | **3**: vpins 16–18 (`uo_out[5..7]`, output-only) |
+
+“16 of them is captured” is therefore a **record-format** boundary, not a pin
+budget: one 32-bit SRAM word is `{timestamp[15:0], levels[15:0]}`, and
+`19 levels + 16-bit timestamp = 35 bits` does not fit. The alternatives are a
+13-bit timestamp with 19 levels (wrap every 8,192 cycles, ~136 µs at 60 MHz)
+or two words per record (halving depth to 32). Phase 1 keeps 16/16.
+
 
