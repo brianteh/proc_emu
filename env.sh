@@ -19,6 +19,15 @@ if [ -d "$HOME/tools/oss-cad-suite/bin" ]; then
   export PATH="$HOME/tools/oss-cad-suite/bin:$PATH"
 fi
 
+# ... but the venv's cocotb must win the PATH lookup: OSS CAD Suite also ships
+# cocotb-config, and its prebuilt libs want a newer glibc than Ubuntu 22.04
+# (libgpilog.so: __isoc23_strtoul@GLIBC_2.38 at link time, F67). Re-prepend
+# the venv bin after the OSS block so `cocotb-config --makefiles` is the
+# venv's, while `verilator`/`iverilog` still come from OSS CAD Suite.
+if [ -n "${VIRTUAL_ENV:-}" ]; then
+  export PATH="$VIRTUAL_ENV/bin:$PATH"
+fi
+
 if [ -d "$HOME/asic/protoemu" ]; then
   cd "$HOME/asic/protoemu"
 else

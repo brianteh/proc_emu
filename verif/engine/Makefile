@@ -22,7 +22,10 @@ export PYTHONPATH := $(PWD)/../../tools$(if $(PYTHONPATH),:$(PYTHONPATH))
 # WAVES=1 enables FST tracing so tb_engine.v's $dumpvars becomes a file
 # (Verilator ignores $dumpvar without a trace flag — see the 2b log).
 ifeq ($(SIM),verilator)
-COMPILE_ARGS := --timing -Wno-fatal
+# -DPE_SRAM_BEHAV must be repeated here: this assignment resets COMPILE_ARGS
+# (deliberately, so cocotb appends to it), which would drop the define set
+# above and leave the PDK macro as an unresolved module (F66).
+COMPILE_ARGS := --timing -Wno-fatal -DPE_SRAM_BEHAV
 ifeq ($(WAVES),1)
 COMPILE_ARGS += --trace-fst
 endif

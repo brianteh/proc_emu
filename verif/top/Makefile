@@ -45,7 +45,10 @@ COCOTB_TEST_MODULES = test_top,test_translate,test_cpu_port,test_match
 export PYTHONPATH := $(PWD)/../../tools:$(PWD)$(if $(PYTHONPATH),:$(PYTHONPATH))
 
 ifeq ($(SIM),verilator)
-COMPILE_ARGS := --timing -Wno-fatal
+# -DPE_SRAM_BEHAV must be repeated here: this assignment resets COMPILE_ARGS
+# (deliberately, so cocotb appends to it), which would drop the define set
+# above and leave the PDK macro as an unresolved module (F66).
+COMPILE_ARGS := --timing -Wno-fatal -DPE_SRAM_BEHAV
 ifeq ($(WAVES),1)
 COMPILE_ARGS += --trace-fst
 endif

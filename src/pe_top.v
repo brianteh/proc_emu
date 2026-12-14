@@ -61,6 +61,10 @@ module pe_top (
   localparam PROG_DEPTH = 64;
   localparam FIFO_DEPTH = 8;
   localparam HOST_DEPTH = 8;
+  // Host FIFO pointers must wrap at HOST_DEPTH, not at 16 (F65). The arrays
+  // below are HOST_DEPTH entries; a wider pointer indexes past the end and
+  // makes simulation and synthesis disagree.
+  localparam HPTRW = $clog2(HOST_DEPTH);
 
   wire _unused = &{ena, 1'b0};
 
@@ -213,11 +217,11 @@ module pe_top (
 
   // ---------------------------------------------------------- host FIFOs
   reg [7:0]  htx_mem [0:HOST_DEPTH-1];
-  reg [3:0]  htx_wr, htx_rd;
+  reg [HPTRW-1:0] htx_wr, htx_rd;
   reg [4:0]  htx_count;
 
   reg [7:0]  hrx_mem [0:HOST_DEPTH-1];
-  reg [3:0]  hrx_wr, hrx_rd;
+  reg [HPTRW-1:0] hrx_wr, hrx_rd;
   reg [4:0]  hrx_count;
 
   // ------------------------------------------------------- bridge control
@@ -452,25 +456,25 @@ module pe_top (
   // ---------------------------------------------------- host FIFO updates
   always @(posedge clk) begin
     if (!rst_n) begin
-      htx_wr <= 4'd0; htx_rd <= 4'd0; htx_count <= 5'd0;
-      hrx_wr <= 4'd0; hrx_rd <= 4'd0; hrx_count <= 5'd0;
+      htx_wr <= {HPTRW{1'b0}}; htx_rd <= {HPTRW{1'b0}}; htx_count <= 5'd0;
+      hrx_wr <= {HPTRW{1'b0}}; hrx_rd <= {HPTRW{1'b0}}; hrx_count <= 5'd0;
     end else begin
       if (h_htx_push && (htx_count != 5'd8)) begin
         htx_mem[htx_wr] <= h_wdata[7:0];
-        htx_wr <= htx_wr + 4'd1;
+        htx_wr <= htx_wr + 1'b1;
       end
       if (b_htx_pop && (htx_count != 5'd0))
-        htx_rd <= htx_rd + 4'd1;
+        htx_rd <= htx_rd + 1'b1;
       htx_count <= htx_count
                    + ((h_htx_push && (htx_count != 5'd8)) ? 5'd1 : 5'd0)
                    - ((b_htx_pop && (htx_count != 5'd0))   ? 5'd1 : 5'd0);
 
       if (b_hrx_push && (hrx_count != 5'd8)) begin
         hrx_mem[hrx_wr] <= b_hrx_byte;
-        hrx_wr <= hrx_wr + 4'd1;
+        hrx_wr <= hrx_wr + 1'b1;
       end
       if (h_hrx_pop && (hrx_count != 5'd0))
-        hrx_rd <= hrx_rd + 4'd1;
+        hrx_rd <= hrx_rd + 1'b1;
       hrx_count <= hrx_count
                    + ((b_hrx_push && (hrx_count != 5'd8)) ? 5'd1 : 5'd0)
                    - ((h_hrx_pop && (hrx_count != 5'd0))   ? 5'd1 : 5'd0);

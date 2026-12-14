@@ -3,7 +3,8 @@
 > 2026-12-13. Every `src/*.v` file checked against the ten-item summary from
 > Adam Teman's *How to write Synthesizeable RTL* (the "Code Verification
 > Checklist" slide), plus a lint pass. Result: **8 pass, 1 deliberate
-> deviation, 1 qualified deviation, and one real defect found** (F65).
+> deviation, 1 qualified deviation**, and **three defects found and fixed**
+> (F65-F67), each with a regression test or a rebuild behind it.
 > Rules and rationale: `docs/VERILOG_RTL_GUIDELINES.md`.
 
 ## How it was checked
@@ -55,24 +56,51 @@ Two items deserve the reasoning, not just the verdict:
 
 ## Findings
 
-### F65 — the host FIFO pointers are wider than their arrays *(open)*
+### F65 — host FIFO pointers were wider than their arrays *(fixed)*
 
-`pe_top.v` declares 8-entry host FIFOs and **4-bit** pointers
-(`HOST_DEPTH = 8`, `htx_mem[0:7]`, `htx_wr/rd` `[3:0]`, `:215-221`). The
-pointers increment without masking and are used directly as indices
-(`:369,373,459,469,558`), so after the 16th operation they address entries
-8-15, which do not exist. Verilator reports these as WIDTH warnings and
-truncates the index to 3 bits; Icarus ignores out-of-range writes and returns
-X on out-of-range reads. The ring works *only by accident* where the index is
-truncated, and simulations can diverge from silicon.
+`pe_top.v` declared 8-entry host FIFOs and **4-bit** pointers
+(`HOST_DEPTH = 8`, `htx_mem[0:7]`, `htx_wr/rd` `[3:0]`). The pointers
+incremented without masking and indexed the arrays directly, so after the 16th
+operation they addressed entries 8-15. Verilator truncated to 3 bits (worked by
+accident); Icarus ignored out-of-range writes and returned X on reads.
 
-The engine FIFOs do not have this problem: they size their pointers with
-`PTRW = $clog2(FIFO_DEPTH)` (`pe_engine.v:295`).
+Fixed by sizing the pointers like the engine FIFOs:
+`localparam HPTRW = $clog2(HOST_DEPTH); reg [HPTRW-1:0] htx_wr, htx_rd, …`.
+Lint now reports **zero** `htx_/hrx_` width warnings.
 
-Fix: size the host pointers the same way — `localparam HPTRW =
-$clog2(HOST_DEPTH); reg [HPTRW-1:0] htx_wr, htx_rd, hrx_wr, hrx_rd;` — and
-increment by `1'b1`. No test currently pushes enough bytes in one direction to
-cross the wrap, which is why it has survived.
+Two regression tests were added *first* and confirmed to fail on the old RTL:
+`test_host_tx_fifo_wraps_without_reordering` (24 bytes HOST_TX → UART) and
+`test_host_rx_fifo_wraps_without_reordering` (20 received bytes → HOST_RX),
+both checking order across the wrap.
+
+### F66 — `SIM=verilator` dropped `-DPE_SRAM_BEHAV` *(fixed)*
+
+Both `verif/*/Makefile` set the define and later reset `COMPILE_ARGS` for
+Verilator (`COMPILE_ARGS := --timing -Wno-fatal`), so the SRAM macro became an
+unresolved module: `%Error-MODMISSING: RM_IHPSG13_2P_64x32_c2`. The define is
+now repeated in the Verilator assignment. With that, both suites run on
+Verilator for the first time with the SRAM store.
+
+### F67 — OSS CAD Suite's cocotb shadowed the venv's *(fixed in `env.sh`)*
+
+`env.sh` activates the venv and then prepends OSS CAD Suite's `bin`, which also
+ships `cocotb-config`. The makefiles therefore used OSS's cocotb (Python 3.11,
+built for glibc 2.38) and the Verilator link failed on Ubuntu 22.04:
+`libgpilog.so: undefined reference to __isoc23_strtoul@GLIBC_2.38`. `env.sh`
+now re-prepends `$VIRTUAL_ENV/bin` after the OSS block, so `cocotb-config`
+comes from the venv while `verilator`/`iverilog` still come from OSS CAD Suite.
+
+## Results after the fixes (2026-12-13)
+
+| Check | Icarus 14.0 | Verilator 5.055 |
+|---|---|---|
+| Engine suite | **25/25 PASS** | **25/25 PASS** |
+| Top suite (incl. 2 new wrap tests) | **24/24 PASS** | **24/24 PASS** |
+| Mutants (w2 + w3) | **8/8 killed** | (killed via Icarus) |
+| Lint | — | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; host FIFO width warnings 0 |
+
+The synthesis probe (`tools/w1_build.sh --synth`) was not run: it needs the
+IHP liberty from `CIEL_PDK_ROOT`, and the PDK is not installed here.
 
 ### Dead logic and style (no behaviour change)
 
@@ -85,7 +113,7 @@ cross the wrap, which is why it has survived.
 | `sh[7]`, `wr_sh[31:24]` | `spi_slave.v:63,64` | partial words unused |
 | `a_din` | `pe_sram_64x32.v:21` | port A is read-only by design |
 | engine sticky wires unconnected | `pe_top.v:144-148` | **known gap**, documented in `docs/DATA_PATH.md:45-48`: timeout/overflow/stuff/CRC flags never reach the host |
-| `project.v` has no `timescale` | `src/project.v` | Verilator errors with TIMESCALEMOD unless suppressed; add `timescale 1ns/1ps` like the other files |
+| `project.v` had no `timescale` | `src/project.v` | **fixed** — added `timescale 1ns/1ps`, so Verilator no longer errors with TIMESCALEMOD |
 | `om*_x == vp` comparisons | `pe_top.v:589-599` | 5-bit vs 32-bit loop variable; benign, silence by making the loop variable `[4:0]` |
 
 ## What this audit does not prove

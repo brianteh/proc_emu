@@ -155,3 +155,70 @@ async def test_spi_uart_zero_host_bridge(dut):
 
     assert got == [0x5A, 0xA5, 0x00], (
         f"zero-host loopback received {[hex(b) for b in got]}")
+
+# ---------------------------------------------------------------- F65 regression
+# The host FIFO pointers are $clog2(HOST_DEPTH) wide; before F65 they were four
+# bits into eight-entry arrays, so the 17th operation aliased. Both tests move
+# more than 16 bytes through one host FIFO and check the ORDER, which is what a
+# wrapping pointer corrupts.
+
+
+@cocotb.test()
+async def test_host_tx_fifo_wraps_without_reordering(dut):
+    """24 bytes through HOST_TX -> engine 0 UART: order is preserved."""
+    dut._log.info("top host TX FIFO wrap test")
+    sim = await bring_up(dut)
+    idle = 1 << 3
+
+    await load_engine(sim, 0, "uart_tx", bp=16, ext_in=idle)
+    await spi_xfer(sim, 0x0B, 0x80, ext_in=idle)   # route 3 -> dest 0
+    await spi_xfer(sim, 0x07, 0x08, ext_in=idle)   # enable source 3
+    await start_engine(sim, 0, ext_in=idle)
+
+    sent = [0x30 + i for i in range(24)]
+    for b in sent:
+        for _ in range(4000):                      # wait for HOST_TX room
+            st = await spi_xfer(sim, 0x05, read=True, ext_in=idle)
+            if (st & 0x01) == 0:                   # full bit is [0]
+                break
+            await sim.step(ext_in=idle)
+        await spi_xfer(sim, 0x03, b, ext_in=idle)
+        for _ in range(4):
+            await sim.step(ext_in=idle)
+
+    for _ in range(24 * 12 * 16 + 4000):
+        await sim.step(ext_in=idle)
+
+    frames = decode_uart(sim.uart_log, 16)
+    assert frames[:len(sent)] == sent, (
+        f"host TX FIFO order broken after the wrap: "
+        f"{[hex(f) for f in frames[:len(sent)]]}")
+
+
+@cocotb.test()
+async def test_host_rx_fifo_wraps_without_reordering(dut):
+    """20 received bytes -> bridge -> HOST_RX, popped as they arrive."""
+    dut._log.info("top host RX FIFO wrap test")
+    sim = await bring_up(dut)
+    idle = 1 << 3
+
+    await load_engine(sim, 1, "uart_rx", bp=64, ext_in=idle)
+    await spi_xfer(sim, 0x09, 0x83, ext_in=idle)   # route 1 -> dest 3
+    await spi_xfer(sim, 0x07, 0x02, ext_in=idle)   # enable source 1
+    await start_engine(sim, 1, ext_in=idle)
+
+    sent = [0x40 + i for i in range(20)]
+    got = []
+    for b in sent:
+        wave = [1] * (2 * 64) + uart_wave(b, 64) + [1] * (2 * 64)
+        for lvl in wave:
+            await sim.step(ext_in=(lvl << 3))
+        while True:
+            st = await spi_xfer(sim, 0x06, read=True, ext_in=idle)
+            if (st & 0x1F) == 0:
+                break
+            got.append((await spi_xfer(sim, 0x04, read=True,
+                                       ext_in=idle)) & 0xFF)
+
+    assert got == sent, (
+        f"host RX FIFO order broken after the wrap: {[hex(b) for b in got]}")

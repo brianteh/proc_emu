@@ -300,8 +300,10 @@ After writing the code, go over this list:
 | 10 | pass | Verilator UNOPTFLAT = 0 |
 
 Full evidence, the exact commands, tool versions and the findings are in
-`docs/RTL_AUDIT.md` — including **F65**, a real defect the audit found: the
-host FIFO pointers are 4 bits wide into 8-entry arrays.
+`docs/RTL_AUDIT.md` — including the three defects the audit found and fixed
+(F65 host-FIFO width, F66 a Verilator define dropped by the Makefile, F67 a
+cocotb PATH collision), each with a regression test or a green rebuild behind
+it.
 
 ## Slide 28 — Repository additions (not in the lecture)
 

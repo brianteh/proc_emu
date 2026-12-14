@@ -106,7 +106,7 @@ register map is exercised the way a Pico would exercise it.
 
 | Module | Focus |
 |---|---|
-| `test_top.py` | host SPI transactions, ID/status reads, loader, bridge movement, zero-host loop |
+| `test_top.py` | host SPI transactions, ID/status reads, loader, bridge movement, zero-host loop, host FIFO wrap (F65) |
 | `test_translate.py` | protocol A → bridge → protocol B, all four sync/async combinations, rate mismatch |
 | `test_cpu_port.py` | an engine program acting as the host's byte path, full duplex |
 

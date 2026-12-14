@@ -103,7 +103,8 @@ Decoder commands, channel names and the three clocks: `docs/EXTERNAL_CROSSCHECK.
 | `iverilog: command not found` | OSS CAD Suite missing, or `env.sh` not sourced |
 | `ModuleNotFoundError: cocotb` | venv not active; `source ~/ttsetup/venv/bin/activate` |
 | `ImportError: cannot import name 'BaseClock'` | cocotb 2.x with old `cocotbext-spi`; use `>=0.6.2` or add the shim |
-| `cocotb requires Verilator 5.036 or later, but using 4.038` | distro Verilator is too old (Ubuntu 22.04 ships 4.038). Icarus suites still run; for `SIM=verilator` use OSS CAD Suite's `verilator` |
+| `cocotb requires Verilator 5.036 or later, but using 4.038` | distro Verilator is too old (Ubuntu 22.04 ships 4.038). Icarus suites still run; for `SIM=verilator` use OSS CAD Suite's `verilator` (5.055 here) |
+| `libgpilog.so: undefined reference to __isoc23_strtoul@GLIBC_2.38` | the makefiles picked up OSS CAD Suite's bundled cocotb instead of the venv's. Source `env.sh` (it re-prepends `$VIRTUAL_ENV/bin`) or put the venv first in `PATH` |
 | `fst2vcd: command not found` | `apt install gtkwave`, or use OSS CAD Suite's copy |
 | `env.sh: .../venv/bin/activate: No such file` | venv not created, or `HOME` differs from setup (sudo, container) |
 | `cd: .../asic/protoemu: No such file` | clone it there, or run `sync_wsl.sh` on Windows |
