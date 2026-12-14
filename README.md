@@ -38,6 +38,10 @@ lookup. The short path for a new collaborator:
 11. `docs/VIEWING_LAYOUT.md` — how to actually look at a run: the OpenROAD web
     viewer on any ODB, headless screenshots of it with `agent-browser`, and what
     is (and is not) on disk while detailed routing is in flight.
+12. `docs/IHP_SRAM_INTEGRATION.md` — what makes the IHP SRAM easy or impossible
+    for detailed routing in a compact tile: the macro's own pin/obstruction
+    numbers, the reference design that hardened the same tile at zero DRC, and
+    two floorplans ready to apply.
 
 Two numbers look contradictory until you know the configurations: this tree
 builds the **three-engine SRAM** variant (`src/config.json`, ≈50 % of the core),
