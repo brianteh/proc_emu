@@ -41,8 +41,11 @@ budget).
 | Depth | 64 records with the SRAM-reuse variant (§11), 16 in the flop-only plan |
 | Stop | on full. `full` and `overrun` are sticky; an overrun means *edges happened and were not recorded*, which the host must know rather than infer |
 
-16 records at 1 MHz is **480 µs** of bus, and 16 at 115 200 baud is 1.39 ms —
-enough for one to a few frames, which is the intended use.
+At a 60 MHz clock a 1 MHz bus has an edge every ~30 cycles, so 16 records
+span ~480 cycles (**8 µs**); at 115 200 baud (bit period ~521 cycles) 16
+edges span ~8,300 cycles (**~139 µs**, or ~70 µs at two edges per bit) —
+enough for one frame, which is the intended use. The 64-record SRAM variant
+(§11) scales these to **~32 µs** and **~0.28–0.56 ms** respectively.
 
 ## 3. The block
 
@@ -260,7 +263,40 @@ harden, so batch it with the remaining RTL items.
 3. Stop-on-full/overrun; no trigger or pre/post split (still phase 3).
 4. Host must halt/clear the engine before arming; add a hardware guard so
    `ENG_CTRL[0]` cannot start the engine while `CAP_STATUS.armed` is set.
-5. The four tests in §7 still apply, with depth 64 instead of 16.
+5. The four tests in §7 still apply, with depth 64 instead of 16, and the
+   capture window is ~32 µs at 1 MHz edge spacing / ~0.28–0.56 ms at
+   115 200 baud.
+
+### Host-in-the-loop cycle — bounded snapshot, not continuous streaming
+
+You can observe engine 0/1 outputs through the watched set: any vpins among
+0–15, including the three output-only vpins 13–15 (`uo_out[2..4]`) when those
+engines map `DATA`/`CLK`/`AUX` onto them. A host loop can therefore:
+
+1. arm engine-2 capture (engine 2 halted, engines 0/1 running),
+2. capture up to 64 edges,
+3. stop and dump 64 × 32-bit words via engine-2 `+0x0E` read
+   (~341 µs at 5.3 µs/transaction),
+4. analyse on the host, then reprogram/reconfigure engines 0/1 and repeat.
+
+Two hard limits make this a **batch loop, not continuous capture**:
+
+- **Edges during dump/clear are lost.** The buffer fills in ~32 µs at 1 MHz
+  edge spacing but dumping it takes ~341 µs, so most bus activity happens
+  while the host is reading; overrun is sticky and must be checked. This is a
+  snapshot/timing-diagnosis tool, not a live logic analyser.
+- **Reprogramming engines 0/1 requires halting them.** Their program store is
+  the same single 64×32 macro used for fetch (port A) and host load
+  (port B, shared with chain prefetch). Loading while running would race the
+  fetch and corrupt execution; there is no shadow program bank. Each program
+  reload is stop → up to 64 words × 5.3 µs (~341 µs) → restart, plus the
+  configuration writes.
+
+For a genuinely continuous host-in-the-loop system, keep a general program
+running on engines 0/1 and vary it through **config registers** (a few SPI
+transactions) or bytes through the **FIFO/bridge** rather than reloading the
+program store. Capture remains the bounded edge-timing snapshot next to that
+data path; the two uses are complementary.
 
 ### Pin accounting — capture consumes no pins
 
