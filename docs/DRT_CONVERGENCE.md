@@ -404,3 +404,7 @@ python3 tools/drt_map.py runs/<tag>            # latest pass
 python3 tools/drt_map.py runs/<tag> --grid     # contact sheet
 python3 tools/drt_map.py runs/<tag> --pass 10  # one pass
 ```
+
+For looking at a run live rather than drawing one pass — the OpenROAD web viewer,
+headless screenshots of it, and the layer panel that makes the power grid legible
+— see `docs/VIEWING_LAYOUT.md`.

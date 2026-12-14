@@ -35,6 +35,9 @@ lookup. The short path for a new collaborator:
 10. `docs/DRT_CONVERGENCE.md` — why the SRAM harden plateaus at ~2.3 k
     violations (98 % of them on Metal4, colliding with the power grid), and the
     ranked list of changes that could actually move it.
+11. `docs/VIEWING_LAYOUT.md` — how to actually look at a run: the OpenROAD web
+    viewer on any ODB, headless screenshots of it with `agent-browser`, and what
+    is (and is not) on disk while detailed routing is in flight.
 
 Two numbers look contradictory until you know the configurations: this tree
 builds the **three-engine SRAM** variant (`src/config.json`, ≈50 % of the core),

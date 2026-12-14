@@ -7,9 +7,11 @@ files are flushed when the pass ends.  They are the only current source.
 
 The report is the one the router appends a pass number to, e.g. ``design.drc.3``
 or ``drc_3.rpt``; the count is the number of ``violation type`` records in it.
-If no report exists (an older run, or a pass still in flight) the step log's
-``Number of violations = N`` lines are used instead, and whichever source has
-seen more passes wins.
+The reports are preferred whenever any exist, because they are per-pass and
+flushed when a pass ends: the step log also prints ``Number of violations = N``
+during the initial route, so a list built from it starts a few entries *before*
+pass 1 and silently shifts every pass number.  The log is now only the fallback
+for a run that has no reports at all (an older run, or a pass still in flight).
 
     python3 tools/drt_counts.py <run_dir>    -> "count0 count1 ..."
 
@@ -48,7 +50,7 @@ def from_log(run_dir):
 
 def counts(run_dir):
     reports, log = from_reports(run_dir), from_log(run_dir)
-    return reports if len(reports) >= len(log) else log
+    return reports if reports else log
 
 
 if __name__ == "__main__":
