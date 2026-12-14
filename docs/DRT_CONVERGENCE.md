@@ -362,3 +362,45 @@ CPU time of the `openroad` process against its `etime`, and the mtimes under
 Evidence directories: `~/sram_g8_drt_evidence/{46-openroad-detailedrouting,
 d4d3_try, clearance_try}` and `~/sram_g8_steps_archive/` hold the runs' logs,
 per-iteration DRC reports and GRT reports.
+
+## 11. Seeing it: `tools/drt_map.py`
+
+The counts say *how many*; they cannot say *where*. `tools/drt_map.py` draws a
+pass from its report — every violation as a dot coloured by layer, over the
+macro footprints and the 104 Metal4 straps — so the residual has a shape.
+
+At pass 10 the two runs are:
+
+| | baseline | stripe clearance |
+|---|---|---|
+| total | 3,415 | 3,885 |
+| Metal4 | 2,616 (77 %) | 2,298 (59 %) |
+| Metal2 | 445 | 1,109 |
+| Metal3 | 349 | 693 |
+| where | inside the three macro rectangles | inside the three macro rectangles |
+
+**Both runs are the same picture, and it is not the picture the counts imply.**
+Every dot sits inside the SRAM bodies (x 20–723, y 20–275, the three black
+rectangles). The right half of the die (x > 723) and everything above y ≈ 300 is
+**clean** — thousands of micron of empty Metal4 that the router is not using.
+
+That is readable without any guessing about strap edges: over a macro the only
+free layer is the Metal4 gutters between its own power columns (the LEF
+obstructs Metal1 and Metal3 over the whole footprint), so the router takes the
+short path straight across the arrays and fights for the gutters there, while
+the empty right half sits idle. It also explains why removing one track per side
+(§9) only traded Metal4 for Metal2/Metal3: it made the gutters narrower, not the
+detour shorter.
+
+Which makes **D2 the targeted experiment after all** — and now for a better
+reason than the one in §4: block Metal4 over the three macro footprints
+(three `ROUTING_OBSTRUCTIONS` rectangles, no code), so a violation there cannot
+be created, and let the wires take the long way through the empty half. The cost
+is the macro interior's Metal4 (13 % of the die area, and it is the 13 % that is
+already producing 98 % of the markers), not a halo around it as in D3.
+
+```
+python3 tools/drt_map.py runs/<tag>            # latest pass
+python3 tools/drt_map.py runs/<tag> --grid     # contact sheet
+python3 tools/drt_map.py runs/<tag> --pass 10  # one pass
+```
