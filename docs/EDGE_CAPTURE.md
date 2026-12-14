@@ -254,11 +254,11 @@ counter (16 flops), exactly as §3 specified. Wrap at 65,536 cycles
 
 No new macro (saves a second 64×32 SRAM or a 512-flop standard-cell array),
 and only one extra 32-bit host read mux plus the capture wires from
-`vpin_sync[15:0]`/edge strobes into the chosen engine. Given the g12 evidence
-(GRT-0115 congestion; DRT snapshot 2026-12-15: 58th iteration, 736–1003
-violations), reusing an already placed/DRC-clean macro is lower routing risk
-than adding flops or a second RAM. It still invalidates the harden, so batch
-it with the remaining RTL items.
+`vpin_sync[15:0]`/edge strobes into the chosen engine. The final g12 result
+did not close (run-0 floor 842; post-antenna rerun 1,638 violations; run-2
+killed `EXIT=137`), so reusing an already placed/DRC-clean macro is lower
+routing risk than adding flops or a second RAM. It still invalidates the
+harden, so batch it with the remaining RTL items.
 
 ### Limits (state them in the test plan)
 
@@ -314,7 +314,7 @@ observation) with examples is in `docs/DATA_PATH.md` §10.
 | Regression | engine suite **34/34** both sims, top suite **30/30** both sims |
 | Lint | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; warning counts unchanged from the pre-capture baseline |
 | Area | CAPTURE=0 core 109,692.7 µm² (seq 37,623.4) → CAPTURE=1 core 114,331.1 µm² (seq 40,807.7): **+4,638.4 µm²**, ~78 control flops, no new memory |
-| g12 | DRT snapshot 2026-12-15: 58th optimization iteration, 736–1003 violations, still converging (GRT-0115 congestion); reusing the already placed/DRC-clean macro is lower risk than adding a second RAM. Batch with the next harden |
+| g12 | final `sram_g12` did not close: run-0 floor 842 violations after 64 iterations, post-antenna-repair run-1 1,638 violations, run-2 killed `EXIT=137` with no signoff. Reusing the already placed/DRC-clean macro is lower risk than adding a second RAM; the design has no routing headroom |
 
 ### Pin accounting — capture consumes no pins
 

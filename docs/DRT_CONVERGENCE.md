@@ -827,6 +827,21 @@ After the 64 passes the flow ran `check_antennas` (55 net + 58 pin violations),
 inserted 64 diodes and started `drt-run-1` (post-DRT antenna repair loop); that
 is a second full DRT invocation, not part of the run-0 floor.
 
+**Final outcome (container stopped 2026-12-15 05:08, `EXIT=137`):** the
+antenna-repair rerun `drt-run-1` also ran all 64 iterations, but ended at
+**1,638 violations** (`drt-run-1/tt_um_protoemu.drc`: **1,136 Short + 502
+Metal Spacing**; Metal2 33 spacing/120 short, Metal3 20/92, Metal4 449/924).
+`check_antennas` then found 7 net + 8 pin violations, `repair_antennas`
+inserted 8 diodes and launched `drt-run-2`, which was killed (`EXIT=137`)
+during track assignment before producing a report. The top-level
+`41-openroad-detailedrouting/tt_um_protoemu.drc` is the 1,638-violation
+`drt-run-1` report. **No `final/` directory or DRC/LVS/precheck signoff was
+produced; `sram_g12` did not close.** The run-0 floor itself was 842
+(`drt-run-0/tt_um_protoemu.drc`: 575 Short + 267 Metal Spacing), so the
+antenna-repair rerun roughly doubled the marker count rather than fixing it.
+This confirms the routing-limited decision used for `docs/PRIMITIVES.md`:
+there is no routing headroom for wide new global structures.
+
 ### 17.2 Root cause: guide boxes cross macro footprints
 
 Of the 512 records inside macros at pass 53, **491 (96 %) came from nets whose

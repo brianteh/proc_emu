@@ -26,15 +26,16 @@ Three tests, in order. A primitive that fails the first is a liability:
    and the re-harden are: every RTL change invalidates a 4–6 h DRT run plus
    DRC/LVS/precheck. Batch changes.
 
-   **g12 routing evidence (the current DRT run, `sram_g12`):** global routing
-   finished **with congestion** (`GRT-0115`), 38,872 nets, NDRs disabled for
-   the clock nets (`GRT-0296`), 196 antenna violations, 257 diodes inserted.
-   The design is routing-limited, not area-limited. The latest DRT snapshot
-   (2026-12-15) is the **58th optimization iteration with 736–1003
-   violations**, still converging. The harden decision therefore favours
-   **local `pe_engine` logic** and rejects additions that create wide global
-   muxes (a symbol-table ROM) unless the routing picture improves; edge
-   capture reuses an already placed macro instead (§4).
+   **g12 routing evidence (final, `sram_g12` stopped 2026-12-15 05:08,
+   `EXIT=137`):** global routing had overflow (`GRT-0115`), 38,872 nets, NDRs
+   disabled for the clock nets, and the DRT did not close. `drt-run-0`
+   completed its 64 iterations at a floor of **842 violations**; after the
+   antenna repair, `drt-run-1` ran 64 more iterations and ended at **1,638
+   violations (1,136 Short + 502 Metal Spacing)**; `drt-run-2` was killed
+   during track assignment before writing a report. No `final/` DRC/LVS
+   signoff exists. The design is routing-limited with no headroom, so the
+   harden decision is conservative: **no new wide global mux/ROM**; item #3
+   (symbol table) is rejected and item #4 reuses an already placed macro.
 
 ## 2. What already generalises (and the evidence)
 
@@ -165,19 +166,28 @@ program filter on what it *sent* as easily as on what it received.
 their cost is local to `pe_engine`/one engine and adds no global mux; #4
 reuses engine 2's already placed/DRC-clean 64×32 macro rather than adding a
 second RAM or 512 flops (`docs/EDGE_CAPTURE.md` §11). #3 is rejected for this
-revision, and #5's remaining items are rejected/dropped below. The g12 DRT is
-still converging in its late iterations, so the conservative decision stands.
+revision, and #5's remaining items are rejected/dropped below. The final g12
+run did not close (run-0 floor 842; post-antenna rerun 1,638 violations;
+run-2 killed `EXIT=137`), so the conservative decision stands.
+
+**Closure evidence for rejected items:** #3, COBS/SLIP, pulse-width and
+bit-reverse add **no RTL**, so they have no lint or area delta by
+construction. The baseline they leave untouched was re-verified after the
+final decisions: engine suite **34/34** on Icarus and Verilator, top suite
+**30/30** on both, mutants **23/23 killed**, lint with no new warning
+classes, and the last measured core area unchanged (CAPTURE=1 114,331.1 µm²;
+CAPTURE=0 109,692.7 µm²).
 
 **Final decisions for the remaining helpers (2026-12-15):**
 
-- **#3 symbol table — rejected for this RTL revision.** Two independent
-  blockers: (a) g12 is routing-limited (GRT-0115 congestion; DRT still
-  fluctuating at 736–1003 violations in its late iterations), and a
-  symbol ROM/mux is exactly the wide global structure that hurts; (b) all 16
-  opcodes are occupied, so `SYM <idx>` would require removing or overloading
-  a functional opcode — not a redundancy removal. If routing closes and an
-  opcode is freed, it would supersede the fixed Manchester-TX codec; until
-  then no RTL.
+- **#3 symbol table — rejected for this RTL revision (final).** Two
+  independent blockers: (a) the final `sram_g12` run did not close — run-0
+  floor 842, post-antenna-repair run-1 1,638 violations, run-2 killed
+  `EXIT=137` with no signoff — so a ~600-bit ROM/mux is the last thing to add
+  to an already over-congested route; (b) all 16 opcodes are occupied, so
+  `SYM <idx>` would require removing or overloading a functional opcode — not
+  a redundancy removal. If a future clean route and a freed opcode appear, it
+  would supersede the fixed Manchester-TX codec; until then no RTL.
 - **COBS/SLIP — no hardware primitive.** Byte-level escaping is expressible
   with `MATCH`/`BR_BIT` + the FIFO and branch instructions, but it is
   instruction-heavy and there is no free opcode. No RTL was added, so there is
@@ -228,7 +238,7 @@ and STA. Two consequences:
 | `LINE_SPEC` retired, `MATCH` implemented and tested | **done** (`ISA.md`, `pe_engine.v`, `pe_top.v`, `golden.py`, `test_match.py`) |
 | `docs/ISA.md` no longer claims unimplemented symbols | **done** |
 | CRC-32 / reflect | **done** (`pe_engine.v`, `pe_top.v` +0x0 packed highs/readback + `test_top.py::test_crc_hi_config_roundtrip`, `golden.py`, `asm.py` 32-bit, `test_crc32.py` 4 tests incl. chained append, `crc32_mutants.sh` 5/5 killed; lint clean, area +19,876 µm² core) |
-| Symbol table | **rejected for this revision** — g12 routing-limited (wide ROM/mux) and no free opcode (all 0x0..0xF assigned); revisit only if routing closes and an opcode is freed |
+| Symbol table | **rejected for this revision (final)** — g12 did not close (run-0 floor 842; post-antenna rerun 1,638 violations; run-2 killed `EXIT=137`, no signoff) and no free opcode (all 0x0..0xF assigned); revisit only if routing closes and an opcode is freed |
 | Edge capture | **done** — engine 2's existing 64×32 program SRAM is a 64-record ring in `CAPTURE=1` mode; global `0x0F` control/status, engine-2 `+0x0E` read, start guard; `test_capture.py` 5/5 both sims, `capture_mutants.sh` 5/5 killed, +4,638.4 µm² core (`docs/EDGE_CAPTURE.md` §11) |
 | programmable `stuff_thr` register (`CODEC_CFG[13:10]`) | **done** (`pe_engine.v`, `golden.py`, `test_stuff_thr.py` 5 tests, `stuff_thr_mutants.sh` 5/5 killed; engine 34/34 both sims, top 30/30 both sims, lint clean, +360.0 µm² core) |
 | COBS/SLIP escape, pulse-width, bit-reverse | **bit-reverse dropped** — redundant with `CODEC_CFG[4]`; **COBS/SLIP rejected as hardware** (byte-level, instruction-heavy in software, no free opcode; no RTL/lint/area delta); **pulse-width rejected** (needs an opcode and all 0x0..0xF are occupied; no existing primitive is made redundant) |
