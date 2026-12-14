@@ -545,6 +545,20 @@ python3 tools/drt_focus.py runs/<tag>            # newest pass
 python3 tools/drt_focus.py runs/<tag> --pass 21  # one pass
 ```
 
+**Every pass is recorded automatically.** `tools/drt_focus_watch.sh` sweeps the
+runs directory (or one run, if given) and, for each new per-pass DRC report,
+writes that pass's report and appends one line to `focus.md`. It is idempotent —
+an existing report is never regenerated — so it can be restarted at any time and
+passes are filled in numerically.
+
+```bash
+setsid nohup bash tools/drt_focus_watch.sh '' > ~/drt_focus.log 2>&1 &
+```
+
+It is deliberately separate from `drt_watchdog.sh`: that one decides whether to
+**stop** a run and stays opt-in (`GATE=1`, off by default), while the recorder
+only records and always runs. It never touches the flow or the container.
+
 Pass 21 of `sram_g9` (5,059 violations), the current example:
 
 | region | signal vs signal | vs power grid | vs macro pin/obstruction | total |
