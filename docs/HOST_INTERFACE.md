@@ -61,3 +61,11 @@ Bridge sources: 0–2 = engines, 3 = host TX. Destinations: 0–2 = engines,
   low-rate byte movement, not for carrying a protocol.
 - **Host FIFOs are 8 deep** and a push into a full one is dropped silently
   (documented gap); feed from the status counts.
+
+## Operating model
+
+Do not use program loads as the control channel. The split that keeps an engine
+running is: **code loaded once; commands through `TX_DATA`/`RX_DATA`; mode
+changes through config registers at frame boundaries; bytes through the bridge;
+capture for bounded timing snapshots.** Full detail, examples and limits are in
+`docs/DATA_PATH.md` §10.

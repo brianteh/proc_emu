@@ -296,7 +296,8 @@ For a genuinely continuous host-in-the-loop system, keep a general program
 running on engines 0/1 and vary it through **config registers** (a few SPI
 transactions) or bytes through the **FIFO/bridge** rather than reloading the
 program store. Capture remains the bounded edge-timing snapshot next to that
-data path; the two uses are complementary.
+data path; the two uses are complementary. The full split (code / mode / data /
+observation) with examples is in `docs/DATA_PATH.md` §10.
 
 ### Pin accounting — capture consumes no pins
 

@@ -212,3 +212,94 @@ source pop and destination push complete in the same cycle as the decision.
 | the crossbar | `src/pe_top.v:474-566` |
 | host transport | `src/spi_slave.v` |
 | FIFO depth | `src/pe_top.v:62` |
+
+## 10. Host operating model: code, mode, data, observation
+
+The host has four different ways to influence an engine. Keeping them separate
+is what makes a host-in-the-loop system continuous instead of a reload loop.
+
+| Plane | What lives there | How the host changes it | Engine halt needed? |
+|---|---|---|---|
+| **Code** | the 64-word program per engine | `PROG_ADDR` / `PROG_DATA` (`+0xD` / `+0xE`) | **yes** — one SRAM bank shared with fetch |
+| **Mode/config** | `BIT_PERIOD`, `CODEC_CFG`, CRC registers, `IN_MAP`/`OUT_MAP`, `MATCH_CFG`, `ENG_CTRL` | config writes (`+0x0..+0x8`, `+0xF`) | no, but apply at a frame/quiet boundary |
+| **Data/control bytes** | engine TX/RX FIFOs, host FIFOs, bridge routes | `TX_DATA`/`RX_DATA`, `BRIDGE_EN`/`ROUTE0..3` | **no** — the engine keeps running |
+| **Observation** | the 64-edge capture ring in engine 2's SRAM (`docs/EDGE_CAPTURE.md` §11) | arm / dump / re-arm | engine 2 is halted while capturing |
+
+### Resident program, FIFO commands
+
+Load the program once, then send it work through its input FIFO instead of
+reloading the store:
+
+```text
+WAIT_CMD: POP_TX   ., 0          ; block until the host pushes a byte
+          MATCH    CMD_A, 1      ; OSR[7:0] command decode
+          MATCH    CMD_B, 1
+          BR_BIT   ...
+          ; run the selected routine, PUSH_RX the result
+          NOP_DLY  WAIT_CMD, 0, ALWAYS
+```
+
+- host → engine: write `TX_DATA` (`+0x9`);
+- engine decodes with `MATCH` / `BR_BIT` / `DEC_JNZ` / `FLAG_SYNC`;
+- engine → host: `PUSH_RX`, host pops `RX_DATA` (`+0xA`), or the bridge moves
+  the byte to another engine.
+
+The program store is untouched, so there is no fetch race and no
+stop/load/restart cycle. This is the difference between reloading microcode and
+having firmware with a command interface.
+
+### Config changes at a safe point
+
+Config registers are consumed by hardware; the program cannot read them. They
+are the right place for mode changes (bit rate, line code, CRC, maps, match
+pattern). When a change would disturb a live stream, use an ACK handshake:
+
+```text
+host:   push CMD_PREPARE
+engine: finish the current frame, PUSH_RX an ACK byte, enter a WAIT loop
+host:   write BIT_PERIOD / CODEC_CFG / CRC_*
+host:   push CMD_GO
+engine: continue in the new mode
+```
+
+Still no program reload: the engine parks for a few SPI transactions.
+
+### Bridge for continuous byte flow
+
+For continuous translation, preload each protocol once and let the crossbar
+move bytes:
+
+```text
+engine 0 (protocol A) --RX--> route 0→1 --> engine 1 TX (protocol B)
+engine 1 (protocol B) --RX--> route 1→0 --> engine 0 TX (protocol A)
+```
+
+The host configures `BRIDGE_EN` / `ROUTE0..3` once, then observes status/FIFOs
+or injects bytes at host endpoints. **No per-byte host involvement and no
+program reloads.**
+
+### What still needs a reload
+
+- A genuinely new algorithm that does not fit the resident program or its
+  dispatch table.
+- Any change that must alter instruction flow beyond what a command byte can
+  select.
+
+There is no shadow program bank: `PROG_DATA` writes the same 64×32 macro the
+engine fetches from (`docs/HOST_INTERFACE.md`), so stop the engine
+(`ENG_CTRL` bit 1), load, reconfigure, restart. Up to 64 words × 5.3 µs ≈
+341 µs plus the engine run time.
+
+### Limits
+
+- Each engine FIFO is 8 bytes deep; a full-destination bridge stalls, and a
+  push into a full queue is dropped (see §1 and §5).
+- Host SPI is control-rate: one 5-byte transaction per access (~5.3 µs), so it
+  cannot be the per-byte path for a fast protocol.
+- Capture is a **bounded snapshot** (64 edges, dumped in ~341 µs); edges during
+  dump/clear are lost. It is for timing diagnosis, not continuous monitoring.
+- If engine 2 holds the capture store, it cannot also be one of the three
+  protocol engines during that session.
+
+Cross-reference: `docs/EDGE_CAPTURE.md` §11 for the capture store/readout and
+the host-in-the-loop timing.
