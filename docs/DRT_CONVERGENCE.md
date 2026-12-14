@@ -638,3 +638,97 @@ mislead — GRT usage and pass-0 count — is recorded in
 python3 tools/drt_profile.py runs/<tag> [--csv runs/<tag>/maps/profile.csv]
 ```
 
+## 16. 2026-12-14: obstructing rectangles are DRC objects, not blockages; sram_g10
+
+### 16.1 The obstruction finding (what the "other half" really was)
+
+`sram_g9`'s pass-28 report (4,393 records) was classified by source inside
+macro 2 (2,697 records):
+
+| pair | count | example |
+|---|---|---|
+| names `obstruction` | **998 (37 %)** | `obstruction: obstruction: obstruction: net:_27771_` |
+| power grid vs signal | 833 | `net:VGND net:net854` |
+| macro instance (pin/OBS) | 633 | `net:_27771_ inst:u_top.u_e2.u_store.u_macro` |
+
+Every record that mentions an obstruction mentions it **exactly three times**
+(Metal2 + Metal3 + Metal4 rectangles at the same site), and across the whole
+report 1,266 of 4,393 records (28.8 %) name one, with **zero** outside the macro
+footprints. Yet GRT's Metal4 resource never moved when the 152 kµm² were blocked
+(160,858 → 160,984) — the `ROUTING_OBSTRUCTIONS` rectangles were inert as
+routing blockages and active as DRC objects. They also fully explain why the
+"power grid vs signal" class looked like a power-density problem: 771 of the 833
+were a signal shorting to the grid.
+
+Actions taken from this:
+
+* `ROUTING_OBSTRUCTIONS` set to `null` for the next run (no IR cost, ~29 % of the
+  report removed by construction; acceptance test: zero `obstruction:` sources in
+  the per-pass report).
+* `EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER` stays **true** (user decision): the
+  macro's own Metal4 pins are 50 % of that layer regardless, so stripe density
+  was aimed at the wrong object.
+
+### 16.2 sram_g9 halted at index 40 (user decision)
+
+`sram_g9` was stopped at 22:39 local (14:39 UTC) with 41 per-pass reports
+(indices 0–40). Its series:
+
+```
+16662 15822 11178 9007 8527 8223 8109 7816 7698 7347 7218 7026 6749 6525 6451
+6234 [10148] 6670 5984 5654 5059 4769 4701 4531 [7870] 4715 4491 4393 4165 4038
+3888 3675 [5520] 3830 3560 3358 3165 3094 3051 2951 [4769]
+```
+
+Rip-ups landed at indices 16, 24, 32 and 40 (every 8 passes); the trough before
+the halt was **2,951 at index 39**. This is not a floor — the run was stopped
+early by choice, not by convergence.
+
+Post-rip-up normalisation at index 34: tight stack `sram_g8` read 2,787, g9 read
+3,830 → ×0.712 (removing the ~28.8 % obstruction records) = 2,727, i.e. level
+with the tight stack after 34 passes despite 5.5× wider corridors.
+
+### 16.3 sram_g10 launched
+
+`sram_g10` was started automatically by `tools/queue_after.sh` 20 s after the
+container stopped, from the config committed as `9ec1f27`:
+
+| knob | value |
+|---|---|
+| `FP_MACRO_VERTICAL_HALO` | 85 (was 43) — gives macro 2 the same cell-free corridor as macros 0/1 |
+| `GRT_ADJUSTMENT` | 0.5 (ORFS default; was 0.3) |
+| `ROUTING_OBSTRUCTIONS` | `null` (was 9 rectangles) |
+| `EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER` | true (unchanged) |
+| `DRT_OPT_ITERS` | 64, gate off |
+
+Estimates written before the run (pass-35-equivalent 3,560):
+
+```
+3,560 − 975 (obstructions) − 600 (halo, net of cell squeeze) ± 300 (GRT)
+≈ 1,700–2,300   at the same pass; floor estimate 1,400–1,900
+```
+
+with the caveat that some obstruction records may convert to macro-pin
+violations rather than vanish. Decision rule held for the floorplan of record:
+
+| g10 floor | conclusion |
+|---|---|
+| < ~1,800 | wide channels earn their keep; keep layout A, move to pin-access options, then shared store |
+| ~2,000–2,400 | floorplan is not a lever; revert to tight stack (`sram_g8`), simplest and fastest-converging |
+| > ~2,600 | wide-channel direction is a dead end; go structural immediately |
+
+Acceptance check: the first g10 per-pass report must contain **zero**
+`obstruction:` sources, and GRT usage must stay ≤ ~70 %.
+
+### 16.4 Standalone DRT probe status
+
+`tools/or_probe.tcl` / `tools/or_probe.sh` run `detailed_route` directly on a
+run's global-routing ODB with options LibreLane does not expose
+(`-via_in_pin_bottom_layer`, `-via_in_pin_top_layer`, `-via_access_layer`,
+`-min_access_points`, `-disable_via_gen`, `-repair_pdn_vias`), all verified
+present in the image's OpenROAD 26Q4. First attempt failed with
+`invalid command name "log_cmd"` (LibreLane's `set_routing_layers.tcl` wraps the
+command); a `log_cmd` shim was added to `or_probe.tcl`. The retry was not
+completed, so the mechanics remain **unverified**. Probe output goes to
+`<run_dir>/probe-<stamp>/`, never into the run.
+
