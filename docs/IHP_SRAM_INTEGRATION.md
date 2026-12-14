@@ -199,8 +199,9 @@ it does), and the left column carries two macros 205 µm apart.
 Halo: use `FP_MACRO_VERTICAL_HALO: 43`, not 85. The halo is only a row-cut frame
 (`cut_rows -halo_width_y`, `tapcell -halo_width_y`), not a routing blockage; in
 this layout halo 85 cuts 36.2 % of row sites and forces placement to 63 %
-density against the 55 % target, while halo 43 leaves ~898 kµm² free (~0.53)
-and still keeps a clear zone at every pin face. The old `sram_full2` probe
+density against the 55 % target, while halo 43 measures 491,068 sites /
+890,994 µm² free (minimum feasible density 0.54) and still keeps a clear zone at
+every pin face. The old `sram_full2` probe
 (2026-12-13) also had a different geometry — e1 at x = 740.16 (17 µm gap) and e2
 at y = 600 (face 36 µm from the die edge), halo 10 — and died at iteration 0
 with 57,203 initial-route violations; it never got a pass-1 report.

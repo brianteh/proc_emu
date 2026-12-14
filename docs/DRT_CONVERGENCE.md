@@ -773,8 +773,9 @@ read:
 | sram_g11 | 2 + 1, **85** | **424,760** (36.2 % of sites cut) | 770,685 µm² | **0.63** | +24.96 % |
 
 With `PL_TARGET_DENSITY_PCT = 55`, sram_g11 was forced to 63 % density. Halo 43
-leaves roughly 898 kµm² free (~0.53 density) and keeps the same clear zone at
-each pin face. `sram_g11` was stopped and the identical layout was relaunched as
+measures **302 rows / 491,068 sites, 890,994 µm² free, minimum feasible
+density 0.54, GPL routability congestion 1.3593** (better than g9's 1.6976) and
+keeps the same clear zone at each pin face. `sram_g11` was stopped and the identical layout was relaunched as
 **sram_g12** with `FP_MACRO_VERTICAL_HALO: 43` (`e313a6d`):
 
 ```json
