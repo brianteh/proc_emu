@@ -63,14 +63,14 @@
         "u_top.u_e1.u_store.u_macro": {
           "location": [
             20.16,
-            110.4
+            180.0
           ],
           "orientation": "FS"
         },
         "u_top.u_e2.u_store.u_macro": {
           "location": [
             20.16,
-            200.64
+            339.84
           ],
           "orientation": "FS"
         }
@@ -87,7 +87,20 @@
   ],
   "PDN_CFG": "dir::pdn_cfg.tcl",
   "EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER": true,
-  "EXTEND_STRIPES_TRACK_CLEARANCE": 0.48,
+  "EXTEND_STRIPES_TRACK_CLEARANCE": 0,
+  "//floorplan": "2026-12-14, option A of docs/IHP_SRAM_INTEGRATION.md: the same column set (x=20.16, so one set of Metal4 stripes feeds all three macros) but 84.97 um channels instead of 15.37 (y = 20.16, 180.00, 339.84, all origin on the 0.48 um grid). Each macro is FS, so its 150-pin face is at y+74.87 and looks into a channel. FP_MACRO_VERTICAL_HALO 43 keeps those channels free of cells, so the corridor is pure routing for the first time. The reference design on this tile reached zero DRT with ~50 um in front of every pin face and its footprint obstructed on Metal2-Metal4; ROUTING_OBSTRUCTIONS below does the same here, inset 2.6 um at the pin edge so the pins keep their escape.",
+  "FP_MACRO_VERTICAL_HALO": 43,
+  "ROUTING_OBSTRUCTIONS": [
+    ["Metal2", 20.16, 20.16, 722.99, 92.43],
+    ["Metal3", 20.16, 20.16, 722.99, 92.43],
+    ["Metal4", 20.16, 20.16, 722.99, 92.43],
+    ["Metal2", 20.16, 180.0, 722.99, 252.27],
+    ["Metal3", 20.16, 180.0, 722.99, 252.27],
+    ["Metal4", 20.16, 180.0, 722.99, 252.27],
+    ["Metal2", 20.16, 339.84, 722.99, 412.11],
+    ["Metal3", 20.16, 339.84, 722.99, 412.11],
+    ["Metal4", 20.16, 339.84, 722.99, 412.11]
+  ],
   "ERROR_ON_PDN_VIOLATIONS": 0,
   "RUN_MAGIC_DRC": 0,
   "ERROR_ON_ILLEGAL_OVERLAPS": 0,
