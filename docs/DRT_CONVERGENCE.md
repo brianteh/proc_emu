@@ -530,6 +530,42 @@ For future hardens:
   D4+D3 run, whose GRT congestion had already disqualified it) or a host
   problem.
 
+## 14. The bottleneck report (`tools/drt_focus.py`)
+
+The counts say how many and the map says roughly where, but neither says *which
+area and which components* in a form that can be filed per run. `drt_focus.py`
+does: it ranks the pass by region (inside each macro, the channels, the cell area
+above and right of the band), by layer and type, by what the shapes touch, by the
+engine whose nets appear, by the most frequent nets, and by the hottest 100 µm
+tiles — and it writes the result to `<run_dir>/maps/focus-pass<N>.md`, appending
+one line per pass to `focus.md` so a run leaves a bottleneck history.
+
+```bash
+python3 tools/drt_focus.py runs/<tag>            # newest pass
+python3 tools/drt_focus.py runs/<tag> --pass 21  # one pass
+```
+
+Pass 21 of `sram_g9` (5,059 violations), the current example:
+
+| region | signal vs signal | vs power grid | vs macro pin/obstruction | total |
+|---|---|---|---|---|
+| **inside macro 2** | **1,362** | **837** | **688** | **2,887 (57 %)** |
+| cell area above the band | 376 | 142 | 244 | 762 (15 %) |
+| inside macro 1 | 220 | 181 | 180 | 581 (11 %) |
+| channel 1 | 243 | 99 | 0 | 342 (7 %) |
+| cell area right of the band | 246 | 0 | 0 | 246 (5 %) |
+| inside macro 0 | 83 | 83 | 66 | 232 (5 %) |
+| channel 0 | 5 | 0 | 4 | 9 |
+
+Metal4 is 3,790 of the 5,059 (3,318 shorts + 472 spacing); the most frequently
+named nets are `VGND` (1,211 at pass 20), `VPWR` (273), then anonymous synthesis
+nets; by engine, `e1` 1,030, `e2` 850, `e0` 122, and 3,057 records name no engine.
+The hottest tiles are all in the y ≈ 300–400 band from x 0 to 700.
+
+So the bottleneck is a single sentence, and it is checkable on every run: **the
+top macro's body, where signal wires, the power columns and the macro's own
+obstruction geometry meet** — not the corridors, which hold 7 % between them.
+
 Why the floorplan of record was chosen on the two metrics this section says
 mislead — GRT usage and pass-0 count — is recorded in
 `docs/IHP_SRAM_INTEGRATION.md` §4, along with the rule that replaces them.
