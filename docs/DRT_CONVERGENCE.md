@@ -474,3 +474,55 @@ variant, or 2 + 1 placement), which earlier measured *worse* on GRT (66.5 % /
 67.9 %) and may well be the one that routes: the band would be
 3 × 74.87 + 2 × 85 ≈ 395 µm of the 710 µm core height, leaving ~947 kµm² for
 logic at ~55 % density — enough for the 447 kµm² of cells.
+
+## 13. How the run converged, and what to judge a floorplan by
+
+`tools/drt_profile.py` reads every per-pass report and plots the count against
+pass, split by layer, by region (inside a macro / channel / above the band /
+elsewhere) and by what the shapes touch. Selected passes of this run:
+
+| pass | total | M4 | M3 | M2 | signal | power | in macro | channel | above | elsewhere |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 15,338 | 466 | 297 | 14,530 | 13,037 | 2,301 | 1,712 | 1,212 | 4,187 | 8,227 |
+| 3 | 6,838 | 3,015 | 1,265 | 2,530 | 4,637 | 2,201 | 3,061 | 1,663 | 1,700 | 414 |
+| 6 | 4,645 | 2,629 | 848 | 1,137 | 3,064 | 1,581 | 2,326 | 1,547 | 758 | 14 |
+| 10 | 3,885 | 2,298 | 693 | 864 | 2,482 | 1,403 | 2,021 | 1,281 | 582 | 1 |
+| 15 | 3,415 | 2,195 | 538 | 656 | 2,161 | 1,254 | 1,838 | 1,153 | 424 | 0 |
+| 16 | 3,327 | 2,163 | 551 | 584 | 2,112 | 1,215 | 1,797 | 1,106 | 424 | 0 |
+| 17 | **6,653** | 3,466 | 1,447 | 1,713 | 4,960 | 1,693 | 2,573 | 2,590 | 1,358 | 132 |
+| 18 | 3,815 | 2,718 | 409 | 673 | 2,256 | 1,559 | 2,336 | 997 | 474 | 8 |
+| 21 | 2,691 | 2,017 | 300 | 361 | 1,579 | 1,112 | 1,580 | 695 | 415 | 1 |
+
+What that profile says, and it is more useful than the total:
+
+1. **Pass 1–2 are a different design.** 14,530 Metal2 violations spread over the
+   whole die, 8,227 of them nowhere near a macro. They collapse by pass 4
+   (`elsewhere` 8,227 → 17 → 1) and never return. A run judged at pass 2 would
+   be judged on a class that fixes itself.
+2. **The floor is Metal4 inside the macro bodies.** Metal4 sits at 2,000–2,200
+   from pass 12 to pass 21 while M3 (589 → 300) and M2 (708 → 361) keep falling.
+   `in macro` is the same series: 1,834 (p13) → 1,613 (p20) → 1,580 (p21). That
+   is the array-crossing class, and it is what a floorplan change has to move.
+3. **The rip-up at pass 17 is productive, not a regression.** It doubles the
+   count (3,327 → 6,653) and is back below the pre-spike level four passes later
+   (2,691 at p21 vs 3,327 at p16). Anything that gates on absolute counts, or on
+   one pass, would kill a run here at its most useful moment.
+4. **Power-touching violations do come down steadily** (2,301 → 1,112); the
+   stubborn half is signal-against-signal (13,037 → 1,579, but flat from p14).
+
+For future hardens:
+
+- Judge a floorplan by the **Metal4-in-macro series** (and by `in macro` /
+  `channel`), not by the total and not by GRT overflow. The tight stack was
+  chosen on 64.16 % GRT; at pass 21 it carries 2,017 Metal4 markers, 1,580 of
+  them inside the arrays.
+- Compare variants at the **same pass** and preferably after the first rip-up
+  (pass ≥ 18 here); passes 1–6 rank variants by their initial M2 storm.
+- Keep `DRT_SAVE_DRC_REPORT_ITERS = 1`: it is what makes both `drt_map.py` and
+  `drt_profile.py` possible, and the reports are flushed per pass while the log
+  is block-buffered.
+
+```
+python3 tools/drt_profile.py runs/<tag> [--csv runs/<tag>/maps/profile.csv]
+```
+
