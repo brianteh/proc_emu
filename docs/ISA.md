@@ -199,10 +199,20 @@ The chip top (`src/pe_top.v`) instantiates three engines and one shared
 
 Global registers: `0x00` ID, `0x01` STATUS, `0x02` IRQ_CLEAR,
 `0x03/0x04` host TX/RX data, `0x05/0x06` host FIFO status,
-`0x07` BRIDGE_EN, `0x08..0x0B` ROUTE0..3, `0x0C/0x0D` PIN_CLASS/conflict.
+`0x07` BRIDGE_EN, `0x08..0x0B` ROUTE0..3, `0x0C/0x0D` PIN_CLASS/conflict,
+`0x0F` CAP_CTRL / CAP_STATUS.
 Per-engine base `0x10 + 0x10*e`: `+0x1..+0x8` are the config registers
 above, `+0x9/+0xA` TX/RX data, `+0xB/+0xC` FIFO status, `+0xD/+0xE`
 program address/data (write auto-increments), `+0xF` OUT_MAP
+
+**Edge capture (engine 2, `CAPTURE=1`):** global `0x0F` write is
+`CAP_CTRL` (`[0]` arm, `[1]` clear, `[2]` stop); read is `CAP_STATUS`
+(`[6:0]` count, `[7]` full, `[8]` overrun, `[9]` armed). Engine-2
+`+0x0E` *read* returns the next `{cycle[15:0], vpin_sync[15:0]}` record and
+increments the capture read pointer; engine-2 `+0x0E` *write* remains
+`PROG_DATA`. Engine 2 must be halted while armed (its program store is the
+ring); `ENG_CTRL` start is refused while armed. The store is overwritten and
+must be reloaded after a capture session. See `docs/EDGE_CAPTURE.md` §11.
 (DATA[4:0], CLK[9:5], AUX[14:10]).
 
 The 4×4 bridge has sources 0..2 = engine RX and 3 = host TX;

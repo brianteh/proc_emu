@@ -1,11 +1,12 @@
 # Edge capture: capturing an undescribed bus, analysed on the host
 
-> 2026-12-13. Implementation plan, **not built**. The goal is the one capability
+> 2026-12-13, implemented 2026-12-15. The goal is the one capability
 > this design lacks: watch a bus nobody described, record its edges on chip, and
 > let the host CPU classify / decode / break it. It deliberately does **not**
 > try to infer on chip — the reference project's PIT does that in fixed-function
 > hardware and still needs a second die to close the loop; here the log goes to
-> the CPU the chip is already paired with.
+> the CPU the chip is already paired with. The delivered form reuses engine 2's
+> existing 64×32 program SRAM as the ring (§11), not the 512-flop FIFO in §8.
 >
 > Related: `docs/PRIMITIVES.md` (item 4 — why this is the highest-value
 > addition), `docs/DATA_PATH.md` (FIFOs and the crossbar), `docs/HOST_INTERFACE.md`
@@ -57,11 +58,12 @@ enough for one frame, which is the intended use. The 64-record SRAM variant
                                               │ read : pop → 32-bit word
                                               ▼
                                     host register 0x0E (read)
+                                    -> engine-2 +0x0E (read) in delivered form
 ```
 
-New module `src/pe_cap.v`, no dependence on `pe_engine` (storage option only;
-**§11 replaces this with the engine's existing 64×32 macro** — the control and
-test plan below still apply):
+New module `src/pe_cap.v`, no dependence on `pe_engine` (plan only — the
+delivered implementation is `CAPTURE=1` logic inside `pe_engine`, using the
+existing store; §11). The control/test plan below still applies:
 
 | Port | Meaning |
 |---|---|
@@ -69,9 +71,9 @@ test plan below still apply):
 | `levels[15:0]` | `vpin_sync[15:0]` |
 | `any_edge` | `|(vpin_rise[15:0] | vpin_fall[15:0])` |
 | `arm`, `clear`, `stop` | one-cycle strobes from register 0x0F |
-| `rd` | read/pop strobe from a host read of 0x0E |
+| `rd` | read/pop strobe from a host read of engine-2 `+0x0E` |
 | `rdata[31:0]` | the popped record |
-| `count[4:0]`, `full`, `overrun` | status |
+| `count[6:0]`, `full`, `overrun` | status |
 | `cycle[15:0]` | free-running counter (kept in this block) |
 
 Write is synchronous, read is the registered head with the pointer advancing on
@@ -80,31 +82,29 @@ record or none.
 
 ## 4. Register map change
 
-Only one global address is free (`0x0F`), so the plan uses it twice — write =
-control, read = status — and takes `0x0E` away from its current *read*:
+Only one global address is free (`0x0F`), so the original plan used it twice —
+write = control, read = status — and took `0x0E` away from its current *read*.
+**The delivered version does not break `0x0E`:** global `0x0E` stays
+`BRIDGE_EN` readback, and `CAP_DATA` lives on engine-2 `+0x0E` read (§11).
 
-| Address | Now | After |
+| Address | Plan | Delivered |
 |---|---|---|
-| `0x0E` | read: `BRIDGE_EN` readback (a duplicate of `0x07`) | **read: CAP_DATA** — pops one 32-bit record |
-| `0x0F` | unused | write: **CAP_CTRL**, read: **CAP_STATUS** |
+| global `0x0E` | read: CAP_DATA (replacing BRIDGE_EN readback) | unchanged `BRIDGE_EN` readback |
+| global `0x0F` | write CAP_CTRL, read CAP_STATUS | **implemented** |
+| engine-2 `+0x0E` | — | **read CAP_DATA**, write remains PROG_DATA |
 
-`CAP_CTRL` (write): `[0]` arm (start capturing), `[1]` clear (empty the buffer
-and clear `full`/`overrun`), `[2]` stop (freeze).
+`CAP_CTRL` (write): `[0]` arm, `[1]` clear, `[2]` stop.
 `CAP_STATUS` (read): `[6:0]` count, `[7]` full, `[8]` overrun, `[9]` armed.
-
-> **Superseded by §11 for the recommended SRAM-reuse variant:** keep global
-> `0x0E` as `BRIDGE_EN` readback and put `CAP_DATA` on **engine-2 `+0x0E`
-> read** instead. That avoids the compatibility break below.
 
 Removing the `0x0E` readback is a small compatibility break and must be said in
 `docs/HOST_INTERFACE.md`: any host reading `0x0E` should read `0x07`.
 
 ## 5. Readout paths
 
-**Phase 1 — host bus (this plan).** One 32-bit read per record: 5-byte
-transaction ≈ 5.3 µs, so **16 records ≈ 85 µs** (flop plan) or **64 records
-≈ 340 µs** (SRAM-reuse variant, §11). The CPU then has `{cycle, levels}` for
-each captured edge.
+**Phase 1 — host bus (implemented).** One 32-bit read per record at engine-2
+`+0x0E`: 5-byte transaction ≈ 5.3 µs, so **16 records ≈ 85 µs** (flop plan)
+or **64 records ≈ 340 µs** (delivered SRAM-reuse variant, §11). The CPU then
+has `{cycle, levels}` for each captured edge.
 
 **Phase 2 — streamed through the crossbar.** Make the capture FIFO a **fifth
 crossbar source** (`BR_EN[4]`, `route4`): its bytes can then go to any
@@ -138,12 +138,16 @@ stages need, in software:
 
 ## 7. Verification plan
 
-| Test (`verif/top/test_capture.py`) | What it proves |
+Implemented in `verif/top/test_capture.py`: **5/5 PASS** on Icarus and
+Verilator, plus `tools/capture_mutants.sh` **5/5 killed**.
+
+| Test | What it proves |
 |---|---|
-| `test_capture_records_edges` | arm, drive a known square wave at a known period, dump: the deltas equal the driven spacing and the level bit for that vpin toggles |
-| `test_capture_stops_when_full` | drive more edges than entries: `full` sets, `count` saturates, `overrun` behaviour is what the register says |
-| `test_capture_is_passive` | with capture armed, a running engine's pins behave identically — capture must not disturb the design |
-| **`test_capture_decodes_a_uart_frame`** | the strong one: arm, drive one 8N1 frame, dump, and decode the byte **from the log alone** (no access to the wire). If the log is sufficient to recover the byte, the capability is real; if not, the record format is wrong |
+| `test_capture_records_edges` | arm, drive eight known edges, dump: timestamps and the vpin level match the driven spacing |
+| `test_capture_stops_when_full` | 80 edges: `count` saturates at 64, `full` and `overrun` set |
+| `test_capture_is_passive` | with capture armed on engine 2, engine 0's UART frame is bit-identical |
+| `test_capture_blocks_engine2_start` | `ENG_CTRL` start is refused while armed |
+| **`test_capture_decodes_uart_frame`** | arm, drive one 8N1 frame, dump, and decode the byte **from the log alone** |
 
 The last test is the acceptance criterion. Everything else is plumbing.
 
@@ -151,11 +155,12 @@ The last test is the acceptance criterion. Everything else is plumbing.
 
 | Item | Size |
 |---|---|
-| record storage | 16 × 32 = 512 flops (registers) in this plan; **§11 reuses an engine's 64 × 32 SRAM for 64 records at zero storage flops** |
-| cycle counter | 16 flops |
-| edge OR + pointers + status | ~30 flops |
-| register decode | two address arms |
-| engines / ISA / golden model | **unchanged** — no opcode, so `tools/golden.py` is untouched |
+| record storage | **delivered:** one engine's existing 64 × 32 SRAM, 64 records, zero storage flops (§11); the 16 × 32 = 512-flop FIFO was the earlier plan |
+| capture control (delivered) | 16-bit counter + two 7-bit pointers + 32-bit read shadow + flags: **~78 flops**, synthesis **+4,638.4 µm²** core (109,692.7 → 114,331.1; sequential +3,184.3) |
+| cycle counter | 16 flops (included above) |
+| edge OR + pointers + status | ~20 flops (included above) |
+| register decode | global `0x0F` arms plus engine-2 `+0x0E` read |
+| engines / ISA / golden model | ISA and `tools/golden.py` unchanged; engine 2 is halted while capturing |
 
 Against ~604 kµm² of logic at ~50 % utilisation this is small; the real cost is
 that **any RTL change invalidates the harden** (4–6 h of DRT plus DRC/LVS), so
@@ -169,7 +174,8 @@ this should be batched with the other RTL items in `docs/PRIMITIVES.md`
    with a trigger and pre/post split is the phase-2 answer.
 2. **Three vpins short.** vpins 16–18 are not captured; if those matter, the
    record needs 19 level bits and a 35-bit record (see §11 pin accounting).
-3. **Register-map break** at `0x0E` (documented, one reader affected).
+3. **No register-map break in the delivered form.** Global `0x0E` stays
+   `BRIDGE_EN` readback; capture data is engine-2 `+0x0E` read.
 4. **No trigger in phase 1.** Arming is by host command only; "capture around
    an event" needs the phase-2 trigger.
 5. **Not inference.** The chip records; the CPU concludes. A claim of "sniffs
@@ -181,12 +187,12 @@ this should be batched with the other RTL items in `docs/PRIMITIVES.md`
 
 | Phase | State |
 |---|---|
-| 1 — capture block + host readout + 4 tests | **planned, not built**; SRAM-reuse variant recommended (§11) |
+| 1 — capture mode + host readout + tests | **done** (`pe_engine` `CAPTURE=1`, `pe_top` global `0x0F` / engine-2 `+0x0E`, `test_capture.py` 5/5 both sims, `capture_mutants.sh` 5/5 killed) |
 | 2 — capture as crossbar source 4 (stream to the CPU port / UART) | planned |
 | 3 — trigger, rolling ring, pre/post split | planned |
 | Host-side analysis (classify / decode / CRC) | planned, software only |
 
-## 11. Option: reuse an engine's program SRAM (recommended, 2026-12-15)
+## 11. Implemented: reuse an engine's program SRAM (2026-12-15)
 
 The 512-flop FIFO in §8 is not necessary. Every engine in the SRAM variant
 already has a **64 × 32 two-port macro** (`src/pe_sram_64x32.v`:
@@ -249,10 +255,10 @@ counter (16 flops), exactly as §3 specified. Wrap at 65,536 cycles
 No new macro (saves a second 64×32 SRAM or a 512-flop standard-cell array),
 and only one extra 32-bit host read mux plus the capture wires from
 `vpin_sync[15:0]`/edge strobes into the chosen engine. Given the g12 evidence
-(GRT-0115 congestion; DRT still ~1,166 violations after 13 optimization
-iterations, 2026-12-15 00:06), reusing an already placed/DRC-clean macro is
-lower routing risk than adding flops or a second RAM. It still invalidates the
-harden, so batch it with the remaining RTL items.
+(GRT-0115 congestion; DRT snapshot 2026-12-15: 58th iteration, 736–1003
+violations), reusing an already placed/DRC-clean macro is lower routing risk
+than adding flops or a second RAM. It still invalidates the harden, so batch
+it with the remaining RTL items.
 
 ### Limits (state them in the test plan)
 
@@ -261,11 +267,10 @@ harden, so batch it with the remaining RTL items.
 2. 64 records, 16 vpins (`vpin_sync[15:0]`; vpins 16–18 not captured), 16-bit
    timestamp wrap.
 3. Stop-on-full/overrun; no trigger or pre/post split (still phase 3).
-4. Host must halt/clear the engine before arming; add a hardware guard so
-   `ENG_CTRL[0]` cannot start the engine while `CAP_STATUS.armed` is set.
-5. The four tests in §7 still apply, with depth 64 instead of 16, and the
-   capture window is ~32 µs at 1 MHz edge spacing / ~0.28–0.56 ms at
-   115 200 baud.
+4. The engine must be halted before arming; the delivered RTL refuses
+   `ENG_CTRL[0]` while `CAP_STATUS.armed` is set.
+5. The five tests in §7 apply; capture window ~32 µs at 1 MHz edge spacing /
+   ~0.28–0.56 ms at 115 200 baud.
 
 ### Host-in-the-loop cycle — bounded snapshot, not continuous streaming
 
@@ -298,6 +303,18 @@ transactions) or bytes through the **FIFO/bridge** rather than reloading the
 program store. Capture remains the bounded edge-timing snapshot next to that
 data path; the two uses are complementary. The full split (code / mode / data /
 observation) with examples is in `docs/DATA_PATH.md` §10.
+
+### Implementation result
+
+| Check | Evidence |
+|---|---|
+| RTL | `pe_engine` `CAPTURE` parameter; engine-2 store port B writes the ring, port A feeds `cap_shadow`; `pe_top` global `0x0F` control/status and engine-2 `+0x0E` read; start guard |
+| Functional tests | `verif/top/test_capture.py` **5/5 PASS** on Icarus 11 and Verilator 5.055: edge/time records, full+overrun at 64, passive UART, start guard, and UART decode from the log alone |
+| Mutation | `tools/capture_mutants.sh` **5/5 killed**: write disabled, full stuck low, read pointer stuck, timestamp frozen, start guard removed |
+| Regression | engine suite **34/34** both sims, top suite **30/30** both sims |
+| Lint | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; warning counts unchanged from the pre-capture baseline |
+| Area | CAPTURE=0 core 109,692.7 µm² (seq 37,623.4) → CAPTURE=1 core 114,331.1 µm² (seq 40,807.7): **+4,638.4 µm²**, ~78 control flops, no new memory |
+| g12 | DRT snapshot 2026-12-15: 58th optimization iteration, 736–1003 violations, still converging (GRT-0115 congestion); reusing the already placed/DRC-clean macro is lower risk than adding a second RAM. Batch with the next harden |
 
 ### Pin accounting — capture consumes no pins
 

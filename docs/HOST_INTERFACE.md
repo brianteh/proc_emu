@@ -32,10 +32,11 @@ h_wr && addr[6:4]==1 && addr[3:0]==9`; `h_tx_push2` uses `addr[6:4]==3`).
 | `0x07` | `BRIDGE_EN` (bit *n* = source *n*) |
 | `0x08..0x0B` | `ROUTE0..3`: `[7]` valid, `[2:0]` destination |
 | `0x0C` / `0x0D` / `0x0E` | `PIN_CLASS`, `PIN_CONFLICT`, `BRIDGE_EN` readback |
+| `0x0F` | write `CAP_CTRL` (arm/clear/stop), read `CAP_STATUS` (count/full/overrun/armed) |
 | per engine `+0x0..+0x8` | `CRC_HI` (packed `{RESID[31:16], POLY[31:16]}`), `IN_MAP`, `MATCH_CFG`, `BIT_PERIOD`, `CODEC`, `CRC_POLY`, `CRC_CTRL`, `ENG_CTRL`, `CRC_RESID` |
 | per engine `+0x9` / `+0xA` | `TX_DATA` push / `RX_DATA` pop |
 | per engine `+0xB` / `+0xC` | `TX_STATUS` / `RX_STATUS` |
-| per engine `+0xD` / `+0xE` / `+0xF` | `PROG_ADDR`, `PROG_DATA` (auto-increment), `OUT_MAP` |
+| per engine `+0xD` / `+0xE` / `+0xF` | `PROG_ADDR`, `PROG_DATA` (write auto-increment), `OUT_MAP`; engine-2 `+0x0E` **read** is `CAP_DATA` |
 
 Bridge sources: 0–2 = engines, 3 = host TX. Destinations: 0–2 = engines,
 3 = host RX. So the host is a real data endpoint as well as the loader.
@@ -49,6 +50,10 @@ Bridge sources: 0–2 = engines, 3 = host TX. Destinations: 0–2 = engines,
 - **Move bytes** — push into an engine's TX FIFO, pop from its RX FIFO, or
   use the host FIFOs and the bridge to route engine ↔ host.
 - **Observe** — FIFO counts/full/head, run bits, IRQ, pin conflicts.
+- **Capture edges** — engine 2's `CAPTURE=1` mode records
+  `{cycle[15:0], vpin_sync[15:0]}` on vpins 0–15 into its own 64×32 store;
+  arm/clear/stop at global `0x0F`, dump at engine-2 `+0x0E` read. Engine 2 is
+  halted while armed (`docs/EDGE_CAPTURE.md` §11).
 
 ## What it cannot do
 

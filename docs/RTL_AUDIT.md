@@ -119,11 +119,12 @@ alone did not catch until lint and the append test were added:
 | Check | Icarus 11.0 (distro) | Verilator 5.055 (OSS) |
 |---|---|---|
 | Engine suite | **34/34 PASS** | **34/34 PASS** |
-| Top suite | **25/25 PASS** | **25/25 PASS** |
+| Top suite | **30/30 PASS** | **30/30 PASS** |
 | Mutants (w2 + w3) | **8/8 killed** | (killed via Icarus) |
 | CRC-32 mutants (`tools/crc32_mutants.sh`) | **5/5 killed** | — |
 | stuff_thr mutants (`tools/stuff_thr_mutants.sh`) | **5/5 killed** | — |
-| Lint | — | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; host FIFO width warnings 0; no CRC/stuffer width warnings |
+| capture mutants (`tools/capture_mutants.sh`) | **5/5 killed** | — |
+| Lint | — | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; host FIFO width warnings 0; no CRC/stuffer/capture width warnings |
 
 ### Synthesis probe (PDK installed)
 
@@ -133,12 +134,16 @@ after CRC-32:
 
 | Variant | Chip area | Sequential |
 |---|---|---|
-| Engine + 64×32 program store (behavioural) | **291,775.1 µm²** | 137,854.5 µm² (47.25 %) |
-| Engine core only (store blackboxed) | **109,407.7 µm²** | 37,623.4 µm² (34.39 %) |
+| Engine + 64×32 program store (behavioural) | **290,266.6 µm²** | 137,854.5 µm² (47.49 %) |
+| Engine core only (store blackboxed) | **109,692.7 µm²** | 37,623.4 µm² (34.30 %) |
+| Engine core, CAPTURE=1 (capture logic) | **114,331.1 µm²** | 40,807.7 µm² (35.69 %) |
 
 (Pre-CRC-32 baseline: 269,462.7 / 89,171.8 µm². CRC-32 costs +19,875.9 µm²
-of core logic; programmable `stuff_thr` adds +360.0 µm² on top of that
-(109,047.7 → 109,407.7). Both are local to the engine.)
+of core logic; programmable `stuff_thr` adds +360.0 µm²; edge capture on the
+CAPTURE=1 engine adds **+4,638.4 µm²** versus the CAPTURE=0 core, with the
+two non-capture engines pruning it. All three are local to the engine; the
+full-store measurement moves with ABC mapping and is not used for the logic
+delta.)
 
 So the store costs ≈ **180,291 µm²** as flops against **52,621 µm²** for the
 `RM_IHPSG13_2P_64x32_c2` macro — a 3.4× ratio that matches the branch's

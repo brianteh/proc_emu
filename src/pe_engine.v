@@ -28,7 +28,8 @@
 module pe_engine #(
     parameter PROG_DEPTH = 64,
     parameter FIFO_DEPTH = 16,
-    parameter AW         = 8
+    parameter AW         = 8,
+    parameter CAPTURE    = 0     // 1 = edge-capture mode using the store
 ) (
     input  wire           clk,
     input  wire           rst_n,
@@ -44,6 +45,19 @@ module pe_engine #(
     input  wire [18:0]    vpin_in,
     input  wire [18:0]    vpin_rise,
     input  wire [18:0]    vpin_fall,
+
+    // edge capture (only wired on a CAPTURE=1 instance)
+    input  wire           cap_arm,
+    input  wire           cap_clear,
+    input  wire           cap_stop,
+    input  wire [15:0]    cap_levels,
+    input  wire           cap_edge,
+    input  wire           cap_rd,
+    output wire [31:0]    cap_rdata,
+    output wire [6:0]     cap_count,
+    output reg            cap_full,
+    output reg            cap_overrun,
+    output reg            cap_armed,
 
     input  wire           tx_push,
     input  wire [7:0]     tx_byte,
@@ -156,8 +170,21 @@ module pe_engine #(
   reg  [31:0] b_din;
   wire [31:0] b_dout;
 
-  assign a_en   = (state == S_FETCH);
-  assign a_addr = pc[5:0];
+  // edge-capture state (CAPTURE=1 only; constant-pruned when CAPTURE=0).
+  // The store is the engine's 64x32 program SRAM: port B writes the ring
+  // while the engine is halted, port A serves the host dump.
+  reg  [6:0]  cap_wptr;
+  reg  [6:0]  cap_rptr;
+  reg  [15:0] cap_now;
+  reg  [31:0] cap_shadow;
+  wire        cap_read_mode = CAPTURE && !running;
+
+  assign cap_count = cap_wptr;
+  assign cap_rdata = (CAPTURE && (cap_rptr < cap_wptr)) ? cap_shadow
+                                                        : 32'd0;
+
+  assign a_en   = cap_read_mode ? 1'b1 : (state == S_FETCH);
+  assign a_addr = cap_read_mode ? cap_rptr[5:0] : pc[5:0];
 
   pe_sram_64x32 u_store (
       .clk(clk),
@@ -166,7 +193,9 @@ module pe_engine #(
       .b_en(b_en), .b_wen(b_wen), .b_addr(b_addr), .b_din(b_din),
       .b_dout(b_dout));
 
-  // port-B mux: host load > chain successor read > chain lookahead read
+  // port-B mux: capture write (while armed) > host load > chain
+  // successor read > chain lookahead read. A program load is refused while
+  // capture is armed, so the host cannot race the ring.
   reg        pf_issue;        // drive the lookahead read this cycle
   reg [5:0]  pf_addr;
   reg        pf_latch;        // capture the lookahead data this cycle
@@ -177,7 +206,14 @@ module pe_engine #(
     b_wen  = 1'b0;
     b_addr = 6'd0;
     b_din  = 32'd0;
-    if (prog_wr) begin
+    if (CAPTURE && cap_armed) begin
+      if (cap_edge && (cap_wptr < 7'd64)) begin
+        b_en   = 1'b1;
+        b_wen  = 1'b1;
+        b_addr = cap_wptr[5:0];
+        b_din  = {cap_now, cap_levels};
+      end
+    end else if (prog_wr) begin
       b_en   = 1'b1;
       b_wen  = 1'b1;
       b_addr = prog_waddr[5:0];
@@ -636,6 +672,13 @@ module pe_engine #(
       irq            <= 1'b0;
       tx_wr_ptr <= {PTRW{1'b0}}; tx_rd_ptr <= {PTRW{1'b0}}; tx_count_q <= 5'd0;
       rx_wr_ptr <= {PTRW{1'b0}}; rx_rd_ptr <= {PTRW{1'b0}}; rx_count_q <= 5'd0;
+      cap_wptr    <= 7'd0;
+      cap_rptr    <= 7'd0;
+      cap_now     <= 16'd0;
+      cap_shadow  <= 32'd0;
+      cap_full    <= 1'b0;
+      cap_overrun <= 1'b0;
+      cap_armed   <= 1'b0;
     end else begin
       // ---------------- host-side FIFO ports (live even when halted)
       if (tx_push && !tx_full) begin
@@ -644,6 +687,39 @@ module pe_engine #(
       end
       if (rx_pop && (rx_count_q != 5'd0))
         rx_rd_ptr <= rx_rd_ptr + 1'b1;
+
+      // ---------------- edge capture (CAPTURE=1 instance only)
+      if (CAPTURE) begin
+        cap_now <= cap_now + 16'd1;
+        if (cap_read_mode)
+          cap_shadow <= a_dout;
+        if (cap_arm && !running) begin
+          cap_armed   <= 1'b1;
+          cap_wptr    <= 7'd0;
+          cap_rptr    <= 7'd0;
+          cap_full    <= 1'b0;
+          cap_overrun <= 1'b0;
+        end else if (cap_clear) begin
+          cap_wptr    <= 7'd0;
+          cap_rptr    <= 7'd0;
+          cap_full    <= 1'b0;
+          cap_overrun <= 1'b0;
+        end else begin
+          if (cap_stop)
+            cap_armed <= 1'b0;
+          if (cap_armed && !cap_stop && !running && cap_edge) begin
+            if (cap_wptr < 7'd64) begin
+              cap_wptr <= cap_wptr + 7'd1;
+              if (cap_wptr == 7'd63)
+                cap_full <= 1'b1;
+            end else begin
+              cap_overrun <= 1'b1;
+            end
+          end
+          if (cap_rd && (cap_rptr < cap_wptr))
+            cap_rptr <= cap_rptr + 7'd1;
+        end
+      end
 
       // ---------------- config
       if (cfg_wr) begin
@@ -675,7 +751,7 @@ module pe_engine #(
             crc_resid[31:16] <= cfg_wdata[31:16];
           end
           CFG_ENG_CTRL: begin
-            if (cfg_wdata[0]) begin
+            if (cfg_wdata[0] && !cap_armed) begin
               running_q <= 1'b1;
               running   <= 1'b1;
               state     <= S_FETCH;

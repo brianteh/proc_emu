@@ -151,11 +151,28 @@ module pe_top (
   wire st_st0, st_st1, st_st2;
   wire st_ce0, st_ce1, st_ce2;
 
+  // edge capture control (engine 2's store is the 64x32 capture ring)
+  wire cap_ctrl_wr = h_wr && (h_addr[6:4] == 3'd0) && (h_addr[3:0] == 4'hF);
+  wire cap_arm   = cap_ctrl_wr && h_wdata[0];
+  wire cap_clear = cap_ctrl_wr && h_wdata[1];
+  wire cap_stop  = cap_ctrl_wr && h_wdata[2];
+  wire cap_edge  = |(vpin_rise[15:0] | vpin_fall[15:0]);
+  wire cap_rd    = h_rd && (h_addr[6:4] == 3'd3) && (h_addr[3:0] == 4'hE);
+  wire [31:0] cap_rdata2;
+  wire [6:0]  cap_count2;
+  wire        cap_full2, cap_overrun2, cap_armed2;
+
+  // Capture outputs are intentionally unconnected on the two non-capture
+  // engines (CAPTURE=0 prunes the logic).
+  /* verilator lint_off PINCONNECTEMPTY */
   pe_engine #(.PROG_DEPTH(PROG_DEPTH), .FIFO_DEPTH(FIFO_DEPTH)) u_e0 (
       .clk(clk), .rst_n(rst_n),
       .prog_wr(prog_wr0), .prog_waddr(prog_waddr0), .prog_wdata(prog_wdata0),
       .cfg_wr(cfg_wr0), .cfg_waddr(cfg_waddr0), .cfg_wdata(cfg_wdata0),
       .vpin_in(vpin_sync), .vpin_rise(vpin_rise), .vpin_fall(vpin_fall),
+      .cap_arm(1'b0), .cap_clear(1'b0), .cap_stop(1'b0),
+      .cap_levels(16'd0), .cap_edge(1'b0), .cap_rd(1'b0),
+      .cap_rdata(), .cap_count(), .cap_full(), .cap_overrun(), .cap_armed(),
       .tx_push(eng_tx_push0), .tx_byte(eng_tx_byte0),
       .tx_count(tx_count0), .tx_full(tx_full0),
       .rx_pop(eng_rx_pop0), .rx_count(rx_count0), .rx_full(rx_full0),
@@ -173,6 +190,9 @@ module pe_top (
       .prog_wr(prog_wr1), .prog_waddr(prog_waddr1), .prog_wdata(prog_wdata1),
       .cfg_wr(cfg_wr1), .cfg_waddr(cfg_waddr1), .cfg_wdata(cfg_wdata1),
       .vpin_in(vpin_sync), .vpin_rise(vpin_rise), .vpin_fall(vpin_fall),
+      .cap_arm(1'b0), .cap_clear(1'b0), .cap_stop(1'b0),
+      .cap_levels(16'd0), .cap_edge(1'b0), .cap_rd(1'b0),
+      .cap_rdata(), .cap_count(), .cap_full(), .cap_overrun(), .cap_armed(),
       .tx_push(eng_tx_push1), .tx_byte(eng_tx_byte1),
       .tx_count(tx_count1), .tx_full(tx_full1),
       .rx_pop(eng_rx_pop1), .rx_count(rx_count1), .rx_full(rx_full1),
@@ -184,14 +204,22 @@ module pe_top (
       .sticky_config(st_cf1), .sticky_stuff(st_st1),
       .sticky_crcerr(st_ce1), .irq(irq1)
   );
+  /* verilator lint_on PINCONNECTEMPTY */
 
   // Third engine (SRAM variant): the register map, the bridge table and the
   // pin mux already had engine 2's slots, so it only needed the sequencer.
-  pe_engine #(.PROG_DEPTH(PROG_DEPTH), .FIFO_DEPTH(FIFO_DEPTH)) u_e2 (
+  // CAPTURE=1: its 64x32 store doubles as the edge-capture ring.
+  pe_engine #(.PROG_DEPTH(PROG_DEPTH), .FIFO_DEPTH(FIFO_DEPTH),
+              .CAPTURE(1)) u_e2 (
       .clk(clk), .rst_n(rst_n),
       .prog_wr(prog_wr2), .prog_waddr(prog_waddr2), .prog_wdata(prog_wdata2),
       .cfg_wr(cfg_wr2), .cfg_waddr(cfg_waddr2), .cfg_wdata(cfg_wdata2),
       .vpin_in(vpin_sync), .vpin_rise(vpin_rise), .vpin_fall(vpin_fall),
+      .cap_arm(cap_arm), .cap_clear(cap_clear), .cap_stop(cap_stop),
+      .cap_levels(vpin_sync[15:0]), .cap_edge(cap_edge), .cap_rd(cap_rd),
+      .cap_rdata(cap_rdata2), .cap_count(cap_count2),
+      .cap_full(cap_full2), .cap_overrun(cap_overrun2),
+      .cap_armed(cap_armed2),
       .tx_push(eng_tx_push2), .tx_byte(eng_tx_byte2),
       .tx_count(tx_count2), .tx_full(tx_full2),
       .rx_pop(eng_rx_pop2), .rx_count(rx_count2), .rx_full(rx_full2),
@@ -389,6 +417,8 @@ module pe_top (
         4'hC: h_rdata = {13'd0, pin_class};
         4'hD: h_rdata = {31'd0, pin_conflict};
         4'hE: h_rdata = {28'd0, br_en};
+        4'hF: h_rdata = {22'd0, cap_armed2, cap_overrun2, cap_full2,
+                         cap_count2};
         default: ;
       endcase
     end else begin
@@ -452,6 +482,7 @@ module pe_top (
                              (rx_count2 != 5'd0) ? rx_head2 : 8'd0,
                              2'd0, rx_count2, rx_full2};
             4'hD: h_rdata = {24'd0, pa2};
+            4'hE: h_rdata = cap_rdata2;
             4'hF: h_rdata = {17'd0, om2_a, om2_c, om2_d};
             default: ;
           endcase
