@@ -111,7 +111,36 @@ the visual counterpart of the violation map: the dense region is where the
 macro also obstructs Metal1 and Metal3, so it is the only place where the
 router has nothing but the Metal4 gutters to work in.
 
-## 4. What still needs a GDS
+## 4. Frames captured in this repository
+
+Kept under `docs/images/` so they travel with the documents:
+
+| file | view | taken from |
+|---|---|---|
+| `g9-layout-all-layers.png` | whole die, all layers | `runs/sram_g9`, post-global-routing ODB |
+| `g9-layout-m4.png` | Metal1 + Metal4 only: the cell area and the power grid | same |
+| `g9-layout-macroband.png` | ≈×10 into the macro band, showing the three rows and the empty corridors between them | same |
+| `pass-15.png` | every detailed-route violation at pass 15 as a dot, over the macro footprints and the 104 Metal4 straps | `tools/drt_map.py runs/sram_g9` |
+| `pass-15-crop.png` | the same, cropped to the macro band (x 0–760, y 0–460 µm) | `tools/drt_map.py runs/sram_g9 --crop 0 0 760 460` |
+
+The viewer they came from is a container on the lane's loopback; the exact recipe
+is §2 above and the screenshots are §3's `agent-browser` sequence. Reproduce a
+frame with:
+
+```bash
+ODB=$(ls ~/asic/protoemu/runs/<tag>/*openroad-globalrouting/tt_um_protoemu.odb | tail -1)
+podman run -d --name orweb --network host -v "$HOME:$HOME" \
+  ghcr.io/librelane/librelane:3.1.0.dev8 openroad -no_splash -web -db "$ODB"
+podman logs orweb | grep http      # -> the URL to open in the browser
+```
+
+What these particular frames show: three macro rows in the left 42 % of the die
+at 8.84 µm power-stripe pitch, the 85 µm corridors between them free of both
+cells and stripes, and the standard-cell area to the right and above with the
+50 µm stripe pitch — the two PDN regimes on one layer, and the corridors that the
+pass-15 violation map is almost entirely sitting in.
+
+## 5. What still needs a GDS
 
 For the actual wiring, wait for DRT to finish (or turn on
 `DRT_SAVE_SNAPSHOTS`), then:
