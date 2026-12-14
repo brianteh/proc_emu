@@ -29,6 +29,7 @@ class ExtendPowerStripes(OdbpyStep):
         Variable("EXTEND_STRIPES_CLEARANCE", Decimal, "Spacing kept between a drawn stripe and the tile's signal pins on the stripe layer.", units="µm", default=Decimal("0.24")),
         Variable("EXTEND_STRIPES_PIN_FACE_MARGIN", Decimal, "No rail via stack within this distance of a macro edge that carries pins (the stack would block the pins' escape); 0 leaves pdngen's stacks alone.", units="µm", default=Decimal("3")),
         Variable("EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER", bool, "In each bit-cell array of an IHP SRAM, add a VPWR/VGND stripe pair on every other available pair position (the grid's pairs stay; the macro's standard-cell band is left as the grid gives it).", default=False),
+        Variable("EXTEND_STRIPES_TRACK_CLEARANCE", Decimal, "Withdraw every routing track within this distance of a drawn stripe's edge, as a routing obstruction. The stripes are off the Metal4 track grid, so the nearest track to an edge always overlaps it; 0.48 removes that one track per side and leaves the rest of the gutter routable.", units="µm", default=Decimal("0")),
     ]
 
     def get_script_path(self):
@@ -39,6 +40,7 @@ class ExtendPowerStripes(OdbpyStep):
             "--layer", self.config["EXTEND_STRIPES_LAYER"],
             "--clearance", str(self.config["EXTEND_STRIPES_CLEARANCE"]),
             "--pin-face-margin", str(self.config["EXTEND_STRIPES_PIN_FACE_MARGIN"]),
+            "--track-clearance", str(self.config["EXTEND_STRIPES_TRACK_CLEARANCE"]),
         ]
         if self.config["EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER"]:
             cmd += ["--sram-array-every-other"]

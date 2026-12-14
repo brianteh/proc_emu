@@ -57,8 +57,13 @@ def is_sram(master):
                    "pair position (VGND one column right of VPWR, as the tile grid pairs them), phased so the "
                    "grid's own pairs stay: about half the array stripes of --sram-all-columns.  The macro's "
                    "standard-cell band keeps only what the grid and the two-pair minimum give it")
+@click.option("--track-clearance", default=0.0, type=float,
+              help="Withdraw every routing track within this distance (um) of a drawn stripe's edge, by adding a "
+                   "routing obstruction inflated by it.  0 leaves the router's map untouched.  0.48 takes out the "
+                   "one 0.48 um Metal4 track that lands against each stripe, which is where the detailed router "
+                   "keeps producing 'short to VPWR/VGND' slivers it cannot clear (docs/DRT_CONVERGENCE.md)")
 @click_odb
-def extend(reader, layer, sram_layer, clearance_um, stack_pitch, pin_face_margin, sram_all_columns, sram_array_every_other):
+def extend(reader, layer, sram_layer, clearance_um, stack_pitch, pin_face_margin, sram_all_columns, sram_array_every_other, track_clearance):
     if sram_all_columns and sram_array_every_other:
         raise click.ClickException("--sram-all-columns already covers every column; drop --sram-array-every-other")
     block = reader.block
@@ -723,6 +728,41 @@ def extend(reader, layer, sram_layer, clearance_um, stack_pitch, pin_face_margin
                                 stacks += 1
             print(f"[INFO] {net_name}: {stacks} via stacks from the {layer} stripes down to the SRAM {sram_layer} columns")
         tidy(net_name, swire, bpin, rails)
+
+    # ---- withdraw the tracks beside each stripe from the router
+    #
+    # Metal4 tracks are 0.48 um apart and the stripes are not on that grid, so
+    # the nearest track to a stripe edge sits anywhere from 0 to 0.24 um away.
+    # A default-width (0.39 um) wire centred there reaches 0.195 um either side
+    # and the Metal4 spacing table asks 0.24 um on top, so every track closer
+    # than 0.435 um to an edge is illegal -- while the closest one is by
+    # construction never further than 0.24 um.  The router therefore always has
+    # an illegal track to pick, and a routed image carries thousands of
+    # "short to VPWR/VGND" slivers that no amount of rip-up clears, because the
+    # track is legal in the router's own map (docs/DRT_CONVERGENCE.md section 8).
+    #
+    # The obstruction takes that track out of the map instead.  It is drawn
+    # before routing and is not tracked by Odb.RemovePDNObstructions, which only
+    # removes the rectangles listed in PDN_OBSTRUCTIONS.
+    if track_clearance > 0:
+        pad = int(track_clearance * dbu)
+        withdrawn = 0
+        for net_name in ("VPWR", "VGND"):
+            net = block.findNet(net_name)
+            if net is None:
+                continue
+            for swire in net.getSWires():
+                for b in swire.getWires():
+                    bl = b.getTechLayer()
+                    if bl is None or bl.getName() != layer:
+                        continue
+                    if (b.yMax() - b.yMin()) <= (b.xMax() - b.xMin()):
+                        continue        # a horizontal shape on a vertical layer
+                    odb.dbObstruction_create(
+                        block, m, b.xMin() - pad, b.yMin(), b.xMax() + pad, b.yMax()
+                    )
+                    withdrawn += 1
+        print(f"[INFO] {layer}: track clearance {track_clearance} um on {withdrawn} stripes")
 
 
 if __name__ == "__main__":

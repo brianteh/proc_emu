@@ -272,26 +272,16 @@ micron of a power edge**, i.e. exactly one or two 0.48 µm tracks and one via
 enclosure per strap. The remaining third are shapes *inside* a strap.
 
 That points at a different, surgical fix than everything in §4: **inflate each
-drawn stripe by the wire half-width plus the Metal4 spacing (≈ 0.56 µm) as a
-routing obstruction**, so the one illegal track on each side is not offered to
-the router at all. It costs ~1.1 µm of an 8.84 µm pitch (12 % of the layer over
-the macro band) instead of D3's 31 %, and by construction it can only remove
-markers of the majority class.
+drawn stripe by the wire half-width plus the Metal4 spacing (≈ 0.44 µm; 0.48 µm
+chosen, one full track) as a routing obstruction**, so the one illegal track on
+each side is not offered to the router at all. It costs ~1.1 µm of an 8.84 µm
+pitch (12 % of the layer over the macro band) instead of D3's 31 %, and by
+construction it can only remove markers of the majority class.
 
-It has to be generated, not hand-written: 104 straps, so either a list in
-`ROUTING_OBSTRUCTIONS` or a few lines in the existing `odb_stripes.py` step that
-draws the stripes in the first place. See §9 for how it was left.
-
-## 9. Status
-
-| phase | state |
-|---|---|
-| plateau run | stopped at iteration 45/64, evidence kept |
-| D4 + D3 | **run, worse, stopped at DRT iteration 2** |
-| D4 alone | not run (D3 removed from the config; untested on its own) |
-| strap-clearance obstruction | not run — the evidence-backed next experiment |
-| D2 (block M4 over macros) | not run |
-| D1, D5 | not run |
+It has to be generated, not hand-written: 104 straps, so it was added to the
+existing `odb_stripes.py` step that draws them — `--track-clearance`, exposed as
+`EXTEND_STRIPES_TRACK_CLEARANCE` — which also means it is drawn before global
+placement, global routing and detailed routing, in that order.
 
 ## 6. Cost and bookkeeping
 
@@ -305,3 +295,70 @@ draws the stripes in the first place. See §9 for how it was left.
   `docs/EDGE_CAPTURE.md`) should be scheduled together, not one after the other.
 - What not to do: raise `DRT_OPT_ITERS` and hope. Forty iterations of evidence
   say the floor stopped falling at 32 and rose at 40.
+
+## 9. Third experiment, 2026-12-14: stripe-clearance obstruction
+
+`EXTEND_STRIPES_TRACK_CLEARANCE = 0.48` in `src/config.json`, implemented as
+`--track-clearance` in `odb_stripes.py`. It logged
+
+```
+[INFO] Metal4: track clearance 0.48 um on 104 stripes
+```
+
+before placement, so every later step sees the withdrawn tracks. (The PDN
+obstruction steps are no-ops here: `PDN_OBSTRUCTIONS` is undefined, so
+`Odb.RemovePDNObstructions` skips and cannot take these away.)
+
+**Global routing, the point of the change:**
+
+| layer | baseline: usage / congestion | clearance: usage / congestion |
+|---|---|---|
+| Metal2 | 77.53 % / 2,636 | 75.28 % / 3,000 |
+| Metal3 | 84.77 % / 7,352 | **83.46 % / 6,657** |
+| Metal4 | 24.64 % / 511 | 23.18 % / 371 |
+| M4 resource | 160,858 | **148,314 (−7.8 %)** |
+| total congestion | 10,499 | **10,028** |
+
+This is the first change that takes the illegal tracks away **without** costing
+congestion — against D3, which spent 31 % of the Metal4 resource and added 46 %
+congestion.
+
+**Detailed routing, first pass:** iteration 0 reached 36,658 pre-repair
+violations at 90 %, against the baseline's 40,067 at 90 % and 51,076 at 100 % —
+so the initial route was no worse, on a layer with 7.8 % less resource.
+
+**What happened next was not a routing result.** The host slept at ~01:12 with
+DRT in iteration 1. The container's wall clock ran 15 h while its CPU ran about
+one; its log and per-iteration reports stood still; after wake OpenROAD sat at
+385 % CPU and `runs/sram_g8/error.log` carried one `[DRT-0218] Guide is not
+connected to design for net _14049_` (a single net, absent from the baseline).
+It was read as a wedge and killed at 16:39; it was suspension, and the kill was
+a mistake.
+
+Rel launched at 16:44 from `OpenROAD.DetailedRouting` (step 40's state, so the
+obstructions and the guides that were made with them are both in place), with
+`tools/keep_awake.ps1` holding a Windows `ES_SYSTEM_REQUIRED` power request for
+the duration. Verdict pending.
+
+**Operational lesson, worth keeping:** WSL processes do not keep Windows awake,
+a sleeping host looks exactly like a stuck router from inside WSL, and
+`podman stats` is unavailable here (rootless, cgroups v1). The way to tell them
+apart is `podman inspect --format {{.State.StartedAt}}` against wall clock, the
+CPU time of the `openroad` process against its `etime`, and the mtimes under
+`runs/<tag>/`; if they disagree with the wall clock, the host slept.
+
+## 10. Status
+
+| phase | state |
+|---|---|
+| plateau run | stopped at iteration 45/64, evidence kept |
+| D4 + D3 | run, worse, stopped at DRT iteration 2 |
+| stripe clearance + D4 + D3 | not tested together (GRT knobs are reverted) |
+| **stripe clearance alone** | **GRT clean; first DRT attempt killed during host sleep; relaunched 16:44** |
+| D4 alone | not run |
+| D2 (block M4 over macros) | not run |
+| D1 (narrower stripes), D5 (TopMetal1) | not run |
+
+Evidence directories: `~/sram_g8_drt_evidence/{46-openroad-detailedrouting,
+d4d3_try, clearance_try}` and `~/sram_g8_steps_archive/` hold the runs' logs,
+per-iteration DRC reports and GRT reports.
