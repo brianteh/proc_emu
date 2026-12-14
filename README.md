@@ -42,6 +42,9 @@ lookup. The short path for a new collaborator:
     for detailed routing in a compact tile: the macro's own pin/obstruction
     numbers, the reference design that hardened the same tile at zero DRC, and
     two floorplans ready to apply.
+13. `docs/SHARED_STORE_PROPOSAL.md` — proposal only: one 256×32 SRAM with three
+    64-word windows instead of three macros, the address arithmetic, the port
+    bandwidth budget that decides it, and what it would change in the claims.
 
 Two numbers look contradictory until you know the configurations: this tree
 builds the **three-engine SRAM** variant (`src/config.json`, ≈50 % of the core),
