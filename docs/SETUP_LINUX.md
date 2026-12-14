@@ -60,8 +60,10 @@ ls ~/tools/oss-cad-suite/bin | head
 
 Distro packages (`sudo apt install iverilog verilator gtkwave yosys`) work for
 the RTL suites but drift in version and occasionally in `always @*`
-sensitivity, which matters here — the suites run on **both** simulators. Use
-them only if you cannot fetch OSS CAD Suite, and expect flakiness.
+sensitivity, which matters here — the suites run on **both** simulators. In
+particular, **cocotb 2.1 refuses Verilator older than 5.036**, and Ubuntu
+22.04 ships 4.038, so the distro package is enough for `SIM=icarus` only. Use
+OSS CAD Suite for `SIM=verilator`.
 
 ## 4. Python environment
 
