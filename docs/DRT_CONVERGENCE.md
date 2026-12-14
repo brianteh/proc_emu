@@ -420,7 +420,7 @@ involved, with the macro rectangles and channel heights drawn in:
 | the 15.37 µm channel between macro rows 1 and 2 | 1,113 | 33 % |
 | in the channel between rows 0 and 1 | 43 | 1 % |
 | above the band | 423 | 12 % |
-| the empty right half of the die | 1 | 0.03 % |
+| right of the macro band (no macros there) | 1 | 0.03 % |
 
 | layer | count |
 |---|---|
@@ -453,6 +453,15 @@ That is a floorplan problem, not a strap problem: three 703 × 74.87 µm macros
 stacked with 15.37 µm between them put a 150-pin escape into a corridor built
 for roughly a fifth of that traffic, on a die whose top signal layer is also its
 power layer.
+
+The rest of the die is not short of space, and it is worth being exact about it
+because the pictures invite the opposite reading: right of the macro band there
+are **no macros but most of the logic** — 24,860 of 33,470 instances (71.9 %) sit
+at x > 723 µm — and cells as a whole occupy 422,804 µm², which is 35 % of the
+core and 40 % of the area the placer may use, leaving ~60 % whitespace by design
+(`PL_TARGET_DENSITY_PCT = 55` on a fixed Tiny Tapeout footprint). So the band is
+not congested for want of die area; it is congested because over 157,863 µm² of
+macro the only usable metal is Metal4 and the pins all leave through one face.
 
 It also settles the change list: D2 (block Metal4 over the macros) would remove
 the only through-path over the arrays and must **not** be run; D1/D4/D3/clearance
