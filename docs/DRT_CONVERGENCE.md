@@ -798,3 +798,101 @@ and the container died with EXIT=137 during the 1st optimisation iteration. It
 never produced a pass-1 report, so the "12,286" in earlier tables was a
 mid-initial-route snapshot, not a final pass-0 count.
 
+## 17. sram_g12 results and sram_g13: the bottleneck is the guides, not the layout
+
+### 17.1 sram_g12 completed its 64 DRT iterations
+
+`sram_g12` (2 + 1, halo 43, obstructions null, GRT_ADJUSTMENT 0.3, stripes
+every-other true, DRT_OPT_ITERS 64) ran all 64 iterations in `drt-run-0`:
+
+```
+15345 14324 1942 1326 1309 1284 1238 1225 1216 1199 1175 1166 1146 1127 1123
+1108 1583 1454 1296 1261 1232 1232 1232 1227 1703 1416 1331 1276 1246 1212 1212
+1197 1505 1369 1270 1120 1003 982 981 945 1164 1012 956 936 906 882 870 863 939
+894 892 829 766 761 750 736 1003 970 937 856 848 842 842 842
+```
+
+The floor is **842** (held over the last three passes; final `Number of
+violations = 842` at the 64th iteration). Peak trough before the last rip-up was
+736. Compare: tight stack plateau 2,283; `sram_g9` trough 2,951. The 2 + 1
+layout cut the floor by 63 % against the tight stack.
+
+At the floor (pass 63 focus): **inside macro 2 = 526 (62.5 %)**, channel 1 = 152
+(18.1 %), cells above the band = 96 (11.4 %), inside macro 0 = 50 (5.9 %),
+elsewhere 18 (2.1 %). Classes: **macro pin/obstruction 370 (43.9 %), power grid
+333 (39.5 %), signal-vs-signal 139 (16.5 %).** Metal4 is 476+234 = 710 of 842
+(84 %). Zero `obstruction:` records.
+
+After the 64 passes the flow ran `check_antennas` (55 net + 58 pin violations),
+inserted 64 diodes and started `drt-run-1` (post-DRT antenna repair loop); that
+is a second full DRT invocation, not part of the run-0 floor.
+
+### 17.2 Root cause: guide boxes cross macro footprints
+
+Of the 512 records inside macros at pass 53, **491 (96 %) came from nets whose
+GRT guide already has a box inside that macro** (134 distinct nets). Example:
+net `_05344_` has a guide box `(266.4,244.8)-(273.6,424.8)` on Metal2 that
+spans macro 2 from below y = 300 to above y = 375; its DRT violation is a
+Metal2 short against `inst:u_macro` inside the macro. `TritonRoute` is
+guide-confined, so a guide crossing the macro's near-100 %-covered OBS/pin
+footprint cannot be routed legally, and rip-up cannot move it — which is why
+the floor plateaued.
+
+The guides cross because GRT runs with `-allow_congestion` and the 0.3
+capacity derate leaves overflow: **2,836** overflow at adjustment 0.3
+(`GRT-0115`). A standalone GRT probe on g12's post-CTS ODB (read_db → same
+`set_routing_layers` / `set_layer_adjustments` / `global_route` invocation as
+LibreLane's `grt.tcl`) showed the relationship directly:
+
+| GRT_ADJUSTMENT | overflow | deep guide boxes in macros / nets |
+|---|---|---|
+| 0.3 (g12) | 2,836 | 308 / 59 |
+| 0.1 | 690 | 20 / 8 |
+| 0.0 | 28 | 2 / 2 |
+| 0.0, 100 overflow iters | 18 | 1 / 1 |
+| 0.0, GRT_MACRO_EXTENSION 1 | 691 | 31 / 13 |
+
+Lower adjustment = more real capacity (reported resource scales `1 -
+adjustment`), so GRT finds legal paths. At 0.0 total usage is 39.3 %, wirelength
+2.89 Mµm vs 3.33 Mµm at 0.3, and overflow nearly vanishes.
+
+### 17.3 The other 290: macro-edge slivers
+
+Every one of the 254 outside-macro records at pass 53 (290 at the floor) is
+within 2 µm of a macro edge:
+
+- **126 power-grid slivers** (72 spacing + 54 short), e.g. bbox
+  `(52.83,299.36)-(52.90,299.56)` against `VGND`, width 0.005–0.07 µm: the
+  drawn Metal4 stripes are 4.42 µm wide and off the 0.48 µm track grid, so the
+  adjacent legal track overlaps the stripe edge by ~0.03–0.07 µm. The router
+  cannot move the track. This is the class `EXTEND_STRIPES_TRACK_CLEARANCE`
+  was written for (`docs/DRT_CONVERGENCE.md` §2/§9), which withdraws that one
+  track per stripe side before routing.
+- **74 macro-pin metal-spacing markers** on Metal3 at the top pin face
+  (`y 374.87–374.95`), e.g. `net:_03893_ inst:u_macro`: the macro edge is
+  between M3 tracks; the nearest M3 track is 0.09 µm from the OBS edge,
+  less than the 0.21 µm spacing. Router pin-access options (the untested
+  `or_probe` surface) or a local-LEF keepout margin are the candidates.
+- 54 signal-vs-signal, mostly short edge crossings at the same faces.
+
+### 17.4 sram_g13: GRT 0.0 + 100 iterations + track clearance 0.48
+
+Queued/started after g12 (`149c90f`, `a7ba359`), with the same 2 + 1 layout,
+halo 43, obstructions null, edge-capture RTL from `main` (`9bfe39f`):
+
+```json
+"GRT_ADJUSTMENT": 0.0,
+"GRT_OVERFLOW_ITERS": 100,
+"EXTEND_STRIPES_TRACK_CLEARANCE": 0.48
+```
+
+Prediction: the ~490 macro-interior crossing records should collapse to near
+zero (1 deep crossing net at 0.0/100), leaving the ~250 edge slivers; track
+clearance removes the 126 power slivers without hurting GRT (g8 measured M4
+resource −7.8 %, total congestion 10,028 vs 10,499). If the floor lands low
+but the M3 pin-face spacing remains, the next step is the standalone
+`detailed_route` probe on the g13 ODB for the pin-access options
+(`-via_in_pin_bottom_layer/-top_layer`, `-min_access_points`, `-repair_pdn_vias`)
+or a local-LEF keepout margin.
+
+
