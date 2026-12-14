@@ -111,6 +111,15 @@ planning.
 | `TRIAGE.md` | current | One-pass audit on a fresh machine: what was verified, which defects were found and fixed, what a clone still needs, and which documents are stale |
 | `I2C_ROLES.md` | current | The two I2C roles: the master program, the target program, the wire-level contract, the measured peer SDA-hold demand, and what neither role implements |
 | `UART_FRAMING.md` | current | Framing variants (8N1, 8N2/A82, 8E1, 8O1, 9N1) with the program and test that proves each, the measured bit-period floors, and the 60 MHz baud table |
+| `MDIO.md` | current | Clause-22 MDIO master: the 64-edge frame, the measured MDC periods and their dispatch stretch, the 14-word program, and why write frames are not implemented |
+| `ONEWIRE.md` | current | 1-Wire master: reset/presence/slot timings measured on the wire, the open-drain `.pin_class 0x20` requirement, the DS18B20-shaped peer, and the single-sample presence limitation |
+| `PS2.md` | current | PS/2 device, both directions: the 11-clock frame, odd parity on the wire, the inhibit rule, the two microcode bugs the bench caught (parity cell edges and the ISR byte lane), and what is not implemented |
+| `JTAG.md` | current | JTAG TAP: reset from every state, BYPASS and IDCODE only, the exact-match IR decode and why undefined opcodes must fall through to BYPASS, and the TDO tri-state rule |
+| `IR_NEC.md` | current | NEC infrared: the mark/space envelope with its exact cycle arithmetic, why the receiver classifies by the SPACE, the measured 9.000/4.500 ms leader, and the carrier-modulation gap |
+| `CAN.md` | current | CAN 2.0A data frames on one open-drain wire: CRC-15 (0x4599) against the published check value, hardware stuffing, the measured ACK-slot windows, why the receiver enables the DPLL, and what neither program implements |
+| `MIDI.md` | current | MIDI electrical framing: 31250 baud 8N1 (LSB first) at BIT_PERIOD 1920, the 7/10-word programs, the measured rate-error behaviour, and the DIN current-loop/opto gap that keeps this off a real keyboard connector |
+| `WS2812.md` | current | WS2812B/NeoPixel single-wire: one LED bit = three engine bits (72 cycles = 1.2 us at 60 MHz), the 3-cycle POP_TX boundary correction with its RTL arithmetic, GRB order, the reset bound, and the datasheet windows the test enforces |
+| `I2S.md` | current | I2S from one engine slice: BCLK/WS/SD together, 32 cells per channel (1065-cycle channel, 2130-cycle frame), the one-cycle WS-to-MSB delay drawn and measured, 28,169 Hz at 60 MHz, and why a textbook-continuous BCLK is out of reach (the delay cell must be a pause) |
 | `CAPABILITY_TRANSLATOR.md` | current | Emulator *and* translator from the same primitives; why translation is a byte-level differential test; verification ladder |
 | `ARCHITECTURE_PROPOSAL.md` | draft | The original v0 proposal; the fixed-function UART smoke design. Superseded, kept for history |
 
@@ -131,7 +140,7 @@ planning.
 | Document | Status | Contents |
 |---|---|---|
 | `MANUAL_TESTING.md` | current | Step-by-step runs, expected outputs, GTKWave layouts, per-signal checks |
-| `VERIFICATION.md` | current | The verification architecture: 17-signal cycle-exact co-sim, wire peers, chip-top suite, GL/SDF, outside decoders, 8 mutants, and what none of it proves |
+| `VERIFICATION.md` | current | The verification architecture: 17-signal cycle-exact co-sim, wire peers, chip-top suite, GL/SDF, outside decoders, 22 scripted mutants (10 of them program defects), and what none of it proves |
 | `MADEUP_PROTOCOLS.md` | current | Three invented protocols (S5, A82, E5), cycle-exact co-sim, bridge translation, flow-control measurements |
 | `TRANSLATION_TOPOLOGY.md` | current | Rule sheet for A→B: who is master, who owns the clock, pacing vs ready line |
 | `FLOW_CONTROL_STAGES.md` | current | Options for rate mismatch, with costs; the 16-byte route budget and loss conditions |
@@ -172,6 +181,8 @@ planning.
 | Area / timing / utilisation | `W4_PROGRESS.md`, `W4_MILESTONES.md`, `SRAM_VARIANT.md` |
 | Why is there no NVM / why load every power-up? | `info.md`, `HOST_INTERFACE.md` |
 | How do I check a protocol with an outside tool? | `EXTERNAL_CROSSCHECK.md` (sigrok, cocotbext, real hardware) |
+| Which protocols are demonstrated, and what proves each? | `I2C_ROLES.md`, `UART_FRAMING.md`, `MDIO.md`, `ONEWIRE.md`, `PS2.md`, `JTAG.md`, `CAN.md`, `IR_NEC.md`, `MIDI.md`, `WS2812.md`, `I2S.md` — each names the program and the test that proves it, and each ends with what it does *not* implement |
+| Which protocols are *not* demonstrated, and why? | `LIMITATIONS.md` "Protocol demonstrations, and where each proof stops" — e.g. the IR carrier, the MIDI current loop, CAN's extended frames, I2S's clock-role choices |
 | How do I install the toolchain / why won't a suite run? | `SETUP.md`, then `SETUP_WINDOWS.md` / `SETUP_LINUX.md` / `SETUP_NIX.md` |
 | What does a test prove, and how do I add one? | `VERIFICATION.md` (§11 is the checklist) |
 | How do I know a test is not vacuous? | `VERIFICATION.md` §8 (mutants and refusals) |

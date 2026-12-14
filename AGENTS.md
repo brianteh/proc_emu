@@ -68,6 +68,15 @@ returns in seconds. Batch RTL edits; do not micro-edit and re-run.
    (make targets, `w1_build`, `verify_w1w2`, the mutant scripts, `w3_build`,
    `wave.sh`), so a second run waits instead of deleting a verdict. It is a
    wait, not a pass: a lock timeout fails the run.
+   **Escape hatch when several agents share one tree.** The lock protects one
+   file — `results.xml` — plus `sim_build`. cocotb makes both relocatable:
+   `SIM_BUILD=sim_build/<lane> COCOTB_RESULTS_FILE=results_<lane>.xml make
+   SIM=icarus COCOTB_TEST_MODULES=test_<x>` runs in a private build dir with a
+   private verdict, so N lanes can run concurrently and compile in parallel;
+   nobody touches `src/` between runs, so a shared `sim_build` is read-only
+   anyway. Three lanes died of starvation behind one lock before this was
+   adopted — a queue of protocol modules is not a proof of anything, it is
+   just slow.
 3. **`make emu` is a bench, not a proof.** `verif/top/test_emu.py` asserts
    nothing by design — it reports pins. A green cocotb line there means "the
    simulation finished", not "the behaviour is correct". Correctness lives in
@@ -88,6 +97,36 @@ returns in seconds. Batch RTL edits; do not micro-edit and re-run.
    interruption or a stopped subagent, verify `src/` by content —
    `md5sum src/*.v` compared with the value recorded before the interruption
    — not by remembering what you wrote.
+   **A restore trap with a relative path fails silently.** An ad-hoc probe
+   that did `cd verif/top` for the sim and then `cp $SNAPSHOT programs/x.asm`
+   in its `EXIT` trap restored into `verif/top/programs/` — which does not
+   exist — and left the mutant in the tree, with `cp` the only complaint.
+   The same probe's mutation had already *killed* 5 of 6 tests, so the run
+   looked successful. Traps must use absolute paths
+   (`cp $SNAPSHOT "$REPO/programs/x.asm"`), and after any probe check the
+   file's md5 *and* grep for the mutant text, not the exit code.
+   **Mutants now rewrite `programs/*.asm` too, and that is a committed tree.**
+   `tools/w3_mutants.sh` mutates CAN, JTAG, MDIO, 1-Wire, MIDI, WS2812, IR
+   and I2S programs, so a cut run can leave a mutant in `programs/` that
+   `git status` reports as a *new file* (`??`) rather than a modification —
+   untracked means no git copy to restore from. That is exactly how `can_rx`
+   carried `BR_BIT BAD, 0x72 ; MUTANT: IDE check replaced by a SOF recheck`
+   from 07:16 to 09:50 while a clean row of "passing" CAN tests was never
+   run. The script snapshots `programs/*.asm` alongside `src/*.v` now; if a
+   run is cut, recover an untracked program with
+   `grep -l MUTANT programs/*.asm`, then take the last clean copy from
+   `git log --all -- <file>` (t3 checkpoint refs keep one) and `diff` it,
+   which shows whether the mutant line is the only difference.
+3d. **The FIFO is 8 deep at the chip top and 16 by default in the engine.**
+   `src/pe_top.v:62` sets `FIFO_DEPTH = 8`; `src/pe_engine.v:30` defaults to
+   `16`. A push into a full FIFO is **dropped silently** — `tx_push && !tx_full`
+   with no sticky overflow flag — so a test that queues more bytes than the
+   top can hold sees a *truncated* stream and reads it as a protocol defect.
+   This has already bitten once: `test_jtag.py` pushed four IDCODE copies
+   assuming depth 16, only two were stored, and the truncated `IDCODE >> 8`
+   (`0x0010A5C1`) was reported as a decode error for hours. Tests that depend
+   on how many bytes the FIFO holds must read it back (`BASE + 0xB` gives
+   `{26'd0, tx_count, tx_full}`) or assert the count, never assume the default.
 3a. **`make synth` is generic cells, not area.** It fails loudly on a yosys
    error now, but it has no liberty mapping: the pinned-corner numbers come
    from `tools/w1_build.sh --synth` and need the PDK.
@@ -108,6 +147,16 @@ returns in seconds. Batch RTL edits; do not micro-edit and re-run.
    paired with a check that trusts neither implementation (a wire decode or a
    behavioural peer), and the mutant suites exist to prove the checks bite. If
    you add a test, add the reason it can fail.
+   **Vacuity lives in the negative paths.** In the protocol batch that added
+   SPI chaining, I2C, PS/2, 1-Wire, MDIO, JTAG, CAN and UART parity, every
+   lane's happy path was genuinely proven *and* every lane's refusal path was
+   tautological or never exercised: a release margin built from
+   `range(start, ta0)` (true by construction), presence bounds compared with
+   the BFM's own constants, a JTAG exit clock the microcode could never see,
+   PS/2 parity-error and framing-error branches no case reached. Review the
+   *refusal* path first, and design the stimulus the way a real peer drives it
+   (for JTAG that means the last instruction bit clocked with TMS=1) — a
+   self-consistent bench can be green while a real probe fails.
 
 ## 4. Where things go
 

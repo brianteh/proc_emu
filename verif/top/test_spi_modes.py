@@ -45,7 +45,7 @@ WHAT THIS SUITE DOES NOT CLAIM (see docs/ISA.md, auto-clock):
     window never opens with a clock transition already inside it. That is
     the rule, not a preference: the issue tick of SHIFT_IO drives SCLK to
     CPOL, so on a pulled-up bus an unparked CPOL=0 program would emit a
-    falling edge after CS was already low. `check_window(parked=True)`
+    falling edge after CS was already low. `check_window_uniform(parked=True)`
     asserts `sck_at_assert == cpol` and the exact edge count; a program that
     dropped the park would fail both.
 """
@@ -53,49 +53,37 @@ WHAT THIS SUITE DOES NOT CLAIM (see docs/ISA.md, auto-clock):
 import cocotb
 
 from harness_top import bring_up, load_engine, spi_xfer, start_engine
+# The edge classes, the window checker, the mode table (the bus spec's own) and
+# the bench bit period are shared with the engine bench: tools/spi_peer.py.
+from spi_peer import (BP, MODES, RELEASED, EdgeRecorder, check_window_uniform,
+                     edge_classes)
 
-# mode: (CPOL, CPHA), the bus spec's own table
-MODES = {0: (0, 0), 1: (0, 1), 2: (1, 0), 3: (1, 1)}
-
-BP = 16                      # scaled bit period; all claims are in half bits
-HALF = BP // 2
 ENG0_BASE = 0x10
 
 # One pull-up policy for the three SPI wires, in one place (the engine bench
-# verif/engine/test_codec_cpol.py carries the same values). This project's
-# convention is that a released line reads HIGH: verif/top/test_emu.py
-# defaults EMU_EXT_IN to 0x1f and docs/EXTERNAL_CROSSCHECK.md calls the idle
-# bus "released-high". So "not driven" is not None here: an undriven
-# SCLK/MOSI/CS reads 1, which is what a pulled-up bus actually does and what
-# makes "SCLK is at CPOL before CS falls" a wire fact instead of a bench
-# assumption.
-RELEASED = 1
+# verif/engine/test_codec_cpol.py carries the same values, and RELEASED itself
+# is tools/spi_peer.py's). This project's convention is that a released line
+# reads HIGH: verif/top/test_emu.py defaults EMU_EXT_IN to 0x1f and
+# docs/EXTERNAL_CROSSCHECK.md calls the idle bus "released-high". So "not
+# driven" is not None here: an undriven SCLK/MOSI/CS reads 1, which is what a
+# pulled-up bus actually does and what makes "SCLK is at CPOL before CS falls"
+# a wire fact instead of a bench assumption.
 PULL_UP = {"DATA": RELEASED, "CLK": RELEASED, "AUX": RELEASED}
 
 
-def edge_classes(mode):
-    """(level right after the sampling edge, level right after the edge
-    that carries the data change) of a bit cell.
-
-    SCLK rests at CPOL, so the leading edge takes it to 1-CPOL. CPHA=0
-    samples on the leading edge and changes data on the trailing one;
-    CPHA=1 swaps the two actions. The bit grid itself is identical.
-    """
-    cpol, cpha = MODES[mode]
-    leading = 1 - cpol
-    return (leading, cpol) if cpha == 0 else (cpol, leading)
-
-
-class SpiSlavePeer:
+class SpiSlavePeer(EdgeRecorder):
     """A bit-level SPI slave. The DUT is the master: it owns CS, SCLK and
     MOSI, and this peer answers on MISO. `tick` is called once per DUT clock
     with the levels seen at the end of that cycle (None = pin not driven; the
     pull-up policy above means a wire mapped under it is never None) and
-    returns the MISO level to present."""
+    returns the MISO level to present.
+
+    The clocking, the edge record and the MOSI decode are `tools/spi_peer.py`'s
+    `EdgeRecorder`; this class owns only the PRELOADED MISO bit stream.
+    """
 
     def __init__(self, mode, tx_bytes):
-        self.cpol, self.cpha = MODES[mode]
-        self.sample_post, self.change_post = edge_classes(mode)
+        super().__init__(mode)
         self.tx = list(tx_bytes)
         # MISO is a bit stream, not a byte stream: inside one CS window the
         # bits of consecutive bytes follow each other with no gap. Only the
@@ -103,96 +91,21 @@ class SpiSlavePeer:
         # window is one byte (see the module docstring).
         self.stream = [(b >> i) & 1 for b in self.tx for i in range(7, -1, -1)]
         self.pos = 0
-        self.rx = []
-        self.miso = 1
-        self.frames = []
-        self.cur = None
-        self.prev_sck = None
-        self.cs_was = 1
-        self.sh = 0
-        self.rx_bit = 0
-        self.mosi_prev = None
-        self.mosi_change = 0
-        self.idle_sck = []
-        self.pending = False
 
     def _next_miso(self):
         if self.pos < len(self.stream):
             self.miso = self.stream[self.pos]
             self.pos += 1
 
-    def _begin(self, cycle, sck):
-        # sck_at_assert: the SCLK level on the cycle CS first read low. With
-        # the pull-up policy that level is always known, so "the clock is at
-        # its idle level when the window opens" is checkable per window.
-        self.cur = {"start": cycle, "edges": [], "samples": [],
-                    "sck_at_assert": sck, "mosi_changes": []}
-        self.frames.append(self.cur)
-        self.sh = 0
-        self.rx_bit = 0
-        self.mosi_prev = None
-        self.mosi_change = cycle
+    def _on_begin(self, cycle):
         # a CPHA=1 slave launches bit k on the leading edge of cell k; a
         # CPHA=0 slave launches bit k+1 on the change edge that follows the
         # sample of bit k, so the level it presents is always the one its
         # stream owes next. pos is NOT reset per frame: consecutive CS
         # windows continue the byte sequence.
-        self.pending = False
         if self.cpha == 0 and self.pos == 0:
             self.miso = 1
             self._next_miso()
-
-    def tick(self, cycle, mosi, sck, cs):
-        if cs == 1:
-            if self.cs_was == 0:
-                self.cur = None
-                self.cs_was = 1
-            # every SCLK level while CS is high, but only once a frame has
-            # been seen: what happens before the FIRST frame is the
-            # program's pre-CS parking step (or its absence), which is
-            # asserted per window via sck_at_assert instead. Between frames
-            # the idle level is a property of the mode, so the CS-high gap
-            # must be CPOL and nothing else.
-            if sck is not None and self.frames:
-                self.idle_sck.append(sck)
-            self.prev_sck = sck
-            return self.miso
-        if self.cs_was == 1:
-            self.cs_was = 0
-            self._begin(cycle, sck)
-        f = self.cur
-        # a data change is legal only ON the change edge; since both are
-        # visible in the same cycle, the edge is recorded first and the
-        # change is attributed to it
-        changed = (mosi is not None and self.mosi_prev is not None
-                   and mosi != self.mosi_prev)
-        if changed:
-            self.mosi_change = cycle
-        if sck is not None and self.prev_sck is not None \
-                and sck != self.prev_sck:
-            f["edges"].append((cycle, sck))
-            if sck == self.sample_post:
-                self.sh = ((self.sh << 1) |
-                           (mosi if mosi is not None else 0)) & 0xFF
-                f["samples"].append((cycle, len(f["edges"]) - 1, mosi,
-                                     self.mosi_change))
-                self.pending = True
-                self.rx_bit += 1
-                if self.rx_bit == 8:
-                    self.rx.append(self.sh)
-                    self.sh = 0
-                    self.rx_bit = 0
-            elif self.cpha == 1 or self.pending:
-                self.pending = False
-                if self.pos < len(self.stream):
-                    self._next_miso()
-        if changed:
-            f["mosi_changes"].append((cycle, len(f["edges"])))
-        if mosi is not None:
-            self.mosi_prev = mosi
-        if sck is not None:
-            self.prev_sck = sck
-        return self.miso
 
 
 class SpiMasterPeer:
@@ -270,94 +183,6 @@ def read_wire(sim, cfg):
     return out
 
 
-def check_window(f, mode, nbytes, where="", parked=True):
-    """Assert the mode's contract on one recorded CS-low window.
-
-    `parked` says the program drives SCLK to CPOL before CS falls, i.e. the
-    window opens with the clock already at its idle level. Every program in
-    the tree does; the flag survives so that an unparked variant can be
-    pinned deliberately rather than silently skipped.
-    """
-    cpol, cpha = MODES[mode]
-    sample_post, change_post = edge_classes(mode)
-    edges = f["edges"]
-    samples = f["samples"]
-    # offset of the first real bit edge in the record: an unparked program's
-    # issue tick adds one trailing-class edge before the frame
-    off = 0 if parked else 1
-
-    if parked:
-        assert f["sck_at_assert"] == cpol, (
-            f"{where}mode {mode}: SCLK read {f['sck_at_assert']} on the cycle "
-            f"CS asserted, expected CPOL={cpol} - the clock must be parked at "
-            f"its idle level BEFORE CS falls, otherwise the shift's issue tick "
-            f"is a spurious edge inside the window")
-    else:
-        assert f["sck_at_assert"] == RELEASED, (
-            f"{where}mode {mode}: unparked program: SCLK read "
-            f"{f['sck_at_assert']} at CS assert, expected the released level "
-            f"{RELEASED}; if the program now parks, pass parked=True")
-        assert edges and edges[0][1] == cpol, (
-            f"{where}mode {mode}: the first edge of an unparked window must be "
-            f"the issue-tick drive to CPOL={cpol}, got "
-            f"{edges[0][1] if edges else None}")
-
-    assert len(edges) == 16 * nbytes + off, (
-        f"{where}mode {mode}: {len(edges)} SCLK edges in one CS window, "
-        f"expected {16 * nbytes + off} (8 bits x 2 edge classes"
-        f"{'' if parked else ', +1 issue-tick edge'})")
-    for i, (cyc, post) in enumerate(edges):
-        if i < off:
-            continue
-        want = (1 - cpol) if (i - off) % 2 == 0 else cpol
-        assert post == want, (
-            f"{where}mode {mode}: edge {i} at cycle {cyc} landed at level "
-            f"{post}, expected {want} ({'leading' if (i - off) % 2 == 0 else 'trailing'}"
-            f" edge of a cell)")
-    gaps = {edges[i + 1][0] - edges[i][0] for i in range(len(edges) - 1)}
-    assert gaps == {HALF}, (
-        f"{where}mode {mode}: SCLK edge gaps {sorted(gaps)}, expected "
-        f"{HALF} - the half-bit grid must not stretch inside a CS window")
-
-    assert len(samples) == 8 * nbytes, (
-        f"{where}mode {mode}: {len(samples)} bits sampled on the "
-        f"{sample_post}-level edge, expected {8 * nbytes}")
-    for k, (cyc, idx, mosi, chg) in enumerate(samples):
-        assert edges[idx][1] == sample_post, (
-            f"{where}mode {mode}: bit {k} taken on the wrong edge class")
-        assert (idx - off) % 2 == (0 if cpha == 0 else 1), (
-            f"{where}mode {mode}: bit {k} taken on edge {idx}, which is the "
-            f"change edge for CPHA={cpha}")
-        assert mosi is not None, (
-            f"{where}mode {mode}: bit {k} sampled while MOSI was not driven")
-        assert cyc - chg >= HALF - 1, (
-            f"{where}mode {mode}: bit {k} sampled {cyc - chg} cycles after "
-            f"the last MOSI change; the data-valid window is a half bit")
-    sgaps = {samples[k + 1][0] - samples[k][0] for k in range(len(samples) - 1)}
-    assert sgaps == {BP}, (
-        f"{where}mode {mode}: sample spacing {sorted(sgaps)}, expected "
-        f"{BP} (exactly one sample per bit cell)")
-
-    for cyc, seen in f["mosi_changes"]:
-        if seen - off <= 0:
-            continue      # bit 0 of the first byte: launched before any edge
-        edge_cyc, edge_post = edges[seen - 1]
-        assert edge_post == change_post, (
-            f"{where}mode {mode}: MOSI changed at cycle {cyc}, on the "
-            f"{edge_post}-level edge; CPHA={cpha} changes data on "
-            f"the {change_post}-level edge")
-        # ... and on THAT edge's own cycle. `seen` counts the edges recorded
-        # up to and including this cycle, so a change that happens in a cycle
-        # of its own is attributed to an older edge and would otherwise pass:
-        # the peer would tolerate a launch up to a half bit late. One cycle of
-        # slack, and the drive registers on the tick's cycle here, so 0 is the
-        # expected value.
-        assert 0 <= cyc - edge_cyc <= 1, (
-            f"{where}mode {mode}: MOSI changed {cyc - edge_cyc} cycles after "
-            f"the {change_post}-level edge at cycle {edge_cyc}; a data change "
-            f"belongs to an edge, not to the middle of a bit cell")
-
-
 async def run_slave_peer(sim, cfg, bfm, cycles):
     """Tick the slave peer once per DUT clock while the engine drives."""
     din = cfg["map"]["DIN"]
@@ -414,8 +239,8 @@ async def duplex(dut, mode, program, master_bytes, slave_bytes, parked=True):
         # An unparked program only exposes it in the FIRST window: once a
         # shift has driven SCLK it leaves the drive on at CPOL, so later
         # windows open already parked through the CS-high gap.
-        check_window(f, mode, 1, where=f"frame {n} ",
-                     parked=parked or n > 0)
+        check_window_uniform(f, mode, 1, where=f"frame {n} ",
+                             parked=parked or n > 0)
     cpol = MODES[mode][0]
     assert set(bfm.idle_sck) == {cpol}, (
         f"mode {mode}: SCLK rests at {sorted(set(bfm.idle_sck))} in the "
@@ -543,7 +368,7 @@ async def test_peer_pair_model_self_test(dut):
         assert len(slave.frames) == 1, (
             f"mode {mode}: the pair produced {len(slave.frames)} CS windows, "
             f"expected 1")
-        check_window(slave.frames[0], mode, 2, where=f"pair mode {mode} ")
+        check_window_uniform(slave.frames[0], mode, 2, where=f"pair mode {mode} ")
         assert slave.rx == to_slave, (
             f"mode {mode}: slave peer decoded {[hex(b) for b in slave.rx]}")
         assert master.rx == to_master, (

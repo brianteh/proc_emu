@@ -40,8 +40,8 @@ not count those as verified.
 | **8N2 / A82** RX | 11 | `programs/madeup_async8n2_rx.asm` | `verif/engine/test_madeup.py::test_madeup_async8n2_rx_cosim` (both stop bits checked) | proven |
 | **8E1** TX (even parity) | start + 8 data + parity + stop = 11 | `programs/uart_parity_tx.asm` with `CRC_CTRL[6]=0` | `verif/top/test_uart_parity.py::test_tx_parity_bit_and_bit_grid` (pins), `verif/engine/test_parity_cosim.py::test_parity_tx_grid_at_the_shipped_bit_period` (cycle-exact vs golden, exact edge offsets) | proven |
 | **8O1** TX (odd parity) | 11 | same program, `CRC_CTRL[6]=1` | same two tests (every byte is checked in both modes) | proven |
-| **8E1** RX | 11 | `programs/uart_parity_rx.asm` with `CRC_RESID=0` | `verif/top/test_uart_parity.py::test_rx_accepts_valid_parity_and_drops_corrupt_frames`, `…::test_parity_at_the_shipped_bit_period`, `verif/engine/test_parity_cosim.py::test_parity_rx_cosim` | proven |
-| **8O1** RX | 11 | same program, `CRC_RESID=1` | `…::test_rx_accepts_valid_parity_and_drops_corrupt_frames`, `test_parity_rx_cosim` | proven |
+| **8E1** RX | 11 | `programs/uart_parity_rx.asm` with `CRC_RESID=0` | `verif/top/test_uart_parity.py::test_rx_accepts_valid_parity_and_drops_corrupt_frames`, `…::test_parity_rx_at_shipped_bp_both_modes`, `verif/engine/test_parity_cosim.py::test_parity_rx_cosim` | proven |
+| **8O1** RX | 11 | same program, `CRC_RESID=1` | `…::test_rx_accepts_valid_parity_and_drops_corrupt_frames`, `…::test_parity_rx_at_shipped_bp_both_modes`, `test_parity_rx_cosim` | proven |
 | **9N1** TX | start + 9 data LSB + stop = 11 | `programs/uart_9n1.asm`, two FIFO words per character (data byte + carrier whose bit 0 is the ninth bit) | `verif/top/test_uart_parity.py::test_9n1_ninth_bit_is_data` (every slot asserted, plus a byte where 9N1 and 8E1 must differ on the wire) | proven, see §6 |
 | **9N1** RX | 11 | — | — | **not implemented**, see §6 |
 | 8E2 / 8O2 | 12 | — | — | not written; would be `uart_parity_*` with a second stop delay on the TX side and one more `DATA_IN` check on the RX side |
@@ -326,10 +326,16 @@ rather than wedged. The five cases in the suite:
 `baud = clock / BIT_PERIOD` exactly; BIT_PERIOD is an integer clock count, so
 the error is quantization and the same absolute error every bit — which means
 the sampling point drifts `(N-0.5)·e` bit times away by the last sampled bit
-of an N-bit frame. The tolerance of a receiver that samples the centre of
-every bit is therefore the dimensionless fraction `±0.5/(N-0.5)`: **±5.26%
-for 10 bits (8N1)**, **±4.76% for 11 bits (8E1/8O1)**. A frame with *zero*
-idle before the next start edge needs more than that; see §5.
+of an N-bit frame. The arithmetic tolerance of a receiver that samples the
+centre of every bit is therefore the dimensionless fraction `±0.5/(N-0.5)`:
+**±5.26% for 10 bits (8N1)**, **±4.76% for 11 bits (8E1/8O1)**. That is the
+ideal-centre formula, not a measurement: the measured windows are §4.3, they
+bracket the formula in the fast direction and are a few cycles wider in the
+slow direction because the sampling grid sits a few instruction cycles late.
+The formula also assumes the error accumulates on every bit; a **non-accumulating**
+displaced edge is tolerated far better than it, also measured in §4.3. A frame
+with *zero* idle before the next start edge needs more than any of these; see
+§5.
 
 `python3 tools/baud_table.py [--clock 60e6]` prints this table; it imports
 nothing from the RTL or the simulator. Integer BIT_PERIOD rounds ties down
@@ -391,6 +397,69 @@ Three consequences worth stating plainly:
 * **A 16-bit BP is a wide range.** 915.5 baud to 1.28 Mbaud at 60 MHz covers
   every rate in the table except 300.
 
+### 4.3 Skew, jitter and the tail, measured on the pads
+
+The arithmetic above assumes an ideal peer and an error that accumulates on
+every bit. Nothing in the tree displaced a boundary by a fraction of a bit
+until `verif/top/test_uart_parity.py` learned an exact `(level, cycles)`
+waveform driver (`drive_segments`); the tests below use it to drive the two
+cases the formula cannot express, plus the asymmetric tail. Every number is
+measured at the chip top (Icarus and Verilator agree), at the 60 MHz sim clock,
+with the bit period in cycles; percentages are of one BIT_PERIOD. Both sides of
+every breakpoint are asserted, so the adjacent value is the failing one.
+
+**Accumulating skew** — every bit is `BP + d` cycles (the classic baud error):
+
+| BIT_PERIOD | mode | intact `d` | percent | first reject |
+|---|---|---|---|---|
+| 521 | 8E1 | -24..+28 cycles | -4.61%..+5.37% | -25 and +29 |
+| 521 | 8O1 | -27..+31 | -5.18%..+5.95% | -28 and +32 |
+| 64 | 8E1 | -1..+5 | -1.56%..+7.81% | -2 and +6 |
+| 64 | 8O1 | -2..+5 | -3.13%..+7.81% | -3 and +6 |
+| 47 | 8E1 | 0..+4 | 0%..+8.51% | -1 and +5 |
+| 47 | 8O1 | -1..+4 | -2.13%..+8.51% | -2 and +5 |
+
+(`…::test_skew_tolerance_curve`. The window is asymmetric because a slow peer
+keeps the samples longer inside their bits while the constant
+instruction-cycle lateness of the receiver's sampling grid eats the fast
+side; at the BP=47 reject floor (§4.2) there is no fast side at all.)
+
+**Non-accumulating per-boundary jitter** — bit `k` starts at
+`k*BP + (+j for odd k, -j for even k)`; each edge is off by `j` cycles, no
+error accumulates:
+
+| BIT_PERIOD | mode | intact `j` | percent | first reject |
+|---|---|---|---|---|
+| 521 | 8E1 | ±241 cycles | ±46.2% | ±242 |
+| 521 | 8O1 | ±250 | ±48.0% | ±251 |
+| 64 | 8E1 | ±12 | ±18.8% | ±13 |
+| 64 | 8O1 | ±21 | ±32.8% | ±22 |
+
+(`…::test_per_boundary_jitter_is_not_cumulative`.) A displaced *edge* is not
+what breaks a UART frame — the samples for the two bits either side stay
+inside their bits — so this budget is about **eight times** the uniform-skew
+budget at BP=521 and still two to four times the slow-side skew budget at
+BP=64, where the sample latency and the truncated half-bit delay are a much
+larger fraction of a bit. The 8O1/8E1 difference comes from the parity
+decision reaching the stop-bit sample through a different branch pattern; the
+early direction closes first, which is why the test drives both signs.
+
+**An early start edge** — the previous stop bit shortened by `g` cycles:
+
+| BIT_PERIOD | mode | intact `g` | first reject |
+|---|---|---|---|
+| 521 | 8E1 | -228 cycles (43.8% early), or 1042 cycles late | -229 |
+| 64 | 8E1 | +1 or +64 cycles late | 0 (the nominal boundary) |
+
+(`…::test_start_edge_may_arrive_early`.) At BP=521 the limit is the first
+frame's stop sample at 10.5 bit times: an earlier start edge is still outside
+that sample, and 228 cycles is 43.8% of a bit. At BP=64 the binding limit is
+not the tail but the `WAIT_COND` re-arm of §5: the receiver is still finishing
+the previous frame when the nominal start edge arrives, so the edge must be
+one cycle late, not the four the first draft guessed. Scaling the BP=521
+number by BP would predict ~28 cycles at BP=64; the measured +1 is why this
+is quoted as a measurement and not an inference.
+
 ## 5. What a parity error is *not* observed as
 
 The receiver drops the byte; it does not set a flag. `STUFF_ERR` and
@@ -415,18 +484,49 @@ sweeps 62–70 and asserts both sides of 65).
 One stop bit of idle (or any clock skew between peers, which a real link
 always has) moves the edge out of that window; the top-level suite asserts the
 no-idle case at the shipped BP=521
-(`…::test_parity_at_the_shipped_bit_period`, two 8E1 frames concatenated with
+(`…::test_parity_rx_at_shipped_bp_both_modes`, two 8E1 frames concatenated with
 no idle) and drives three stop-bit times of idle between frames everywhere
 else.
 
 **A break condition is not handled**, and that is worth saying plainly because
 it is the failure a real peer hits first. Both parity receivers resynchronise
 on `WAIT_COND …, 0, DATA_FALL` only: a line held low (break, a peer that has
-stopped driving, a short) produces no *falling* edge, so the receiver sits in
-its wait and never pushes — it stays wedged until the line returns to idle and
-a new start edge arrives. `programs/uart_parity_rx.asm` has the same shape as
-the stock `programs/uart_rx.asm` here, no program counts break time or reports
-it, and no test drives a held-low line.
+stopped driving, a short) produces no *falling* edge at the real start bit,
+so the intended frame is not delivered. `programs/uart_parity_rx.asm` has the
+same shape as the stock `programs/uart_rx.asm` here, no program counts break
+time or reports it, and the FIFO cannot distinguish a break from silence.
+This is now driven rather than described — see §5.1.
+
+### 5.1 A held-low line, measured
+
+A low line can be driven exactly, so the test does not describe a break — it
+builds two waveforms and asserts what each produces
+(`verif/top/test_uart_parity.py::test_a_held_low_line_is_decoded_as_data_not_a_break`):
+
+1. **No falling edge anywhere after the low.** The receiver synchronises on
+   `DATA_FALL`, which `src/pe_sync.v` forms as `~q1 & q2` — the pin must have
+   been sampled *high* before it is sampled low. A waveform with no such edge
+   is not a frame: nothing is delivered, and a valid frame one idle bit later
+   **is** received, so the receiver is waiting rather than wedged.
+2. **A real 8E1/8O1 frame straight after the low.** Every framed byte contains
+   its own rising and falling edges, so the first internal fall after the low
+   legitimately starts a frame. The receiver then samples from the middle of
+   the frame and delivers **`0xCB` (8E1) / `0xEB` (8O1)** instead of the
+   frame's `0x5A`, at BP=521 and BP=64 alike. That is the honest answer: a
+   break is *decoded as data*, not detected.
+
+An earlier version of this section tabulated "`brk` bit times, then `gap` bit
+times of idle, then frames" and reported `[]` or `0x00` per row. Those rows were
+removed: the outcome depended on where the bench happened to sample the host
+transaction relative to the frame (a ~2 kcycle sweep of the sample phase
+produced `[]` and `0xCB` from the *same* waveform), so they asserted a bench
+artefact rather than the receiver. The two constructions above are the ones the
+receiver's own behaviour pins down.
+
+No program-level fix is implemented, because none fits: re-arming needs an
+*edge*, and a timeout on the wait can only halt the engine, push a fabricated
+byte into the data path, or pulse a pin this receiver deliberately does not
+drive. The last two change the host contract.
 
 ## 6. 9N1: transmit works, receive does not
 

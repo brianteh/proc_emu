@@ -126,7 +126,7 @@ stages need, in software:
 
 ## 7. Verification plan
 
-| Test (`verif/top/test_capture.py`) | What it proves |
+| Test (planned `verif/top/test_capture.py`, **not in the tree**) | What it proves |
 |---|---|
 | `test_capture_records_edges` | arm, drive a known square wave at a known period, dump: the deltas equal the driven spacing and the level bit for that vpin toggles |
 | `test_capture_stops_when_full` | drive more edges than entries: `full` sets, `count` saturates, `overrun` behaviour is what the register says |

@@ -72,6 +72,20 @@ engine: asm
 top: asm
 	@cd verif/top && bash ../../tools/with_lock.sh verif-top $(MAKE) -B SIM=$(SIM)
 
+# Protocol coverage: every wire-protocol test, without the system-level ones.
+# The list is DISCOVERED, so a new verif/top/test_<protocol>.py is included by
+# existing: the system suites (host SPI, translation, the cpu port) and the
+# `make emu` bench are excluded by name.
+PROTOCOL_MODULES := $(shell ls verif/top/test_*.py 2>/dev/null \
+  | sed 's|.*/||;s|\.py$$||' \
+  | grep -v -E '^(test_emu|test_top|test_translate|test_cpu_port)$$' \
+  | paste -sd, -)
+
+protocols: asm
+	@echo "protocols: $(PROTOCOL_MODULES)"
+	@cd verif/top && bash ../../tools/with_lock.sh verif-top $(MAKE) -B SIM=$(SIM) \
+	  COCOTB_TEST_MODULES=$(PROTOCOL_MODULES)
+
 test: engine top
 
 # The fastest useful signal that the whole loop works: assemble, one engine

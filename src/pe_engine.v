@@ -303,6 +303,21 @@ module pe_engine #(
     end
   endfunction
 
+  // Admission on the AUTO-CLOCK path: only a SHIFT_* successor. A CRC_OP
+  // append has no auto-clock form (it drives through the codec on a plain
+  // bit grid), so chaining into one would have to invent a clock phase.
+  function chain_ok_ac;
+    input [31:0] w;
+    begin
+      case (w[31:28])
+        OP_SHIFT_OUT, OP_SHIFT_IN, OP_SHIFT_IO, OP_SHIFT_IMM:
+          chain_ok_ac = 1'b1;
+        default:
+          chain_ok_ac = 1'b0;
+      endcase
+    end
+  endfunction
+
   // ---------------------------------------------------------------- FIFOs
   localparam PTRW = $clog2(FIFO_DEPTH);
 
@@ -455,6 +470,80 @@ module pe_engine #(
                                                               : 16'd0);
     end
   endfunction
+
+  // ------------------------------------------- auto-clock packet chain (A1)
+  // CODEC_CFG[9] on the auto-clock path: the successor SHIFT_* is issued ON
+  // the completion tick, so its first bit lands there and the half-bit grid
+  // runs straight through the byte boundary — SCLK stays at CPOL for zero
+  // cycles, no edge added, none missing. This mirrors the W1 hand-over in
+  // S_SHIFT and adds the one thing that path does not need: a TX shift is
+  // re-armed from the TX FIFO, because the previous byte consumed the OSR
+  // and a POP_TX in between would be exactly the fetch gap the chain exists
+  // to remove. Only reachable with CODEC_CFG[9]=1 and a prefetched
+  // SHIFT_* successor (chain_valid), so `.chain` clear is untouched.
+  task ac_chain_handover;
+    reg [3:0]  cop;       // successor opcode
+    reg [7:0]  cimm;      // successor IMM (count, or the SHIFT_IMM literal)
+    reg [5:0]  ccnt;      // successor bit count
+    reg        c_tx;      // successor drives DATA
+    reg        c_fifo;    // successor takes its byte from the TX FIFO
+    reg [31:0] src;       // the byte the successor's first bit comes from
+    begin
+      cop  = chain_instr[31:28];
+      cimm = chain_instr[14:7];
+      c_tx   = (cop == OP_SHIFT_OUT) || (cop == OP_SHIFT_IO) ||
+               (cop == OP_SHIFT_IMM);
+      c_fifo = (cop == OP_SHIFT_OUT) || (cop == OP_SHIFT_IO);
+
+      instr      <= chain_instr;
+      pc         <= pc + 8'd1;
+      crc_app    <= 1'b0;
+      imm_active <= 1'b0;
+
+      if (cop == OP_SHIFT_IMM) begin
+        ccnt = 6'd8;
+        src  = cd_msb ? {cimm, 24'd0} : {24'd0, cimm};
+      end else begin
+        ccnt = (cimm == 8'd0) ? 6'd32 : cimm[5:0];
+        if (c_fifo && (tx_count_q != 5'd0)) begin
+          // re-arm the OSR with the FIFO head byte (consumed below)
+          src        = cd_msb ? {tx_mem[tx_rd_ptr], 24'd0}
+                              : {24'd0, tx_mem[tx_rd_ptr]};
+          pop_tx_now = 1'b1;
+        end else
+          src = osr;      // SHIFT_IN, or a starved TX shift
+      end
+
+      if (c_tx) begin
+        if (!cd_cpha) begin
+          // CPHA=0: bit 0 is launched at the hand-over tick, which is the
+          // trailing edge of the previous byte's last cell
+          if (cd_msb) begin
+            drv_data_lvl <= src[31];
+            osr          <= {src[30:0], 1'b0};
+          end else begin
+            drv_data_lvl <= src[0];
+            osr          <= {1'b0, src[31:1]};
+          end
+          drv_data_oe <= 1'b1;
+        end else begin
+          // CPHA=1: the leading edge launches, so the OSR keeps pointing
+          // at bit 0 and only the output buffer is enabled
+          osr         <= src;
+          drv_data_oe <= 1'b1;
+        end
+      end
+
+      bit_cnt     <= ccnt;
+      tx_cnt      <= c_tx ? (ccnt - (cd_cpha ? 6'd0 : 6'd1)) : 6'd0;
+      second_half <= 1'b1;      // next tick is the leading edge
+      bit_dly     <= half_per;
+      chain_instr <= next2_instr;
+      chain_valid <= cd_chain && chain_ok_ac(next2_instr);
+      pf_issue    <= 1'b1;      // refresh prog[pc+2] for the next hand-over
+      pf_addr     <= pc[5:0] + 6'd3;
+    end
+  endtask
 
   // ---------------------------------------------------------- TX bit path
   // Drive one logical bit through line codec + stuffer bookkeeping.
@@ -779,8 +868,15 @@ module pe_engine #(
                 if (cd_autock) begin
                   // auto-clock path: NRZ only (SPI / I2C); first
                   // bit-start tick AT the issue posedge
-                  chain_valid <= 1'b0;
                   imm_active  <= 1'b0;
+                  // packet chain (CODEC_CFG[9]): admit and prefetch the
+                  // successor exactly as the W1 path does, so it can issue
+                  // on the completion tick (ac_chain_handover)
+                  chain_instr <= next_instr;
+                  chain_valid <= cd_chain && chain_ok_ac(next_instr);
+                  // capture prog[pc+2] next cycle (only when chaining: with
+                  // CODEC_CFG[9] clear this path touches no prefetch state)
+                  pf_latch    <= cd_chain;
                   bit_cnt <= ac_cnt;
                   // CPHA=0 launches bit 0 AT the issue tick, so the loop
                   // still owes CNT-1 launches; CPHA=1 launches all CNT of
@@ -842,8 +938,11 @@ module pe_engine #(
                 // register so the OSR survives (needed for chained packets)
                 if (cd_autock) begin
                   // auto-clock (NRZ): first bit at issue, clock pulses
-                  chain_valid <= 1'b0;
                   imm_active  <= 1'b0;
+                  // chain admission/prefetch, as on the SHIFT_OUT path
+                  chain_instr <= next_instr;
+                  chain_valid <= cd_chain && chain_ok_ac(next_instr);
+                  pf_latch    <= cd_chain;   // no prefetch without chaining
                   if (!cd_cpha) begin
                     if (cd_msb) begin
                       drv_data_lvl <= f_imm[7];
@@ -1136,15 +1235,21 @@ module pe_engine #(
                     if (sh_rx)
                       rx_funnel(din_lvl);
                     if (bit_cnt == 6'd0) begin
-                      pc    <= cond_true_r ? f_target : (pc + 8'd1);
-                      state <= S_FETCH;
+                      if (cd_chain && chain_valid) ac_chain_handover();
+                      else begin
+                        pc    <= cond_true_r ? f_target : (pc + 8'd1);
+                        state <= S_FETCH;
+                      end
                     end else begin
                       second_half <= 1'b1;
                       bit_dly     <= half_per;
                     end
                   end else if (bit_cnt == 6'd0) begin
-                    pc    <= cond_true_r ? f_target : (pc + 8'd1);
-                    state <= S_FETCH;
+                    if (cd_chain && chain_valid) ac_chain_handover();
+                    else begin
+                      pc    <= cond_true_r ? f_target : (pc + 8'd1);
+                      state <= S_FETCH;
+                    end
                   end else begin
                     if (sh_tx && (tx_cnt != 6'd0))
                       osr_launch(1'b1);

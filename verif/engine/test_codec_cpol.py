@@ -39,9 +39,10 @@ import cocotb
 
 from harness import (CoSim, WireWorld, engine_start, host_tx_push,
                      load_and_start)
-
-MODES = {0: (0, 0), 1: (0, 1), 2: (1, 0), 3: (1, 1)}
-BP = 16
+# The mode table, the edge classes and the bench bit period are tools/
+# spi_peer.py's, shared with the chip bench; RELEASED is that module's bus
+# convention.
+from spi_peer import BP, MODES, RELEASED, edge_classes
 
 # One pull-up policy for the three SPI wires, in one place: verif/top/
 # test_spi_modes.py carries the same values. This project's convention is
@@ -49,20 +50,10 @@ BP = 16
 # "released-high" in docs/EXTERNAL_CROSSCHECK.md), so an undriven SCLK reads
 # 1 here. Without it an undriven CLK would read 0 and a program that forgets
 # to park the clock before CS would look correct.
-RELEASED = 1
 PULL_UP = ("DATA", "CLK", "AUX")
 
 # pe_engine.v, localparam S_SHIFT: the auto-clock shift state
 S_SHIFT = 4
-
-
-def edge_classes(mode):
-    """(post-level of the sampling edge, post-level of the data-change
-    edge): SCLK rests at CPOL, the leading edge takes it to 1-CPOL, and
-    CPHA=0 samples on the leading edge with data changing on the trailing
-    one (CPHA=1 swaps the two)."""
-    cpol, cpha = MODES[mode]
-    return (1 - cpol, cpol) if cpha == 0 else (cpol, 1 - cpol)
 
 
 class ModePeer:

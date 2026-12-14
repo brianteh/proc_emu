@@ -16,10 +16,10 @@ SRC_DIR = $(CURDIR)/../../src
 TB = $(CURDIR)/tb_top.v
 
 ifeq ($(GATES),yes)
-SIM_BUILD = sim_build/gl
+SIM_BUILD ?= sim_build/gl
 COMPILE_ARGS += -DGL_TEST
 ifeq ($(SDF_ANNOTATE),yes)
-SIM_BUILD = sim_build/pls
+SIM_BUILD ?= sim_build/pls
 COMPILE_ARGS += -DSDF_ANNOTATE -gspecify
 endif
 PDK ?= ihp-sg13cmos5l
@@ -30,7 +30,7 @@ VERILOG_SOURCES += $(wildcard $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog
 VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog/$(PDK_CELL_PREFIX)_stdcell.v
 VERILOG_SOURCES += $(CURDIR)/gate_level_netlist.v
 else
-SIM_BUILD = sim_build/rtl
+SIM_BUILD ?= sim_build/rtl
 VERILOG_SOURCES = $(SRC_DIR)/pe_engine.v $(SRC_DIR)/pe_sram_64x32.v \
                   $(SRC_DIR)/pe_sync.v \
                   $(SRC_DIR)/spi_slave.v $(SRC_DIR)/pe_top.v \

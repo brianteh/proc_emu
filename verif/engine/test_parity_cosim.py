@@ -32,6 +32,14 @@ What is asserted here, and why each one can fail:
      checks below always include a byte from each class.
   5. `sticky_crcerr` stays clear across a whole transmit run: the
      construction needs no `CRC_OP` verify, so it raises no error flag.
+  6. Both parities at the *shipped* bit period, in both directions:
+     `test_8o1_at_the_shipped_bit_period` repeats the exact TX grid and the
+     RX accept/reject set for ODD parity at BIT_PERIOD=521. 8E1 had those
+     witnesses at 521 and 8O1 only at 64, which is a coverage hole a
+     rate-dependent bug could hide in: the per-slot instruction lateness is
+     a constant in cycles and therefore a different fraction of a bit at
+     the two rates, so the parity slot's margin at 521 is not implied by the
+     measurement at 64.
 
 Every test is two checks in one, per verif/engine/harness.py: (a) the RTL
 and the golden model agree every cycle on drive bits, FIFO counts, PC,
@@ -342,6 +350,81 @@ async def test_parity_tx_grid_at_the_shipped_bit_period(dut):
         "raising the flag the verify path owns")
     assert int(bench.sticky_config.value) == 0
     dut._log.info("sticky_crcerr clear after 3 frames")
+
+
+@cocotb.test()
+async def test_8o1_at_the_shipped_bit_period(dut):
+    """ODD parity at BIT_PERIOD=521, both directions.
+
+    The shipped-BP witnesses were 8E1-only: the exact TX grid at 521
+    (`…::test_parity_tx_grid_at_the_shipped_bit_period`) and the RX
+    accept/reject set at 521 (only in the chip-level suite). 8O1 was measured
+    at BP=64 and nowhere else, and the per-slot instruction lateness is a
+    constant in *cycles*: at BP=521 it is 0.8% of a bit, at BP=64 it is 6%.
+    A mode-dependent timing difference would therefore sit in the one place
+    the existing measurements do not look, so this repeats both directions
+    for `CRC_CTRL[6]=1` / `CRC_RESID=1` at the shipped rate.
+
+    TX: eight bytes on the exact grid, no tolerance, the hand parity bit in
+    slot 9 — 8O1's parity bit is the complement of 8E1's, so the frames
+    differ from the 8E1 ones this file already asserts byte for byte.
+    RX: a valid 8O1 frame is pushed, its parity-flipped twin, a low stop bit
+    and the same byte framed as 8E1 are all dropped, and a good frame
+    straight afterwards is still received."""
+    BP = BP_UART
+    mode = "8O1"
+    for byte in DATA_BYTES:
+        log, model, _ = await tx_capture(dut, "uart_parity_tx", BP, byte,
+                                         crc_ctrl=0x0081 | 0x40)
+        starts = frame_starts(log, BP)
+        assert len(starts) == 1, (
+            f"{mode} {byte:#04x} at BP={BP}: {len(starts)} start edges in the "
+            f"capture")
+        s = starts[0]
+        want = frame_bits(byte, True)
+        got_slots = slots(log, s, BP)
+        assert got_slots == want, (
+            f"{mode} {byte:#04x} at BP={BP}: slots {got_slots}, want {want}")
+        assert got_slots[9] == parity_bit(byte, True), (
+            f"{mode} {byte:#04x} at BP={BP}: parity slot {got_slots[9]}, hand "
+            f"parity {parity_bit(byte, True)} (popcount {popcount(byte)})")
+        got_off = offsets(log, s, BP)
+        assert got_off == want_offsets(want, BP), (
+            f"{mode} {byte:#04x} at BP={BP}: level changes at {got_off}, want "
+            f"{want_offsets(want, BP)} (the same k*BP + instruction lateness "
+            f"as at BP=64)")
+        assert model.sticky_crcerr == 0, (
+            f"{mode} {byte:#04x}: the model latched sticky_crcerr")
+    dut._log.info("BP=521 8O1: 8 bytes on the exact grid %s",
+                  want_offsets(frame_bits(0xAA, True), BP))
+
+    for byte in (0x5A, 0xC3):
+        assert await rx_capture(dut, "uart_parity_rx", BP,
+                                frame_bits(byte, True),
+                                crc_resid=1) == [byte], (
+            f"{mode} at BP={BP}: a valid frame of {byte:#04x} was not "
+            f"received")
+        assert await rx_capture(dut, "uart_parity_rx", BP,
+                                frame_bits(byte, True, corrupt_parity=True),
+                                crc_resid=1) == [], (
+            f"{mode} at BP={BP}: a parity-flipped frame of {byte:#04x} was "
+            f"pushed")
+        assert await rx_capture(dut, "uart_parity_rx", BP,
+                                frame_bits(byte, True, corrupt_stop=True),
+                                crc_resid=1) == [], (
+            f"{mode} at BP={BP}: a frame of {byte:#04x} with a low stop "
+            f"bit was pushed")
+        assert await rx_capture(dut, "uart_parity_rx", BP,
+                                frame_bits(byte, False),
+                                crc_resid=1) == [], (
+            f"{mode} at BP={BP}: a frame of {byte:#04x} framed as 8E1 was "
+            f"pushed")
+        assert await rx_capture(dut, "uart_parity_rx", BP,
+                                frame_bits(byte, True),
+                                crc_resid=1) == [byte], (
+            f"{mode} at BP={BP}: the receiver did not resync after the "
+            f"rejections")
+    dut._log.info("BP=521 8O1: accept/reject/resync")
 
 
 @cocotb.test()

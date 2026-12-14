@@ -62,12 +62,18 @@ TX_DATA, RX_DATA, RX_STATUS = 0x9, 0xA, 0xC
 # bits costs instruction slots, and those are constants in cycles, not
 # fractions of a bit: the appended parity bit lands 4 cycles late (8 for the
 # stop bit), and the 9N1 ninth data bit — which needs a POP_TX plus a BR_BIT
-# first — 10 (11 for the stop). That they do not grow as BIT_PERIOD shrinks
-# is *measured*, at BP=521 and BP=64, in verif/engine/test_parity_cosim.py
-# (test_parity_tx_grid_at_the_shipped_bit_period and
-# test_parity_tx_grid_all_bytes_both_modes), which asserts those offsets
-# exactly with no tolerance. This file stays tolerant on purpose: it is the
+# first — 10 (11 for the stop). This file stays tolerant on purpose: it is the
 # cross-check on a different bench, so a shared bug has to move both.
+#
+# Both constants are used at whichever BIT_PERIOD the test loaded, and both
+# are exercised at BP=521 and BP=64 by
+# test_tx_grid_tolerance_holds_at_both_bit_periods: that test re-applies
+# check_grid at each period (the data edges land at k*BP+1, the parity edge at
+# 9*BP+4 and the stop edge at 10*BP+8 at *both* periods, because the offsets
+# are instruction cycles and do not scale) and fails if a slot moves. The
+# exact, tolerance-free numbers live in verif/engine/test_parity_cosim.py,
+# which asserts those offsets cycle for cycle at both bit periods and for both
+# parities.
 TOL_DATA = 4
 TOL_TAIL = 14
 
@@ -321,6 +327,48 @@ async def test_tx_parity_bit_and_bit_grid(dut):
 
 
 @cocotb.test()
+async def test_tx_grid_tolerance_holds_at_both_bit_periods(dut):
+    """TOL_DATA/TOL_TAIL are instruction-cycle constants, not fractions of a
+    bit: the same frame produces the same edge offsets at BP=521 and BP=64.
+
+    The engine suite asserts these offsets exactly with no margin; this is
+    the chip-top cross-check, so it first runs the file's tolerant check_grid
+    and then pins the exact offsets it measured at each period. If the offsets
+    scaled with BIT_PERIOD, a slot would walk off the grid as BP shrank."""
+    dut._log.info("UART parity TX: grid tolerance at BP=521 and BP=64")
+    sim = await bring_up(dut)
+
+    await load_engine(sim, 0, "uart_parity_tx")
+    await start_engine(sim, 0)
+
+    byte = 0xAA          # parity 0, d7 1: an edge at the parity slot too
+    frame = frame_bits(byte, False)
+
+    for bp in (BP_UART, BP_FAST):
+        # k*BP plus the instruction lateness of that slot's origin: data bits
+        # 1, the appended parity bit 4, the stop bit 8. The same list is used
+        # at both periods because those offsets are instruction cycles.
+        want = [k * bp + (1 if k <= 8 else (4 if k == 9 else 8))
+                for k in range(1, len(frame)) if frame[k] != frame[k - 1]]
+        await spi_xfer(sim, ENG0 + 0x3, bp)      # BIT_PERIOD, while IDLE
+        tap = PinTap(sim, [TX_VPIN])
+        await spi_xfer(sim, ENG0 + TX_DATA, byte)
+        for _ in range(12 * bp):
+            await sim.step()
+        tap.detach(sim)
+        log = tap.logs[TX_VPIN]
+        starts = find_starts(log, bp)
+        assert len(starts) == 1, (
+            f"BP={bp}: {len(starts)} start edges in the capture, want 1")
+        edges = check_grid(log, starts[0], bp, frame)
+        dut._log.info("BP=%d 0xAA 8E1 edges %s", bp, edges)
+        assert edges == want, (
+            f"BP={bp}: the 8E1 frame of 0xAA changed level at {edges}, want "
+            f"{want} -- the offsets are instruction cycles, so they must not "
+            f"scale with BIT_PERIOD")
+
+
+@cocotb.test()
 async def test_rx_accepts_valid_parity_and_drops_corrupt_frames(dut):
     """The receiver pushes exactly the bytes whose parity bit matches (and
     whose stop bit is high), in both modes, from one program."""
@@ -431,40 +479,6 @@ async def test_rx_accepts_valid_parity_and_drops_corrupt_frames(dut):
 
 
 @cocotb.test()
-async def test_parity_at_the_shipped_bit_period(dut):
-    """The same receive path at BIT_PERIOD=521 (115200 baud at 60 MHz): a
-    real-duration 8E1 frame is accepted and its parity-flipped twin is not."""
-    dut._log.info("UART parity RX at BIT_PERIOD=521")
-    sim = await bring_up(dut)
-
-    await load_engine(sim, 1, "uart_parity_rx", bp=BP_UART)
-    await start_engine(sim, 1, ext_in=1 << RX_VPIN)
-
-    await drive_frame(sim, frame_bits(0xC3, False), BP_UART)
-    assert await rx_count(sim) == 1, (
-        "a valid 8E1 frame at BIT_PERIOD=521 was not received")
-    assert await rx_pop(sim) == 0xC3, "the byte at BIT_PERIOD=521 is wrong"
-
-    await drive_frame(sim, frame_bits(0xC3, False, corrupt_parity=True),
-                      BP_UART)
-    assert await rx_count(sim) == 0, (
-        "a parity-flipped frame at BIT_PERIOD=521 was pushed")
-
-    # two frames with no idle gap at all: the receiver's stop/parity decisions
-    # must fit inside the stop bit, otherwise it misses the next start edge
-    await drive_frame(sim, frame_bits(0xC3, False) + frame_bits(0x3C, False),
-                      BP_UART)
-    assert await rx_count(sim) == 2, (
-        "back-to-back 8E1 frames at BIT_PERIOD=521: only "
-        f"{await rx_count(sim)} of 2 bytes arrived -- the receiver is still "
-        f"inside the stop bit when the next start edge arrives")
-    assert [await rx_pop(sim), await rx_pop(sim)] == [0xC3, 0x3C], (
-        "the back-to-back frames were received out of order")
-    dut._log.info("BIT_PERIOD=521: valid accepted, corrupt dropped, two "
-                  "frames back to back received")
-
-
-@cocotb.test()
 async def test_9n1_ninth_bit_is_data(dut):
     """9N1: start + 9 data bits + stop, with the ninth bit taken from the LSB
     of a carrier byte the host queues behind the character.
@@ -538,3 +552,438 @@ async def test_9n1_ninth_bit_is_data(dut):
         f"the tenth bit is {n9[9]} in both frames (9N1 carrier 0xFF and 8E1 "
         f"of 0x55): the two framings are not distinguishable on the wire")
     assert n9[10] == e1[10] == 1, "both frames must end with a high stop bit"
+
+
+# ------------------------------------------- waveforms one bit period cannot
+# express
+#
+# `drive_frame` above puts every bit boundary on a multiple of one
+# BIT_PERIOD, so it can only describe an ideal peer. A *tolerance* is
+# meaningless against an ideal peer: docs/UART_FRAMING.md §4 quoted
+# "+-4.76% for 11 bits" as arithmetic about a receiver that samples bit
+# centres, with nothing in the tree that displaced a boundary by a fraction
+# of a bit. The four tests below do exactly that — a skewed bit period
+# (accumulating), independent per-boundary jitter (not accumulating), a start
+# edge that arrives early (the tail of the previous frame), and a line held
+# low, which no bit-period driver can express either. Every number they assert
+# is in docs/UART_FRAMING.md §4.3/§5, measured at BIT_PERIOD=521 and 64 on this
+# receiver. Both sides of each breakpoint are asserted, so none of these is a
+# one-sided guess.
+
+async def drive_segments(sim, segs):
+    """Drive an exact waveform on the receive pin: a list of (level, cycles).
+
+    Nothing else in this file can express a bit boundary that is not at
+    k*BIT_PERIOD, which is the whole point of a jitter test. A zero-cycle
+    segment is rejected rather than silently dropped: it means the caller
+    computed a bit shorter than the clock it lives on (omit the segment
+    instead)."""
+    for level, cycles in segs:
+        assert cycles >= 1, f"a segment of {cycles} cycles is not driven"
+        for _ in range(cycles):
+            await sim.step(ext_in=(level & 1) << RX_VPIN)
+
+
+def bit_segments(bits, cycles):
+    """(level, cycles) for every bit; `cycles` is one int or one per bit."""
+    if isinstance(cycles, int):
+        cycles = [cycles] * len(bits)
+    return [(b, n) for b, n in zip(bits, cycles)]
+
+
+def jitter_segments(bits, bp, j):
+    """(level, cycles) with every internal bit boundary displaced by j.
+
+    Boundary k (the start of bit k) sits at k*bp + (+j for odd k, -j for even
+    k), so the frame starts and ends on the nominal grid while each internal
+    edge wobbles by j cycles — never accumulating, the boundary of bit k is
+    always within j of k*bp. `j` must leave every segment >= 1 cycle, i.e.
+    j <= (bp - 1) // 2; the tested values do."""
+    n = len(bits)
+    disp = [0] * (n + 1)
+    for k in range(1, n):
+        disp[k] = j if k % 2 else -j
+    return [(bits[k], bp + disp[k + 1] - disp[k]) for k in range(n)]
+
+
+async def rx_drain(sim):
+    """Pop every byte the receiver queued, in order (RX FIFO is 8 deep at
+    the chip top, src/pe_top.v FIFO_DEPTH).
+
+    Driving a whole scenario before reading keeps the receive pin unperturbed:
+    `spi_xfer` holds `ext_in` for ~320 cycles, which is most of a bit at
+    BP=64, so a status poll in the middle of a frame would be measuring the
+    poll."""
+    n = await rx_count(sim)
+    return [await rx_pop(sim) for _ in range(n)]
+
+
+async def arm_receiver(sim, bp, resid=0):
+    """(Re)load the parity receiver at a bit period and residue, FIFO empty."""
+    await rx_drain(sim)
+    await load_engine(sim, 1, "uart_parity_rx", bp=bp)
+    await start_engine(sim, 1, ext_in=1 << RX_VPIN)
+    if resid:
+        await spi_xfer(sim, ENG1 + CRC_RESID, resid, ext_in=1 << RX_VPIN)
+
+
+async def try_jitter_frame(sim, bits, bp, j, lead=1, tail=1):
+    """One frame whose internal boundaries are +-j off the grid, drained."""
+    await drive_segments(sim, [(1, lead * bp)] + jitter_segments(bits, bp, j) +
+                         [(1, tail * bp)])
+    return await rx_drain(sim)
+
+
+# --------------------------------------------------------------- GAP 1: 8O1
+async def check_shipped_bp(sim, odd):
+    """8O1 (and 8E1) accept/reject at BIT_PERIOD=521, one program."""
+    mode = "8O1" if odd else "8E1"
+    await arm_receiver(sim, BP_UART, 1 if odd else 0)
+
+    await drive_frame(sim, frame_bits(0xC3, odd), BP_UART)
+    assert await rx_count(sim) == 1, (
+        f"{mode}: a valid frame at BIT_PERIOD={BP_UART} was not received")
+    assert await rx_pop(sim) == 0xC3, (
+        f"{mode}: the byte received at BIT_PERIOD={BP_UART} is wrong")
+
+    await drive_frame(sim, frame_bits(0xC3, odd, corrupt_parity=True), BP_UART)
+    assert await rx_count(sim) == 0, (
+        f"{mode}: a parity-flipped frame at BIT_PERIOD={BP_UART} was pushed "
+        f"-- the parity check is not working at the shipped bit period")
+
+    # two frames with no idle gap at all: the stop/parity decisions must fit
+    # inside the stop bit, otherwise the receiver misses the next start edge
+    await drive_frame(sim, frame_bits(0xC3, odd) + frame_bits(0x3C, odd),
+                      BP_UART)
+    assert await rx_count(sim) == 2, (
+        f"{mode} back-to-back frames at BIT_PERIOD={BP_UART}: only "
+        f"{await rx_count(sim)} of 2 bytes arrived -- the receiver is still "
+        f"inside the stop bit when the next start edge arrives")
+    assert [await rx_pop(sim), await rx_pop(sim)] == [0xC3, 0x3C], (
+        f"{mode}: the back-to-back frames were received out of order")
+
+
+@cocotb.test()
+async def test_parity_rx_at_shipped_bp_both_modes(dut):
+    """8E1 and 8O1 at BIT_PERIOD=521 (115200 baud at 60 MHz), not just 64.
+
+    Odd parity was proven at BP=64 and at the engine level, but not on this
+    bench at the rate the programs ship; this runs the same
+    accept/reject/recover sequence for both residues. Each mode is armed
+    separately, so the residue lookup is not carried over from the other
+    mode."""
+    dut._log.info("UART parity RX at BIT_PERIOD=521: 8E1 and 8O1")
+    sim = await bring_up(dut)
+    for odd in (False, True):
+        await check_shipped_bp(sim, odd)
+        dut._log.info("%s at BIT_PERIOD=%d: valid accepted, corrupt dropped, "
+                      "two frames back to back received",
+                      "8O1" if odd else "8E1", BP_UART)
+
+
+# -------------------------------------------------- GAP 2a/2b: the tolerance
+@cocotb.test()
+async def test_skew_tolerance_curve(dut):
+    """How far a peer's *bit period* may be off, measured cycle for cycle.
+
+    Every bit of the frame is `BP + d` cycles instead of `BP`: that is the
+    classic accumulated baud error, the one docs/UART_FRAMING.md §4 could
+    only describe as arithmetic (`+-0.5/(N-0.5)` = +-4.76% for 11 bits) since
+    nothing in the tree displaced a boundary. Both sides of every boundary are
+    asserted here, so the doc's numbers are measurements: the frame arrives
+    intact at `d` and does not arrive intact at `d + 1` (in the direction the
+    window closes).
+
+    The measured windows are *not* symmetric: a slow peer (positive `d`) is
+    allowed more than a fast one, because the receiver's sampling grid sits a
+    few instruction cycles later than the nominal bit centres and the last
+    decision of the frame is the stop bit at 10.5 bit times. At BP=64 the
+    fast direction is only a few cycles wide — the constant instruction
+    lateness is a much larger fraction of a bit — which is why the same
+    receiver tolerates -4.6%..+5.4% (8E1) at the shipped rate but only
+    -1.6%..+7.8% there (8O1: -5.2%..+6.0% and -3.1%..+7.8%). At BP=47 (the
+    reject floor, §4.2) the fast direction is nearly gone: one cycle fast and
+    the byte is lost.
+    """
+    sim = await bring_up(dut)
+    byte = 0x55          # alternating: any sample shift corrupts the data
+    # (bp, odd, d -> intact?). Every entry is asserted; the boundary entries
+    # are the measurement and the interior ones would catch a hole.
+    cases = {
+        (BP_UART, False): {-25: False, -24: True, -20: True, -10: True,
+                           0: True, 10: True, 20: True, 27: True, 28: True,
+                           29: False},
+        (BP_UART, True): {-28: False, -27: True, -26: True, 0: True,
+                          30: True, 31: True, 32: False},
+        (BP_FAST, False): {-2: False, -1: True, 0: True, 4: True, 5: True,
+                           6: False},
+        (BP_FAST, True): {-3: False, -2: True, 0: True, 4: True, 5: True,
+                          6: False},
+        (47, False): {-1: False, 0: True, 4: True, 5: False},
+        (47, True): {-2: False, -1: True, 0: True, 4: True, 5: False},
+    }
+    for (bp, odd), probes in cases.items():
+        await arm_receiver(sim, bp, 1 if odd else 0)
+        bits = frame_bits(byte, odd)
+        for d, want in probes.items():
+            # every bit is BP+d, i.e. the error accumulates: drive the
+            # bit-length waveform directly, not the boundary-offset one.
+            await drive_segments(sim, [(1, bp)] +
+                                 bit_segments(bits, bp + d) + [(1, bp)])
+            got = await rx_drain(sim)
+            accepted = got == [byte]
+            assert accepted == want, (
+                f"{'8O1' if odd else '8E1'} at BP={bp}, every bit "
+                f"{bp + d} cycles ({100.0 * d / bp:+.2f}% of a bit): "
+                f"received {got}, want {'the byte intact' if want else 'no '
+                'intact byte'} -- this is the measured edge of the skew "
+                f"window")
+        lo, hi = min(probes), max(probes)
+        dut._log.info("skew BP=%d %s: probes %+d..%+d cycles = "
+                      "%+.2f%%..%+.2f%%", bp, "8O1" if odd else "8E1",
+                      lo, hi, 100.0 * lo / bp, 100.0 * hi / bp)
+
+
+@cocotb.test()
+async def test_per_boundary_jitter_is_not_cumulative(dut):
+    """Independent per-boundary jitter is tolerated far better than skew.
+
+    Every internal boundary is displaced: bit k starts at k*BP + (+j for odd
+    k, -j for even k), so each *edge* is off by j cycles but the error never
+    accumulates — bit k always starts within j of k*BP, and the frame is still
+    11 bit times long. This is the other half of the tolerance story: a
+    displaced edge is not what kills a UART frame, an accumulating period
+    error is.
+
+    Measured on this receiver, both sides of every number asserted:
+
+    | BIT_PERIOD | 8E1 | 8O1 |
+    |---|---|---|
+    | 521 | +-241 cycles (46.2%) pass, +-242 fail | +-250 (48.0%) pass, +-251 fail |
+    | 64 | +-12 (18.8%) pass, +-13 fail | +-21 (32.8%) pass, +-22 fail |
+
+    Against the same receiver's uniform-skew intact windows (-24..+28 and
+    -27..+31 at BP=521; -1..+5 and -2..+5 at BP=64), the non-accumulating
+    budget is about eight times larger at the shipped rate and several times
+    larger at BP=64. The parity modes differ because the decision chains
+    reach the stop-bit sample through different branch slots, so the effective
+    sample point differs by a cycle; the early direction is the one that
+    closes first, which is why both signs are driven.
+    """
+    sim = await bring_up(dut)
+    byte = 0x55
+    # (bp, odd) -> largest j that still delivers the byte; j+1 does not.
+    cases = {(BP_UART, False): 241, (BP_UART, True): 250,
+             (BP_FAST, False): 12, (BP_FAST, True): 21}
+    for (bp, odd), jmax in sorted(cases.items()):
+        await arm_receiver(sim, bp, 1 if odd else 0)
+        bits = frame_bits(byte, odd)
+        for j, want in ((0, True), (jmax // 2, True), (jmax, True),
+                        (jmax + 1, False)):
+            got = await try_jitter_frame(sim, bits, bp, j)
+            assert (got == [byte]) == want, (
+                f"{'8O1' if odd else '8E1'} at BP={bp}, per-boundary "
+                f"jitter +-{j} cycles ({100.0 * j / bp:+.1f}% of a bit) "
+                f"alternating: received {got}, want "
+                f"{'the byte intact' if want else 'no intact byte'} -- this "
+                f"is the measured edge of the jitter window, not the "
+                f"accumulating-skew edge")
+        dut._log.info("jitter BP=%d %s: +-%d cycles (%.1f%% of a bit) "
+                      "tolerated, +-%d not", bp,
+                      "8O1" if odd else "8E1", jmax, 100.0 * jmax / bp,
+                      jmax + 1)
+
+
+@cocotb.test()
+async def test_start_edge_may_arrive_early(dut):
+    """The asymmetric case: the next start edge arrives early.
+
+    Two frames with the *previous* stop bit shortened by `g` cycles, so the
+    start edge of the second frame arrives g cycles before the nominal end of
+    the first. This is the tail margin a real peer runs on, and it is the one
+    direction that is not symmetric with a late edge (any amount of idle is
+    fine). Measured at BP=521 (8E1): the start edge may arrive **228 cycles
+    (43.8% of a bit) early** — the first frame's stop sample lands at 10.5 bit
+    times, and everything after it until the next start edge is idle — and
+    229 kills at least one of the two bytes. At BP=64 the same construction
+    needs the edge **one cycle late**: the arming of `WAIT_COND`
+    (docs/UART_FRAMING.md §5) dominates, so even the nominal boundary (gap 0)
+    is too early, and gap 1 passes. That is the same limit as the zero-idle
+    boundary at BP=65, not a tail-sampling limit.
+
+    Both frames are checked at once: the assertion is that *both* bytes
+    arrive, so an early edge that corrupts the preceding stop bit fails here
+    as well as an early edge that lands inside the next start bit.
+    """
+    sim = await bring_up(dut)
+    a, b = 0x5A, 0xC3
+
+    async def two_frames(gap):
+        segs = [(1, bp)] + [(bit, bp) for bit in frame_bits(a, False)[:-1]]
+        segs += [(1, bp + gap)]              # the stop bit, +/- the gap
+        segs += [(bit, bp) for bit in frame_bits(b, False)]
+        segs += [(1, bp)]
+        await drive_segments(sim, segs)
+        return await rx_drain(sim)
+
+    for bp, gaps in ((BP_UART, {-229: False, -228: True, 0: True,
+                                1042: True}),
+                     (BP_FAST, {-1: False, 0: False, 1: True, 64: True})):
+        await arm_receiver(sim, bp, 0)
+        for gap, want in gaps.items():
+            got = await two_frames(gap)
+            assert (got == [a, b]) == want, (
+                f"BP={bp}, start edge {gap:+d} cycles around the nominal "
+                f"frame boundary ({100.0 * gap / bp:+.1f}% of a bit): "
+                f"received {[hex(v) for v in got]}, want "
+                f"{'both bytes' if want else 'not both bytes'}")
+        dut._log.info("tail BP=%d: %s", bp, sorted(gaps.items()))
+
+
+# ------------------------------------------------- GAP 3: a line held low
+#
+# The wire bits of an 8O1 0xFF frame: the start bit is low and every later
+# bit is high, so this is the only frame that can be put on an already-low
+# line without producing a falling edge.
+NO_FALL_FRAME = [0] + [1] * 10
+
+
+@cocotb.test()
+async def test_a_held_low_line_is_decoded_as_data_not_a_break(dut):
+    """A line held low is data to this receiver — there is no break detection,
+    and a byte after it can be replaced by a decode of the middle of its frame.
+
+    The start detector is a falling-edge *strobe*: the program waits in
+    `WAIT_COND ..., 0, DATA_FALL` (`programs/uart_parity_rx.asm`, WAIT_S) and
+    `DATA_FALL` is `fall` out of the two-flop synchroniser, `src/pe_sync.v`:
+    `fall = ~q1 & q2`. The pin must have sampled high before it samples low,
+    so a low that never rises offers no start edge at all — the low is
+    invisible, the engine keeps waiting, and no register reports it.
+
+    Two halves, each with a stimulus the other half cannot pass:
+
+    * a start edge that is not preceded by a rising edge is invisible. Driving
+      `NO_FALL_FRAME` after a low of 12/30/60 bit times delivers nothing
+      (asserted below, both parity modes, BIT_PERIOD 521 and 64), and the
+      valid 0x5A frame one idle bit later *is* received — the receiver was
+      waiting, not wedged. A receiver that triggered on a level instead of an
+      edge would fabricate the 0x00 of the sub-frame window and fail here.
+    * a real byte after the low is *not* invisible: every other frame contains
+      a rise and then a fall, and that rise-to-fall is a start edge to the
+      receiver. An 8E1 0x5A frame starting while the line is still low is
+      resynchronised at its third data bit, and what lands in the FIFO is the
+      **fabricated 0xCB** (0xEB in 8O1) — measured at both bit periods and
+      stable across a ~2 kcycle sweep of the host-transaction sample phase.
+      0x5A itself is never delivered. That is the documented limitation
+      (docs/UART_FRAMING.md §5.1): a byte that follows a break is replaced by
+      a decode of the middle of the frame, with no indication to the host.
+
+    Two more properties of the sub-frame window are measured in the table:
+    a low that ends between the fabricated frame's parity sample (9.5 bit
+    times) and its stop sample (10.5) is pushed as a **0x00 byte** — a legal
+    8E1 frame of 0x00 (start, eight zeros, parity 0, high stop) that no
+    receiver without break detection can tell from a break; in 8O1 the parity
+    of 0x00 is 1, so the same low is dropped by the parity rule instead. One
+    bit of idle after a low of 12 bit times or more recovers both following
+    frames, and at BP=64 the byte back to back with the break is lost — the
+    zero-idle limit of §5 (BIT_PERIOD >= 65), not the break.
+
+    Why there is no program-level fix: re-arming needs an *edge*, and a
+    timeout on the wait can only (a) halt the engine, (b) push a fabricated
+    byte into the data path, or (c) pulse a pin this receiver deliberately
+    does not drive (`SET_PINS ..., 0x00`). (b) is the failure above; (a) and
+    (c) change the host contract.
+    """
+    sim = await bring_up(dut)
+    a, b = 0x5A, 0xC3
+    # (bp, odd, break bits, gap bits) -> the bytes the host should see, all
+    # measured. Every row has one idle bit after the low: with zero idle the
+    # outcome depends on where the fabricated frame's samples land relative to
+    # the following frame, so the two zero-idle cases are asserted as their
+    # own constructions below rather than as rows of this table.
+    table = {
+        (BP_UART, False, 8, 1): [],                   # parity catches it, so
+        #                                               nothing is pushed;
+        #                                               the next frame is
+        #                                               still lost
+        (BP_UART, False, 10, 1): [0x00, a, b],        # the 0x00 window
+        (BP_UART, False, 12, 1): [a, b],              # one bit of idle
+        (BP_UART, False, 30, 1): [a, b],
+        (BP_UART, True, 10, 1): [a, b],               # 8O1: parity of 0x00
+        #                                               is 1, so the fake
+        #                                               frame is not pushed
+        (BP_UART, True, 30, 1): [a, b],
+        (BP_FAST, False, 10, 1): [0x00],              # 0x00, then the byte
+        #                                               back to back with it
+        #                                               is lost (BP>=65 limit)
+        (BP_FAST, False, 30, 1): [a],
+        (BP_FAST, True, 30, 1): [a],
+    }
+    for (bp, odd, brk, gap), want in table.items():
+        await arm_receiver(sim, bp, 1 if odd else 0)
+        segs = [(1, 2 * bp), (0, brk * bp)]
+        if gap:
+            segs += [(1, gap * bp)]
+        segs += bit_segments(frame_bits(a, odd), bp)
+        segs += bit_segments(frame_bits(b, odd), bp)
+        segs += [(1, 2 * bp)]
+        await drive_segments(sim, segs)
+        got = await rx_drain(sim)
+        dut._log.info("break BP=%d %s: %2d bits low, %d bit idle -> %s", bp,
+                      "8O1" if odd else "8E1", brk, gap,
+                      [hex(v) for v in got])
+        assert got == want, (
+            f"BP={bp} {'8O1' if odd else '8E1'}: a {brk}-bit low followed by "
+            f"{gap} bit(s) of idle then two valid frames produced "
+            f"{[hex(v) for v in got]}, want {[hex(v) for v in want]} -- this "
+            f"is the measured break behaviour (docs/UART_FRAMING.md §5.1)")
+
+    # The low with no falling edge after it: nothing can be detected, and the
+    # receiver must still be armed for the real frame that follows.
+    for bp in (BP_UART, BP_FAST):
+        for odd in (False, True):
+            for brk in ((12, 30, 60) if bp == BP_UART else (12, 30)):
+                await arm_receiver(sim, bp, 1 if odd else 0)
+                segs = [(1, 2 * bp), (0, brk * bp)]
+                segs += bit_segments(NO_FALL_FRAME, bp)
+                segs += [(1, 2 * bp)]
+                segs += bit_segments(frame_bits(a, odd), bp)
+                segs += [(1, 2 * bp)]
+                await drive_segments(sim, segs)
+                got = await rx_drain(sim)
+                dut._log.info("no-fall BP=%d %s: %2d bits low -> %s", bp,
+                              "8O1" if odd else "8E1", brk,
+                              [hex(v) for v in got])
+                assert got == [a], (
+                    f"BP={bp} {'8O1' if odd else '8E1'}: a {brk}-bit low "
+                    f"followed by a frame with no falling edge and then a "
+                    f"valid frame produced {[hex(v) for v in got]}, want "
+                    f"[0x{a:02x}] -- either a start edge with no rising "
+                    f"before it was seen, or the receiver was not waiting "
+                    f"afterwards")
+
+    # The half that is not deaf: a real frame after the low has a rise and a
+    # fall, and the receiver starts a frame at that fall -- inside the frame.
+    # The 4-bit tail is what makes the fabricated stop bit sample high; with
+    # 1-2 bits of tail the same fabricated frame is dropped instead.
+    for bp in (BP_UART, BP_FAST):
+        for odd in (False, True):
+            for brk in (12, 30):
+                await arm_receiver(sim, bp, 1 if odd else 0)
+                segs = [(1, 2 * bp), (0, brk * bp)]
+                segs += bit_segments(frame_bits(a, odd), bp)
+                segs += [(1, 4 * bp)]
+                await drive_segments(sim, segs)
+                got = await rx_drain(sim)
+                want = [0xEB if odd else 0xCB]
+                dut._log.info("internal fall BP=%d %s: %2d bits low -> %s",
+                              bp, "8O1" if odd else "8E1", brk,
+                              [hex(v) for v in got])
+                assert got == want, (
+                    f"BP={bp} {'8O1' if odd else '8E1'}: a {brk}-bit low "
+                    f"followed by an 8E1 0x5A frame produced "
+                    f"{[hex(v) for v in got]}, want {[hex(v) for v in want]} "
+                    f" (the byte decoded from the frame's third data bit); "
+                    f"0x5A must never arrive -- the receiver has no break "
+                    f"detection and resynchronises on the frame's own "
+                    f"rise-to-fall")

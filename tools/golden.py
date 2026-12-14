@@ -438,10 +438,13 @@ class EngineModel:
 
     def _shift_complete(self, pins):
         op, cond, target, imm, ss = self._fields(self.instr)
-        if self.cd_chain and not self.cd_autock and self.chain_valid:
+        if self.cd_chain and self.chain_valid:
             # hand over at the completion tick: no FETCH/EXEC gap
             self.instr = self.chain_instr
-            self._start_chained_shift(pins)
+            if self.cd_autock:
+                self._start_chained_ac_shift()
+            else:
+                self._start_chained_shift(pins)
             return
         self.pc = target if self._eval_cond(cond, pins) else (self.pc + 1)
         self.state = FETCH
@@ -451,14 +454,67 @@ class EngineModel:
     def _chain_ok(self, w):
         op = (w >> 28) & 0xF
         imm = (w >> 7) & 0xFF
+        if self.cd_autock:
+            # auto-clock: only a SHIFT_* successor. A CRC_OP append has no
+            # auto-clock form, so chaining into one would invent a phase.
+            return op in (OP_SHIFT_OUT, OP_SHIFT_IN, OP_SHIFT_IO,
+                          OP_SHIFT_IMM)
         return (op in (OP_SHIFT_OUT, OP_SHIFT_IN, OP_SHIFT_IO, OP_SHIFT_IMM)
                 or (op == OP_CRC_OP and (imm & 3) == 1))
 
     def _prefetch_chain(self):
         nxt = self.prog[self.pc + 1] if self.pc + 1 < len(self.prog) else 0
         self.chain_instr = nxt
-        self.chain_valid = (self.cd_chain and not self.cd_autock
-                            and self._chain_ok(nxt))
+        self.chain_valid = self.cd_chain and self._chain_ok(nxt)
+
+    def _start_chained_ac_shift(self):
+        """Auto-clock hand-over at the completion tick (CODEC_CFG[9]).
+
+        Mirrors ac_chain_handover in pe_engine.v: the successor's first bit
+        lands on this tick, the half-bit grid runs on, and a TX successor is
+        re-armed from the TX FIFO (the previous byte consumed the OSR, and a
+        POP_TX in between would be the fetch gap the chain exists to remove).
+        """
+        op, cond, target, imm, ss = self._fields(self.instr)
+        c_tx = op in (OP_SHIFT_OUT, OP_SHIFT_IO, OP_SHIFT_IMM)
+        c_fifo = op in (OP_SHIFT_OUT, OP_SHIFT_IO)
+
+        self.crc_app = False
+        self.imm_active = False
+
+        if op == OP_SHIFT_IMM:
+            cnt = 8
+            src = ((imm << 24) & 0xFFFFFFFF) if self.cd_msb else imm
+        else:
+            cnt = imm if imm != 0 else 32
+            if c_fifo and self.tx:
+                byte = self.tx.popleft()
+                self.tx_popped = True
+                src = (byte << 24) if self.cd_msb else byte
+            else:
+                src = self.osr
+
+        if c_tx:
+            if not self.cd_cpha:
+                # CPHA=0: bit 0 is launched here (the trailing edge of the
+                # previous byte's last cell)
+                bit = (src >> 31) & 1 if self.cd_msb else src & 1
+                self.drv["data"] = (bit, 1)
+                self.osr = ((src << 1) & 0xFFFFFFFF) if self.cd_msb \
+                    else (src >> 1)
+            else:
+                # CPHA=1: the leading edge launches; the OSR keeps bit 0
+                lvl, _ = self.drv["data"]
+                self.drv["data"] = (lvl, 1)
+                self.osr = src
+
+        self.bit_cnt = cnt
+        self.tx_cnt = (cnt - (0 if self.cd_cpha else 1)) if c_tx else 0
+        self.second_half = True          # the next tick is the leading edge
+        self.bit_dly = self.half
+        self.state = SHIFT
+        self.pc += 1
+        self._prefetch_chain()
 
     def _start_chained_shift(self, pins):
         op, cond, target, imm, ss = self._fields(self.instr)
@@ -566,8 +622,8 @@ class EngineModel:
             if op in (OP_SHIFT_OUT, OP_SHIFT_IN, OP_SHIFT_IO):
                 cnt = imm if imm != 0 else 32
                 if self.cd_autock:
-                    self.chain_valid = False
                     self.imm_active = False
+                    self._prefetch_chain()
                     self.bit_cnt = cnt
                     # CPHA=0 launched bit 0 at the issue tick and still owes
                     # CNT-1 launches; CPHA=1 launches all of them at the
@@ -616,8 +672,8 @@ class EngineModel:
             if op == OP_SHIFT_IMM:
                 if self.cd_autock:
                     # auto-clock (NRZ): first bit at issue, clock pulses
-                    self.chain_valid = False
                     self.imm_active = False
+                    self._prefetch_chain()
                     if not self.cd_cpha:
                         if self.cd_msb:
                             self.drv["data"] = ((imm >> 7) & 1, 1)

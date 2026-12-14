@@ -71,7 +71,22 @@ def parse_sys(path):
                 raise SysError(f"line {lineno}: vpin {vp} out of range 0..18")
             if cls not in ("pushpull", "push_pull", "0", "open_drain", "od", "1"):
                 raise SysError(f"line {lineno}: bad pin class '{parts[2]}'")
-            pin_class[vp] = 1 if cls in ("open_drain", "od", "1") else 0
+            od = cls in ("open_drain", "od", "1")
+            # Open-drain exists only on the uio pins. 0..4 are ui_in inputs the
+            # top cannot drive at all, and 13..18 are uo_out with no output
+            # enable: with the class bit set the RTL drives them HIGH on
+            # release (src/pe_top.v:640-655), so the line fights the bus
+            # instead of letting go. Declaring od there would be a silent lie.
+            if od and vp < 5:
+                raise SysError(
+                    f"line {lineno}: vpin {vp} is a ui_in input the top cannot "
+                    f"drive; open-drain needs a uio pin (5..12)")
+            if od and vp >= 13:
+                raise SysError(
+                    f"line {lineno}: vpin {vp} is uo_out and has no output "
+                    f"enable: the RTL drives it high on release, so it cannot "
+                    f"be open-drain; use a uio pin (5..12)")
+            pin_class[vp] = 1 if od else 0
         elif d == ".bp":
             if len(parts) != 3:
                 raise SysError(f"line {lineno}: .bp needs <engine> <cycles>")

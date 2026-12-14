@@ -43,3 +43,6 @@ tt/
 .locks/
 # root-level asm.py -o build.<ext> artefacts (build/ is ignored, build.bin was not)
 build.*
+
+# per-lane verdict files from private build dirs (the canonical verdict is results.xml)
+**/results_*.xml

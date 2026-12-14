@@ -124,7 +124,9 @@ past the transition strobe; adding a half-bit walk overshoots.
 **Receive convention (fixed in W2 after F11):** both funnel modes assemble
 the received byte at `isr[7:0]`; they differ only in bit ORDER (LSB-first:
 first bit lands in `isr[0]`, MSB-first: first bit lands in `isr[7]`).
-`PUSH_RX` always pushes `isr[7:0]`. A k-bit receive in MSB mode occupies
+`PUSH_RX` pushes `isr[7:0]` by default, but IMM[1:0] selects the ISR
+byte lane, so a multi-byte MSB-mode receive pushes lanes 3..1 in order
+(see the receive convention above). A k-bit receive in MSB mode occupies
 `isr[k-1:0]` (so BR_BIT on a 1-bit MSB-mode sample tests bit index 0); in
 LSB mode it occupies `isr[7:8-k]`.
 
@@ -162,7 +164,7 @@ edges instead. Three consequences are worth stating for a program:
 
 - **SCLK's idle level is the peer's, and this project's bus releases HIGH.**
   The engine defines no idle level for a released CLK slot: it only drops
-  `drv_clk_oe` (`release_pins`, `src/pe_engine.v:412`), so an undriven SCLK
+  `drv_clk_oe` (`release_pins`, `src/pe_engine.v:424`), so an undriven SCLK
   is whatever the board makes it. This project's convention is released =
   HIGH (a pull-up: `verif/top/test_emu.py` defaults `EMU_EXT_IN` to `0x1f`,
   `docs/EXTERNAL_CROSSCHECK.md` calls the idle bus "released-high"). On such
@@ -178,17 +180,20 @@ edges instead. Three consequences are worth stating for a program:
   follow the rule, and modes 2/3 need no park because their CPOL is the
   released level. A push-pull peer that releases LOW inverts the two cases:
   then every CPOL=1 program needs the park instead.
-- **One shift is one byte; the auto-clock is not a frame engine.**
-  Consecutive `SHIFT_*` instructions are 5–6 cycles apart
-  (`S_FETCH → S_FETCH2 → S_EXEC`, `src/pe_engine.v:730-739`), so the half-bit
-  grid breaks at every instruction boundary and a multi-byte SPI transfer
-  needs one CS window per byte. Packet chaining is switched off on this path
-  (`chain_valid <= 1'b0`, `src/pe_engine.v:779`), so the successor's first
-  bit does *not* land on the completion tick. After a shift the drive stays
-  enabled at its last level, so a *later* window opens already parked and
-  only the first window after idle depends on the park program instruction.
-  That is why both suites assert the per-window edge count (16 per byte, no
-  issue-tick edge anywhere) rather than a single aggregate.
+- **One shift is one byte unless packet chaining is on.** Consecutive
+  `SHIFT_*` instructions are 3 cycles apart when the previous one completes
+  (`S_FETCH → S_FETCH2 → S_EXEC`, `src/pe_engine.v:822-832`), so with chaining
+  off the half-bit grid breaks at every instruction boundary and a multi-byte
+  SPI transfer needs one CS window per byte. The break is measurable: at
+  BIT_PERIOD=16 every SCLK edge inside a byte follows the previous one by 8
+  cycles (HALF), and the edge that closes byte k to the one that opens byte
+  k+1 is **11** (HALF+3). With CODEC_CFG[9] set the successor issues on the
+  completion tick and the same gap is 8, including across the boundary — see
+  *Packet chaining*, below. After a shift the drive stays enabled at its last
+  level, so a *later* window opens already parked and only the first window
+  after idle depends on the park program instruction. That is why both suites
+  assert the per-window edge count (16 per byte, no issue-tick edge anywhere)
+  rather than a single aggregate.
 - With stretch-wait (CODEC_CFG[8]) the CPHA=0 leading tick defers its sample
   until the synced CIN reads high — a peer holding SCL low simply pauses the
   transaction. The stretch hook belongs to the sampling tick, so a CPHA=1
@@ -211,6 +216,29 @@ prefetched from the program store, so the chain works one instruction
 ahead. Admission rules (assembler, `.chain 1`): consecutive shift-like
 instructions must use `COND=ALWAYS` and `TARGET=PC+1` (their branch fields
 are bypassed), and a chained shift count must be >1.
+
+**Packet chaining on the auto-clock path (CODEC_CFG[9] with the auto-clock
+active)** works the same way and is what turns the engine into a frame
+transmitter: the successor `SHIFT_*` issues on the completion tick, so its
+first bit lands there, SCLK rests at CPOL for **zero** cycles between bytes,
+no edge is added and none is missing (16 per byte, 64 in a four-byte frame),
+and the boundary gap between SCLK edges is HALF — identical to the gap inside
+a cell (measured 8 at BIT_PERIOD=16, versus 11 with chaining off). The
+successor's byte comes **from the TX FIFO at the hand-over tick**, because
+the previous byte has consumed the OSR and a `POP_TX` in between would be
+exactly the fetch gap the chain exists to remove; a frame is therefore one
+`POP_TX` (the first byte) followed by N `SHIFT_*` runs, and `programs/
+spi_master_multi.asm` is the worked example (4 bytes, one CS window). Two
+consequences worth stating: with chaining **off** nothing re-arms the OSR, so
+a second shift in the same frame repeats `0x00`; and the FIFO reload is
+gated on `CODEC_CFG[9]` everywhere, so a `.chain`-clear program behaves
+exactly as it did before the feature. Admission on this path is a `SHIFT_*`
+successor only — a `CRC_OP` append has no auto-clock form (it drives through
+the codec on a plain bit grid) and is refused rather than given an invented
+clock phase. Phasing: with CPHA=0 the successor's bit 0 is launched on the
+completion tick itself (the trailing edge of the last cell); with CPHA=1 the
+hand-over only enables the output buffer there, and the leading edge half a
+bit later launches it — the grid is the same either way.
 
 **SHIFT_IMM preserves the OSR (W3):** the literal is shifted from a
 dedicated `imm_sh` register. A payload preloaded into the OSR with
@@ -255,7 +283,21 @@ LABEL:  MNEMONIC  TARGET_LABEL|., IMM, [COND], [DATA=0, CLK=1, AUX=Z, REBASE]
 - Side-set keys: DATA/CLK actions LOW/HIGH/TOG; AUX LOW/HIGH/Z; REBASE flag.
 - COND defaults to ALWAYS (or the mnemonic's natural condition).
 - Directives: `.eng`, `.bit_period`, `.codec`, `.crc_poly`, `.crc_ctrl`,
-  `.crc_resid`, `.chain`, `.map`.
+  `.crc_resid`, `.chain`, `.pin_class`, `.map`.
+- `.pin_class <mask>`: one bit per vpin, bit *i* set means vpin *i* is
+  open-drain (driving high releases the line instead of driving it). This is
+  the only way a program can state a requirement its bus depends on, because
+  PIN_CLASS (`0x0C`) is a register **no instruction can write**: the host
+  software must write it after load (the hardware bitstream loader does not),
+  and the value is carried into `cfg.json` for that purpose. The test harness
+  and `make emu` apply it automatically as a read-modify-write, so two engines'
+  declarations compose; a program that needs the class *unwritten* (to show the
+  push-pull failure mode) opts out with `apply_pin_class=False`. Only vpins
+  `5..12` (`uio`) can implement it — `0..4` are
+  `ui_in` inputs the top cannot drive, and `13..18` are `uo_out` with no
+  output enable, so the RTL drives them **high** on release and the line fights
+  the bus. Masks naming those pins, or wider than the 19-bit register, are
+  rejected at assembly.
 - `.map <SLOT> <vpin>`: `0..18` are the chip's pins (`ui_in[3..7]`,
   `uio[0..7]`, `uo_out[2..7]`); **31 means "no pin"** for a slot this program
   does not use. Ids 19..30 are rejected: the RTL ties every id ≥ 19 to 0, so

@@ -113,7 +113,7 @@ class Program:
         self.pending: list[tuple[int, str, str]] = []  # (index, field, label)
         self.cfg = {"eng": 0, "bit_period": 0, "codec": 0,
                     "crc_poly": 0, "crc_ctrl": 0, "crc_resid": 0,
-                    "chain": 0,
+                    "chain": 0, "pin_class": 0,
                     "map": {"DATA": 31, "CLK": 31, "AUX": 31,
                             "DIN": 31, "CIN": 31, "AIN": 31}}
         self.listing: list[str] = []
@@ -190,8 +190,32 @@ def assemble(path: Path) -> Program:
         if w is None:
             raise AsmError(f"internal: word {i} not encoded")
     validate_chain(p)
+    check_pin_class(p)
     check_unbound(p, path)
     return p
+
+
+def check_pin_class(p: Program):
+    """A declared open-drain pin must be a pin the program actually maps.
+
+    `.pin_class` is a requirement the host applies before start, so it is
+    inert unless it names a vpin the program drives or reads. A mask naming
+    some other pin assembles, loads, runs, and does nothing - and a test that
+    only writes 0x0C itself will never notice, because it never consults the
+    declaration. Cheap to refuse, expensive to discover on a wire.
+    """
+    mask = p.cfg.get("pin_class", 0)
+    if not mask:
+        return
+    mapped = {v for v in p.cfg["map"].values() if v != 31}
+    unused = [vp for vp in range(19) if (mask >> vp) & 1 and vp not in mapped]
+    if unused:
+        raise AsmError(
+            "pin_class names vpin(s) " + ", ".join(str(v) for v in unused)
+            + " but the program maps no slot to "
+            + ("that pin" if len(unused) == 1 else "those pins")
+            + ": the host would configure open-drain on a line this program "
+            + "never touches. Map the pin, or drop the bit from .pin_class")
 
 
 def check_unbound(p: Program, path: Path):
@@ -227,6 +251,37 @@ def handle_directive(p: Program, text: str, lineno: int):
         p.cfg["crc_resid"] = int(parts[1], 0) & 0xFFFF
     elif d == ".chain":
         p.cfg["chain"] = 1 if int(parts[1], 0) else 0
+    elif d == ".pin_class":
+        # One bit per vpin: bit i set means vpin i is open-drain (driving high
+        # releases instead of driving), which is what an I2C, PS/2, 1-Wire or
+        # MDIO line needs. The class is a register (PIN_CLASS, 0x0C) that no
+        # program instruction can write, so the HOST must write it after load
+        # (the loader does not); this directive only carries the requirement
+        # into cfg.json so a loader or a test can apply it.
+        #
+        # Only vpins 5..12 (uio) can implement open-drain. 0..4 are ui_in
+        # inputs the top cannot drive at all (raw[vp] = ui_in[vp+3], and a
+        # drive is reported as a pin conflict). 13..18 are uo_out, which has
+        # no output enable: with the class bit set the RTL drives them HIGH on
+        # release (src/pe_top.v:640-655), so the pin fights the bus instead of
+        # letting go. Accepting those masks would be a silent lie - the exact
+        # failure a 1-Wire or MDIO program documents as "release the line".
+        pc = int(parts[1], 0)
+        if not (0 <= pc <= 0x7FFFF):
+            raise AsmError(
+                f"line {lineno}: pin_class 0x{pc:X} does not fit the 19-bit "
+                f"register (0..0x7FFFF)")
+        if pc & 0x1F:
+            raise AsmError(
+                f"line {lineno}: pin_class names vpins 0..4, which are ui_in "
+                f"inputs the top cannot drive; open-drain needs a uio pin "
+                f"(vpins 5..12)")
+        if pc & 0x7E000:
+            raise AsmError(
+                f"line {lineno}: pin_class names vpins 13..18, which are "
+                f"uo_out and have no output enable: the RTL drives them high "
+                f"on release, so they cannot be open-drain; use vpins 5..12")
+        p.cfg["pin_class"] = pc
     elif d == ".map":
         slot = parts[1].upper()
         if slot not in p.cfg["map"]:

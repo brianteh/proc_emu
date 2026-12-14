@@ -69,6 +69,21 @@ def main():
               ".engine 0 programs/uart_tx.asm\n.bridge 3 3\n")
     expect_error(p, "self-loop")
 
+    # open-drain is a uio-pin property only. 0..4 are ui_in (undrivable) and
+    # 13..18 are uo_out, whose release path drives high - declaring od there
+    # would promise a release the chip cannot perform. Push-pull stays legal
+    # everywhere because it is the reset value.
+    p = write("selftest_od_ui.sys",
+              ".engine 0 programs/uart_tx.asm\n.pin_class 2 open_drain\n")
+    expect_error(p, "ui_in")
+    p = write("selftest_od_uo.sys",
+              ".engine 0 programs/uart_tx.asm\n.pin_class 14 od\n")
+    expect_error(p, "uo_out")
+    p = write("selftest_od_uio.sys",
+              ".engine 0 programs/uart_tx.asm\n.pin_class 6 od\n")
+    m, _ = sysgen.build_manifest(p, str(BUILD / "selftest_od_uio"))
+    assert m["pin_class"] == {"6": 1}, m["pin_class"]
+
     # engine out of range
     p = write("selftest_eng.sys", ".engine 5 programs/uart_tx.asm\n")
     expect_error(p, "out of range")

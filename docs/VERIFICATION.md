@@ -114,6 +114,18 @@ register map is exercised the way a Pico would exercise it.
 | `test_uart_parity.py` | 8E1/8O1 against a hand-written parity oracle: parity slot position and value, corruption rejected with recovery |
 | `test_codec_cpol.py` | the SPI phasing bits co-simulated cycle-by-cycle against `tools/golden.py` (engine level) |
 | `test_parity_cosim.py` | the parity programs against the cycle-exact model, including the width-1 CRC geometry and measured bit-period floors (engine level) |
+| `test_spi_multi.py` | packet-chained SPI: N bytes in ONE CS window at the same half-bit grid, with the unchained pause as the negative control |
+| `test_spi_chain_cosim.py` | the same claim at engine level against `tools/golden.py`: chained byte-boundary gaps equal the intra-byte gap, unchained ones do not (engine level) |
+| `test_match.py` | the MATCH primitive: exact and masked byte compare against `{mask, pattern}` with the branch taken and not taken, so an address/sync filter built from it can be trusted |
+| `test_mdio.py` | a clause-22 master against an independent PHY BFM: the 46-bit header judged on the wire, Turnaround release measured from `uio_oe` (not from the level), MDC period stretch, and the no-PHY path's liveness |
+| `test_onewire.py` | a 1-Wire master against a DS18B20-shaped wired-AND peer: reset/presence/slot windows, ROM + scratchpad, plus late-presence and push-pull refusals |
+| `test_ps2.py` | a PS/2 device in both directions: the 11-clock frame, odd parity, the inhibit rule, and five refusal cases (parity, data bit, odd-weight parity, stop, start) |
+| `test_jtag.py` | a JTAG TAP: reset from every state, BYPASS and IDCODE only, an exact IR decode that sends undefined opcodes to BYPASS, and the standard Shift-IR exit (last bit clocked with TMS=1) |
+| `test_can.py` | CAN 2.0A on one wired-AND pin: CRC-15 against the published check value, hardware stuffing, the ACK slot driven by the *receiver* in a real two-node exchange, and refusal cases for SOF/RTR/IDE/r0/DLC/delimiter |
+| `test_ir_nec.py` | IR NEC envelope: the 9.000/4.500 ms leader measured from edges, 32 slots classified by SPACE, a peer-built frame decoded, and complement/leader refusals (the bad-complement bytes are pushed and flagged, never silently dropped) |
+| `test_midi.py` | MIDI electrical framing at 31250 baud: LSB-first 8N1 on the wire, a peer at ±5 % with an idle bit and contiguous windows, a missing stop bit refused, and a wrong baud not autodetected |
+| `test_ws2812.py` | WS2812B cells: every cell exactly `3 × BIT_PERIOD` cycles, GRB order on a non-palindromic pixel, the reset gap from the last falling edge, and push-pull drive with the line idling LOW |
+| `test_i2s.py` | I2S from one slice: BCLK recovered from edges, 32 cells per channel with the one-cycle WS→MSB delay, real word values decoded from host bytes, and the delay cell's 73-cycle pause that a continuous-clock receiver cannot frame |
 
 Top tests instantiate the real bridge, so they catch integration bugs the
 engine bench cannot: route-table mistakes, host/destination collisions, FIFO
@@ -192,7 +204,7 @@ no data.
 | The hardened netlist behaves | GL sim, optional SDF | silicon |
 | The standard's framing | sigrok / cocotbext | invented protocols |
 | Timing closes | STA in the harden (`WNS`) | dynamic behaviour |
-| Tests are not vacuous | 12 scripted mutants (4 in `w2`, 8 in `w3`), 5 firmware-defect checks, refusals, corrupt inputs | mutants you did not think of |
+| Tests are not vacuous | 22 scripted mutants (4 in `w2`, 18 in `w3`), 10 of them program defects, plus refusals and corrupt inputs | mutants you did not think of |
 
 Not used, deliberately: UVM, a commercial simulator, formal property checking.
 Behavioural coverage is named tests plus the wire peers; there is no code

@@ -45,6 +45,63 @@ limitations are not discovered by a future protocol program.
 - **UART/SPI/I²C/USB-style programs up to 64 words** (largest current
   program: I²C, 35 words).
 
+### Protocol demonstrations, and where each proof stops
+
+Every protocol has its own doc with a "limits and gaps" table; this is the
+index, because "the suite is green" means different things per protocol.
+
+- **SPI packet chaining** (`spi_master_multi.asm`, `test_spi_multi.py`,
+  `test_spi_chain_cosim.py`): proven that N bytes occupy ONE CS window on the
+  same half-bit grid, with the unchained pause kept as the negative control.
+  Not proven: a slave that actually decodes multi-byte transactions, and any
+  CS-to-CS timing between windows.
+- **I2C target/master** (`docs/I2C_ROLES.md`): the peer must hold SDA for ≥6
+  cycles after the master's fall; a real device with a shorter hold needs the
+  stretch bit. STOP has one bit-period of margin.
+- **UART framing** (`docs/UART_FRAMING.md`): 8E1/8O1 at the measured bit-period
+  floors, one byte per frame; no break detection, no jitter/skew model beyond
+  the measured tolerance curve.
+- **MDIO clause 22** (`docs/MDIO.md`): reads only, no write frames; the 60 MHz
+  rate is arithmetic from BIT_PERIOD (zero margin at BP=24), not measured;
+  preamble is sent although clause 22 permits suppression; no clause 45.
+- **1-Wire** (`docs/ONEWIRE.md`): one slave, ROM skip only; presence is a
+  single level sample at the documented instant, so a device asserting late is
+  reported absent; no SEARCH ROM, CRC-8, overdrive or parasite power; the pull
+  -up is an ideal external one, with no RC modelled.
+- **PS/2** (`docs/PS2.md`): odd parity only; the device generates the ACK
+  clock, where a real 8042 supplies the 11th clock; a frame whose start bit
+  reads 1 is refused as an *aborted* frame, not drained.
+- **JTAG** (`docs/JTAG.md`): BYPASS and IDCODE only, everything else falls to
+  BYPASS as 1149.1 requires; there is no resume after Exit2 (the register
+  re-enters through the dispatch) and no boundary-scan register, so
+  SAMPLE/PRELOAD is legitimately absent.
+- **CAN 2.0A** (`docs/CAN.md`): deliver-then-judge — a frame is pushed and the
+  host IRQ flags it invalid, rather than the bytes being withheld; standard
+  identifiers only (no extended frames, no remote frames); the receiver
+  classifies by the space length, so a peer with a different bit period than
+  the transmitter will not decode; no error frames, no overload frames, no
+  arbitration.
+- **IR NEC** (`docs/IR_NEC.md`): the mark/space envelope only — no 38 kHz
+  carrier, so a real receiver's demodulated output is assumed; 32-bit NEC is
+  the only frame type (no repeat codes, no extended NEC, no toggle bits); the
+  receiver pushes the four bytes and flags a bad complement through the host
+  IRQ instead of withholding them, and the leader bounds beyond the short-mark
+  case are unexercised.
+- **MIDI** (`docs/MIDI.md`): electrical framing only — one character at a
+time, 8N1 at 31250 baud, LSB first; no running status, no multi-byte
+message parsing, no DIN current loop or opto, and the ±5% tolerance holds
+only with an idle bit between characters (contiguous characters are
+correct at the nominal rate).
+- **WS2812** (`docs/WS2812.md`): one pixel string, GRB order, no RGBW; the
+  cell is 1.2 µs where the datasheet's nominal is 1.25 µs; no DMA refresh,
+  so the host feeds the string; the 100 MHz bench is out of spec on all four
+  edges, which is why the numbers quoted are the 60 MHz ones.
+- **I2S** (`docs/I2S.md`): a frame stream from one slice with 50 % WS duty —
+but not a textbook-continuous BCLK, because the one-cycle delay cell must be
+a `NOP_DLY` pause and BCLK has a hole there; 16-bit only, no MCLK, no TDM,
+no clock-role negotiation, and 48 kHz is unreachable exactly at 60 MHz
+(28,169 Hz is the shipped rate).
+
 ## Not supported / constrained
 
 ### Engines and toolchain
@@ -323,12 +380,16 @@ Each of these is *proven inside its stated envelope and nowhere beyond it*. The
 distinction matters because "UART parity works" and "I2C target works" are both
 true and both incomplete.
 
-- **SPI, one byte per CS window.** The auto-clock path disables packet chaining
-  (`src/pe_engine.v`), and consecutive shifts are separated by the
-  fetch/execute gap, so the clock grid pauses at a byte boundary. A multi-byte
-  SPI read (the normal way a register slave is driven) is not supported on the
-  auto-clock path. Modes 0-3 are otherwise complete, including the pre-CS park
-  rule that every program now follows.
+- **SPI, one byte per CS window on the *unchained* path.** The auto-clock path
+  supports packet chaining (`CODEC_CFG[9]`, `src/pe_engine.v` "auto-clock
+  packet chain"), and `programs/spi_master_multi.asm` emits four bytes inside
+  one CS window with it (`test_spi_multi.py`, `test_spi_chain_cosim.py`). What
+  remains unsupported is the *hand-over* limit: the chain re-arms the
+  successor from the TX FIFO at the hand-over tick, so the host must have the
+  next byte queued before the current one retires, and there is no CS-to-CS
+  timing. Widening the window backwards is what the unchained path cannot do.
+  Modes 0-3 are otherwise complete, including the pre-CS park rule that every
+  program now follows.
 - **SPI mode is fixed at load time** by `CODEC_CFG[11:10]`; a program cannot
   change mode mid-frame, and there is no CS input, so the part is a controller
   only. `spi_slave_io.asm` covers the target role with a *different* mechanism
@@ -338,14 +399,20 @@ true and both incomplete.
   bit is emitted through the width-1 CRC (`0x0001`), which is why a failed
   verify is not used - and why the construction depends on the hold
   instruction that follows the append.
-- **No injected jitter or clock skew anywhere.** Every bit-period floor in
-  `docs/UART_FRAMING.md` is measured against an ideal bit list generated by the
-  test itself. A real peer's +-1-2% edge placement is not exercised; the floors
-  are therefore necessary-but-not-sufficient for a real link.
-- **Break / held-low line is documented, never driven.** A UART receiver
-  resyncs only on a data falling edge, so a line held low wedges it until the
-  line returns to idle. This is out of scope rather than broken, but no test
-  drives it, so the recovery behaviour is unverified.
+- **Injected jitter and skew exist, but only for UART framing.**
+  `verif/top/test_uart_parity.py` now drives an exact `(level, cycles)`
+  waveform, so an accumulating skew, a non-accumulating per-boundary jitter,
+  an early start edge and a held-low line are real stimuli, and the measured
+  breakpoints are quoted in `docs/UART_FRAMING.md` §4.3/§5. Every *other*
+  bit-period floor in the tree is still measured against an ideal bit list, so
+  for those protocols the floors remain necessary-but-not-sufficient for a
+  real link.
+- **There is no break detector.** A UART receiver resyncs on a data falling
+  edge, so a line held low wedges it until the line returns to idle;
+  `test_a_held_low_line_is_decoded_as_data_not_a_break` drives that waveform, and
+  the receiver has no break-detection state to recover into — a real break
+  condition would be reported to the host by a different mechanism, which the
+  microcode does not implement.
 - **I2C target assumes a >=6-cycle (100 ns) peer SDA hold.** The discriminator
   needs ~6 engine cycles after the SCL fall before it can read SDA reliably;
   `t_HD;DAT` minimum in standard/fast mode is 0 ns, so a conformant master that

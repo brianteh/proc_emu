@@ -11,7 +11,7 @@ VERILOG_SOURCES = $(SRC_DIR)/pe_engine.v $(SRC_DIR)/pe_sram_64x32.v \
                   $(SRC_DIR)/pe_sync.v $(CURDIR)/tb_engine.v
 COMPILE_ARGS += -DPE_SRAM_BEHAV
 
-SIM_BUILD = sim_build
+SIM_BUILD ?= sim_build
 TOPLEVEL = tb_engine
 # Discovered, not listed: a new test_*.py is collected automatically. A
 # hard-coded list silently never runs a test an agent just added. cocotb wants

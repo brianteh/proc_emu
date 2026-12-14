@@ -9,27 +9,12 @@ and the bridge is exercised without the host touching the byte path.
 """
 
 import cocotb
-from cocotb.clock import Clock
-from cocotb.triggers import FallingEdge, RisingEdge
 
-from harness_top import TopSim, load_engine, spi_xfer, start_engine
+# The chip-level bring-up (reset + the ONE clock driver) is the harness's:
+# a local copy here used to start a second `Clock(dut.clk, ...)` driver and
+# duplicate harness_top.bring_up line for line.
+from harness_top import bring_up, spi_xfer, load_engine, start_engine
 from linecode import decode_uart, uart_wave
-
-
-async def bring_up(dut):
-    clock = Clock(dut.clk, 10, unit="ns")
-    cocotb.start_soon(clock.start())
-    await FallingEdge(dut.clk)
-    dut.rst_n.value = 0
-    dut.ui_in.value = 0
-    dut.uio_in.value = 0
-    for _ in range(6):
-        await RisingEdge(dut.clk)
-    await FallingEdge(dut.clk)
-    dut.rst_n.value = 1
-    for _ in range(4):
-        await RisingEdge(dut.clk)
-    return TopSim(dut)
 
 
 def host_rx_count(status):

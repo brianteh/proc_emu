@@ -166,10 +166,18 @@ def out_map(cfg):
             (cfg["map"]["DATA"] & 0x1F))
 
 
-async def load_engine(sim, eng, stem, bp=None, ext_in=0, ext_uio=0, maps=None):
+async def load_engine(sim, eng, stem, bp=None, ext_in=0, ext_uio=0, maps=None,
+                      apply_pin_class=True):
     """Load program + config for one engine through the host SPI.
     `maps` overrides the program's pin map (e.g. to give each engine
-    distinct vpins at the chip top)."""
+    distinct vpins at the chip top).
+
+    `apply_pin_class` writes the open-drain class the program declares
+    (`.pin_class <mask>` in cfg.json) into the global PIN_CLASS register 0x0C.
+    It is a READ-MODIFY-WRITE, so two engines declaring different vpins
+    compose instead of the second clobbering the first. Pass False only when
+    a test deliberately wants the class unwritten (e.g. the 1-Wire case that
+    proves a push-pull release fights the bus)."""
     words, cfg = load_program(stem)
     if maps:
         cfg["map"] = {**cfg["map"], **maps}
@@ -193,6 +201,15 @@ async def load_engine(sim, eng, stem, bp=None, ext_in=0, ext_uio=0, maps=None):
                    ext_uio=ext_uio)
     await spi_xfer(sim, base + 0xF, out_map(cfg), ext_in=ext_in,
                    ext_uio=ext_uio)
+    # The class is a register no instruction can write, so a program can only
+    # state the requirement; applying it is the loader's job. OR-ing keeps two
+    # engines' declarations composable.
+    pin_class = cfg.get("pin_class", 0)
+    if apply_pin_class and pin_class:
+        cur = await spi_xfer(sim, 0xC, read=True, ext_in=ext_in,
+                            ext_uio=ext_uio)
+        await spi_xfer(sim, 0xC, (cur | pin_class) & 0x7FFFF, ext_in=ext_in,
+                       ext_uio=ext_uio)
     return words, cfg
 
 
