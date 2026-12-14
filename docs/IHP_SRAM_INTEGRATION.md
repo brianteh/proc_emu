@@ -78,7 +78,68 @@ Every macro is `FS`, which puts the pin edge at the **top** (95.03, 185.27,
 arrays above them are crossed because the LEF leaves 48 % of Metal4 nominally
 free. Both halves of the reference's advice are missing.
 
-## 4. What to change
+## 4. Post-mortem: why the layout of record is what it is
+
+This is worth recording because the configuration looks arbitrary and is not: it
+is four layers of sediment, and only one layer was a deliberate decision about
+routing.
+
+| setting | first appeared | why it is there |
+|---|---|---|
+| `RUN_KLAYOUT_DRC: 0`, `RUN_KLAYOUT_XOR: 0` | first commit, `3cb2729` (2026-12-12) | **ttihp template defaults**, set before any SRAM existed. Not an SRAM decision. |
+| `RUN_MAGIC_DRC: 0`, `ERROR_ON_ILLEGAL_OVERLAPS: 0` | `16c5c57` (2026-12-13) | added together with the macro and the reference's PDN recipe |
+| `EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER: true` | `16c5c57` | copied from the reference project, where the stated reason was a *latch macro carrying Metal4 signal pins above the SRAM*. No such macro exists here, so the reason never transferred. |
+| `ROUTING_OBSTRUCTIONS` | **never set in any commit** | the footprint obstruction was never tried in this repository |
+| macro placement, 15.37 µm channels | `ba3d214` (2026-12-13) | chosen over three measured alternatives — see below |
+
+### The decision, as it was taken
+
+The spread layouts were not untried. `docs/SRAM_VARIANT.md` §"Harden progress"
+records the four candidates, and `ba3d214` picked between them:
+
+| run | layout | GRT usage | DRT pass 0 |
+|---|---|---|---|
+| `sram_pnr2` | **tight stack, 15.37 µm** | **64.16 %** | **4,417** |
+| `sram_full` | stack, 0.49 µm | 55.83 % | 15,700 |
+| `sram_full2` | 2 + 1 rows | 66.52 % | 12,286 |
+| `sram_fs` | `FS`, 85 µm channels | 67.92 % | 53,288 (killed at 70 %) |
+
+The commit message states the rule that was applied: *"the spread layouts measured
+worse at global route, which is what separates routes from non-routes on this
+flow."* So the floorplan was chosen on **global-route usage percentage** and
+**pass-0 DRC count**.
+
+### Which of the two metrics misled, and how
+
+1. **Pass 0 does not rank floorplans.** On the chosen layout, pass 1 is 15,338
+   violations of which **14,530 are Metal2 and 8,227 are nowhere near a macro**
+   (`docs/DRT_CONVERGENCE.md` §13). That initial-route storm is gone by pass 4
+   and never returns. The metric used to reject the alternatives mostly measured
+   the storm.
+2. **Global-route usage is a gate, not an objective.** The reference's ≤ 67 %
+   threshold was derived on a design whose pin faces had ~100 µm in front of
+   them. On this design the tight stack scored best on that number *while*
+   failing to detail-route — 64.16 % usage and a 2.3 k floor.
+3. **The alternatives were never run to a floor.** The 85 µm run was killed at
+   70 % of its first pass; the 2+1 run was a one-iteration probe. Nobody compared
+   the trough, which is the only comparable number.
+4. **The gate of the time hid plateaus.** `tools/drt_watchdog.sh` then required
+   the count to halve by pass 10. A layout that plateaus at 2.3 k passes that
+   comfortably; the floor only becomes visible around pass 32.
+
+### The corrected rule
+
+Rank floorplans on the **trough**, by class: `tools/drt_profile.py`, Metal4
+inside a macro, same pass, after the first rip-up (pass ≥ 18). Use GRT usage as a
+*hard gate* (if it is over ~70 % the design will not route at all) rather than as
+the thing being optimised. And run every candidate far enough to show a floor —
+one pass or a kill at 70 % is not a measurement.
+
+The honest caveat: this does not prove the spread layouts would have worked.
+What proves they are worth re-running is §2 — a design on this tile with the same
+total macro area and 99.7 µm in front of every pin face reached zero.
+
+## 5. What to change
 
 | # | change | config | effect |
 |---|---|---|---|
@@ -90,7 +151,7 @@ free. Both halves of the reference's advice are missing.
 | 6 | antenna diode beside each SRAM input if the antenna report complains | dedicated step, as in the reference | the macro's Metal2 pins carry antenna numbers |
 | 7 | keep tying both supplies: `VDD!` and `VDDARRAY!` to `VPWR`, `VSS!` to `VGND` | `PDN_MACRO_CONNECTIONS` (already done) | a floating array passes DRC and LVS and is a brick |
 
-## 5. Two floorplans, ready to apply
+## 6. Two floorplans, ready to apply
 
 Both are **untested** — they are the next experiment, not a result. Both need a
 re-run from the floorplan step, and both should be judged with
@@ -152,7 +213,7 @@ short of that edge so the pins keep their escape:
 (one triple per macro, `ury = y + 74.87 − 2.6`). If a macro is placed `N`, the
 inset moves to the bottom edge instead.
 
-## 6. Power, and the two traps in this macro family
+## 7. Power, and the two traps in this macro family
 
 - **The stripe must land on a column.** Our step nudges each drawn stripe onto
   the nearest macro column, which is why the PDN works today; the reference gets
@@ -169,7 +230,7 @@ inset moves to the bottom edge instead.
   such macro, so our `EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER: true` is buying
   nothing and could be revisited once the design routes.
 
-## 7. How to judge the result
+## 8. How to judge the result
 
 - `python3 tools/drt_profile.py runs/<tag>` — the series that matters is
   **Metal4 inside a macro** at the same pass, after the first rip-up (pass ≥ 18).
@@ -180,7 +241,7 @@ inset moves to the bottom edge instead.
   move to ordinary cell-area spacing on Metal2/Metal3 — which is what a mature
   router can finish.
 
-## 8. Sources
+## 9. Sources
 
 - Reference design and its SRAM walkthrough (same tile, same PDK, zero DRC):
   <https://kdp1965.github.io/ihp-um-janestreet-prism/ihp_sram_macro.html>

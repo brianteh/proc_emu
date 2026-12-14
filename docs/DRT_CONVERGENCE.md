@@ -522,6 +522,10 @@ For future hardens:
   `drt_profile.py` possible, and the reports are flushed per pass while the log
   is block-buffered.
 
+Why the floorplan of record was chosen on the two metrics this section says
+mislead — GRT usage and pass-0 count — is recorded in
+`docs/IHP_SRAM_INTEGRATION.md` §4, along with the rule that replaces them.
+
 ```
 python3 tools/drt_profile.py runs/<tag> [--csv runs/<tag>/maps/profile.csv]
 ```
