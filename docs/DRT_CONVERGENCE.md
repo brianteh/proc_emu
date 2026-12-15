@@ -964,16 +964,19 @@ G14 was stopped at the start of iteration 2, before the iteration-3 collapse
 that sram_g12 showed (14,324 -> 1,942 at iteration 3); that was premature: a
 later run must be allowed through iteration 3 before judging a floor.
 
-### 18.4 sram_g15: halos to zero for maximum rows, full 64-pass run
+### 18.4 sram_g15 (halo 0) regressed GRT; sram_g16 (halo 10) is the full run
 
-`FP_MACRO_VERTICAL_HALO: 0`, `FP_MACRO_HORIZONTAL_HALO: 0`; same 2 + 1
-coordinates, GRT 0.0/100, obstructions null, track clearance 0, stripes
-every-other true, DRT 64, antenna repair iters 0 (exploratory). Halos are only
-the `cut_rows`/`tapcell` frame: cut_rows now leaves 249 rows / 573,585 sites,
-free row area **1,040,713 µm²** (+51 kµm² over g14), min feasible density
-**0.57**, GPL placed area 701,512 (67.4 % occupancy — actually below g12's
-69.8 %), inflation +14.07 %. The pin faces still open into 205/332/612 µm of
-cell area; there is simply no 10-43 µm row cut around the macros.
+`FP_MACRO_VERTICAL_HALO: 0`, `FP_MACRO_HORIZONTAL_HALO: 0` in sram_g15 did
+recover rows: cut_rows 249 rows / 573,585 sites, free **1,040,713 µm²**, min
+density 0.57, GPL placed 701,512 (67.4 % occupancy), inflation +14.07 %.
+But GRT regressed: **overflow 2,695** (g14: 4), 228 nets with guide boxes
+crossing macro footprints (g14: 0), because cells press against the macro
+faces and the narrow gaps and GRT overflows through the arrays again. So
+halo 10 is the floorplan of record: sram_g16 restores halo 10/10 (the g14
+config) and is left to run all 64 DRT passes without stopping.
+
+sram_g16 GRT: usage 47.53 %, congestion 4 (0/1/3), blockages 7,080, M4 7.07 %,
+same numbers as g14.
 
 Operational note: sram_g12's main 64-pass run (floor 842) was followed by the
 post-DRT antenna loop: check_antennas 55+58 -> 64 diodes -> drt-run-1
