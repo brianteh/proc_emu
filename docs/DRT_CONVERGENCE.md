@@ -1118,11 +1118,21 @@ reached 70 % at **36,898 violations** (better than g16/g18's >45k at the same
 stage) and was stopped (`EXIT=137`) before completing the initial route.
 No floor.
 
-`sram_g23` (launched 12:42) keeps AREA 3 + audit RTL + halo 10/10 + GRT 0.0
-and substitutes `Project.DetailedRouting` with extra TritonRoute options
+`sram_g23` (launched 12:42) kept AREA 3 + audit RTL + halo 10/10 + GRT 0.0
+and substituted `Project.DetailedRouting` with extra TritonRoute options
 (`-min_access_points 1`, `-via_in_pin_bottom_layer Metal1`,
-`-via_in_pin_top_layer Metal2`, `-clean_patches`) to attack the Metal2
-cell-pin access short storm. Its result is pending.
+`-via_in_pin_top_layer Metal2`, `-clean_patches`). It aborted during pin
+access (`EXIT=2`):
+
+```text
+[DRT-0073] No access point for _41313_/A (sg13cmos5l_nand4_1)
+[DRT-0073] No access point for _39529_/A (sg13cmos5l_nand4_1)
+```
+
+The Metal1 bottom-layer via option is incompatible with the stdcell pin
+access; no route/floor was produced. This is another DRT-option experiment,
+not an RTL/floorplan verdict. The next sram attempt is pending a compatible
+pin-access option set.
 
 So the next tile-fit lever is not just RTL logic area (already cut 22.5 kµm² in
 Yosys) but the **post-synthesis buffering/hold repair** (~28 % of stdcell area)

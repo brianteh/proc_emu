@@ -203,8 +203,9 @@ move with ABC mapping and are not used for the logic delta.)
   worst +9.53 ns slow, 0 setup violations; post-CTS standard-cell area
   **560,579 µm²** vs g18 583,765 (−23,186), hold WNS −0.122 ns vs −0.296.
   DRT stopped in 0th iteration at 70 % (36,898 violations); no floor.
-  `sram_g23` adds TritonRoute pin-access/patch options on the same layout and
-  is running.
+  `sram_g23` added TritonRoute pin-access/via options but aborted at pin
+  access with `DRT-0073` (no access point for two `sg13cmos5l_nand4_1`
+  pins under the Metal1 via-in-pin option); no route/floor.
 
 So the store costs ≈ **180,291 µm²** as flops against **52,621 µm²** for the
 `RM_IHPSG13_2P_64x32_c2` macro — a 3.4× ratio that matches the branch's

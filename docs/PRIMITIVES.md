@@ -63,10 +63,12 @@ Three tests, in order. A primitive that fails the first is a liability:
    then stopped at iteration 1; `sram_g22` uses **SYNTH_STRATEGY AREA 3**
    (synthesis 481,351.6 µm², −23,460 µm² vs DELAY-4, timing clean; post-CTS
    stdcell 560,579 µm², hold WNS −0.122 ns) and reached DRT 0th iteration 70 %
-   at 36,898 violations before stopping; `sram_g23` adds DRT pin-access
-   options and is running. The density lesson is recorded in the 2026-12-15
-   area/speed audit below: keep the design local/compact and do not add wide
-   global structures or waste area.
+   at 36,898 violations before stopping; `sram_g23` added DRT pin-access
+   options and aborted at pin access (`DRT-0073` no access point for two
+   nand4 pins with the Metal1 via-in-pin option) — another flow-option
+   experiment, not an RTL verdict. The density lesson is recorded in the
+   2026-12-15 area/speed audit below: keep the design local/compact and do not
+   add wide global structures or waste area.
 
 ## 2. What already generalises (and the evidence)
 
