@@ -8,14 +8,15 @@ Applied by Project.Synthesis after Yosys writes tt_um_protoemu.nl.v.
    One long output-port net driver is also upsized (nor3_1 -> nor3_2).
 
 2. Buffer the long nets that still violate max slew after (1): the
-   point-to-point logic nets with weak drivers and all macro address and
-   control inputs (A/B ADDR, A/B MEN/REN/WEN), using sg13cmos5l_buf_4/8 as
-   the new driver.
+   point-to-point logic nets with weak drivers and all macro address,
+   control and data inputs (A/B ADDR, A/B MEN/REN/WEN, A/B DIN), using
+   sg13cmos5l_buf_4/8 as the new driver.  The macro-side input buffers are
+   placed next to their macro pins by Project.RepairDesign.
 
-3. Two-stage buffer every SRAM macro A_DOUT/B_DOUT bit net (3 macros x 64
-   bits).  The macro output pin has a 64 fF max_cap limit and the routed
-   nets reach 70-104 fF; two buf_4 stages keep the macro-side wire <= half
-   the original length.
+3. Three-stage buffer every SRAM macro A_DOUT/B_DOUT bit net (3 macros x
+   64 bits).  The macro output pin has a 64 fF max_cap limit and the routed
+   nets reach 70-104 fF; three buf_4 stages plus macro-pin-adjacent placement
+   of the first stage keep the macro-side wire well under the limit.
 """
 import re
 import sys
@@ -35,10 +36,28 @@ LOGIC_BUFFER_NETS = [
     "_34730_",
     "_07550_",
     "_03673_",
+    # residual weak nor4_1 point-to-point nets observed on sram_g33
+    "_11610_",
+    "_34560_",
 ]
 
-OUTPUT_UPSIZE = {
-    "_43562_": ("sg13cmos5l_nor3_1", "sg13cmos5l_nor3_2"),
+# weak -> strong library drive pairs (all cells that exist in the stdcell LEF)
+UPSIZE_PAIRS = {
+    "sg13cmos5l_a21o_1": "sg13cmos5l_a21o_2",
+    "sg13cmos5l_a21oi_1": "sg13cmos5l_a21oi_2",
+    "sg13cmos5l_and2_1": "sg13cmos5l_and2_2",
+    "sg13cmos5l_and3_1": "sg13cmos5l_and3_2",
+    "sg13cmos5l_and4_1": "sg13cmos5l_and4_2",
+    "sg13cmos5l_mux2_1": "sg13cmos5l_mux2_2",
+    "sg13cmos5l_nand2_1": "sg13cmos5l_nand2_2",
+    "sg13cmos5l_nand2b_1": "sg13cmos5l_nand2b_2",
+    "sg13cmos5l_nor2_1": "sg13cmos5l_nor2_2",
+    "sg13cmos5l_nor2b_1": "sg13cmos5l_nor2b_2",
+    "sg13cmos5l_nor3_1": "sg13cmos5l_nor3_2",
+    "sg13cmos5l_nor4_1": "sg13cmos5l_nor4_2",
+    "sg13cmos5l_or2_1": "sg13cmos5l_or2_2",
+    "sg13cmos5l_or3_1": "sg13cmos5l_or3_2",
+    "sg13cmos5l_or4_1": "sg13cmos5l_or4_2",
 }
 
 # fixed library pins that are outputs (everything else is a load)
@@ -66,6 +85,7 @@ def _collect_macro_nets(text):
     out_nets = []
     addr_nets = []
     ctrl_nets = []
+    din_nets = []
     for m in re.finditer(
         r"RM_IHPSG13_2P_64x32_c2\s+(\\\S+)\s*\((.*?)\n[ \t]*\);",
         text,
@@ -77,6 +97,13 @@ def _collect_macro_nets(text):
             expr = pins.get(port, "")
             for tok in re.findall(r"\\\S+", expr):
                 out_nets.append(tok)
+        for port in ("A_DIN", "B_DIN"):
+            expr = pins.get(port, "")
+            # drop Verilog constants before tokenizing
+            expr = re.sub(r"\d+'[bh][0-9a-fA-FxXzZ_]+", "", expr)
+            for tok in re.findall(r"\\\S+|[A-Za-z_][A-Za-z0-9_]*", expr):
+                if tok not in ("A_DIN", "B_DIN"):
+                    din_nets.append(tok)
         for port in ("A_ADDR", "B_ADDR"):
             expr = pins.get(port, "")
             for tok in re.findall(r"\\\S+", expr):
@@ -96,7 +123,22 @@ def _collect_macro_nets(text):
                 seen.add(x)
                 res.append(x)
         return res
-    return uniq(out_nets), uniq(addr_nets), uniq(ctrl_nets)
+    return uniq(out_nets), uniq(addr_nets), uniq(ctrl_nets), uniq(din_nets)
+
+
+def _top_output_nets(text):
+    nets = set()
+    for m in re.finditer(
+        r"(?m)^\s*output\s+(?:\[\s*(\d+)\s*:\s*(\d+)\s*\]\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*;",
+        text,
+    ):
+        msb, lsb, name = m.groups()
+        if msb is not None:
+            for i in range(int(lsb), int(msb) + 1):
+                nets.add(f"{name}[{i}]")
+        else:
+            nets.add(name)
+    return nets
 
 
 def transform_netlist(path):
@@ -105,19 +147,42 @@ def transform_netlist(path):
     # 1. global drive-strength upsizing
     text = re.sub(r"\bsg13cmos5l_buf_1\b", BUF_SMALL, text)
     text = re.sub(r"\bsg13cmos5l_inv_1\b", "sg13cmos5l_inv_2", text)
-    for inst, (old, new) in OUTPUT_UPSIZE.items():
-        pat = re.compile(r"(?m)^([ \t]*)" + re.escape(old) + r"([ \t]+" + re.escape(inst) + r"[ \t]*\()")
+
+    # upsize weak logic gates that directly drive top-level output ports
+    out_nets = _top_output_nets(text)
+    out_drivers = []  # (master, inst, new_master)
+    if out_nets:
+        for cm in CELL_RE.finditer(text):
+            master = cm.group(2)
+            new_master = UPSIZE_PAIRS.get(master)
+            if not new_master:
+                continue
+            body = cm.group(6)
+            for pm in PIN_RE.finditer(body):
+                pn, expr = pm.group(1), pm.group(2).strip()
+                if pn in OUTPUT_PINS and expr in out_nets:
+                    out_drivers.append((master, cm.group(4), new_master))
+                    break
+    for old, inst, new in out_drivers:
+        pat = re.compile(
+            r"(?m)^([ \t]*)" + re.escape(old) + r"([ \t]+" + re.escape(inst) + r"[ \t]*\()"
+        )
         text, n = pat.subn(r"\1" + new + r"\2", text)
         if n != 1:
             raise RuntimeError(f"output upsize: expected 1 {inst}, got {n}")
 
-    macro_dout, macro_addr, macro_ctrl = _collect_macro_nets(text)
+    macro_dout, macro_addr, macro_ctrl, macro_din = _collect_macro_nets(text)
     single_buffers = []  # (net, celltype)
     for n in LOGIC_BUFFER_NETS:
-        single_buffers.append((n, BUF_MED))
+        # only buffer nets that actually exist in this synthesized netlist
+        # (driver + at least one load); net names shift when RTL changes.
+        if len(_token_re(n).findall(text)) >= 2:
+            single_buffers.append((n, BUF_MED))
     for n in macro_ctrl:
         single_buffers.append((n, BUF_BIG))
     for n in macro_addr:
+        single_buffers.append((n, BUF_MED))
+    for n in macro_din:
         single_buffers.append((n, BUF_MED))
 
     # net -> map of load net replacement; macro_dout gets 2 stages
@@ -213,6 +278,7 @@ def transform_netlist(path):
         "dout": len(macro_dout),
         "addr": len(macro_addr),
         "ctrl": len(macro_ctrl),
+        "din": len(macro_din),
         "single": len(single_buffers),
         "buffers": len(new_cells),
         "new_wires": len(new_wires),
