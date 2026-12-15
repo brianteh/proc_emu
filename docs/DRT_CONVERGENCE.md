@@ -1073,6 +1073,24 @@ no such variable
 bug (`RT_MIN_LAYER` is not exported in LibreLane's environment), not an RTL
 or floorplan verdict; the next sram run is pending the CUGR script fix.
 
+### 18.8 sram_g20 (CUGR guides into DRT): DRT rejects the guide file
+
+`040e5cc` fixed the g19 CUGR step wrapper, and `sram_g20` reached GRT with
+CUGR: 46,067 nets, standard-cell area 583,765 µm² (same g18 layout/RTL,
+utilization 61.38 %), GRT congestion warning present. DRT then aborted during
+initialization with hundreds of:
+
+```text
+[DRT-0218] Guide is not connected to design for net _23166_
+[DRT-0218] Guide is not connected to design for net _23240_
+...
+[ERROR] LibreLane will now quit.   EXIT=2
+```
+
+No DRT route or floor was produced. This is a CUGR guide-format/interface
+problem between the local CUGR step and TritonRoute, not an RTL or floorplan
+result; the next sram run is pending that fix.
+
 So the next tile-fit lever is not just RTL logic area (already cut 22.5 kµm² in
 Yosys) but the **post-synthesis buffering/hold repair** (28 % of stdcell area)
 and floorplan; a new hardening run is needed after that is addressed.

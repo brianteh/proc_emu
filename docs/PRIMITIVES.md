@@ -56,7 +56,9 @@ Three tests, in order. A primitive that fails the first is a liability:
    buffering, hold WNS −0.296 ns), so buffering/hold repair plus floorplan is
    the next tile-fit lever. `sram_g19` tried the CUGR global router but failed
    before routing on a missing `RT_MIN_LAYER` environment variable in
-   `grt_cugr.tcl` (flow bug, not an RTL verdict). The density lesson is
+   `grt_cugr.tcl`; `sram_g20` (after the wrapper fix) reached CUGR GRT but DRT
+   rejected the guides with `[DRT-0218] Guide is not connected to design`
+   (`EXIT=2`) — flow-script issues, not RTL verdicts. The density lesson is
    recorded in the 2026-12-15 area/speed audit below: keep the design
    local/compact and do not add wide global structures or waste area.
 
