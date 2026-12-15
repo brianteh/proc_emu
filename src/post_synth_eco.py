@@ -64,6 +64,40 @@ UPSIZE_PAIRS = {
 OUTPUT_PINS = {"X", "Y", "Q", "Q_N", "L_HI", "L_LO"}
 MACRO_OUTPUT_PORTS = {"A_DOUT", "B_DOUT"}
 
+# Hold-critical flop D endpoints from the sram_g34 routed slow/fast SPEF STA
+# (fast hold slack < 0.05 ns).  Each gets two sg13cmos5l_dlygate4sd3_1 delay
+# cells inserted only on its D pin net: ~0.2-0.35 ns extra fast/typ hold
+# margin at negligible area cost, without global repair_timing over-fixing or
+# touching the large setup margin.
+HOLD_DELAY_ENDPOINTS = [
+    "_78830_",
+    "_78386_",
+    "_78382_",
+    "_78343_",
+    "_78541_",
+    "_78389_",
+    "_78208_",
+    "_78384_",
+    "_78581_",
+    "_78556_",
+    "_78129_",
+    "_76257_",
+    "_78752_",
+    "_78750_",
+    "_76247_",
+    "_76253_",
+    "_78321_",
+    "_78545_",
+    "_78485_",
+    "_78324_",
+    "_77589_",
+    "_78719_",
+    "_78573_",
+    "_78034_",
+]
+HOLD_DELAY_CELL = "sg13cmos5l_dlygate4sd3_1"
+HOLD_DELAY_CHAIN = 2
+
 CELL_RE = re.compile(
     r"(?m)^([ \t]*)(sg13cmos5l_\w+|RM_IHPSG13_2P_64x32_c2)([ \t]+)(\\\S+|\S+)([ \t]*\()(.*?)(\n[ \t]*\);)",
     re.S,
@@ -260,6 +294,41 @@ def transform_netlist(path):
     for s, e, nb in sorted(edits, reverse=True):
         text = text[:s] + nb + text[e:]
 
+    # 4. targeted hold delay cells on the hold-critical flop D endpoints
+    hold_added = 0
+    for idx, ep in enumerate(HOLD_DELAY_ENDPOINTS):
+        matches = [cm for cm in CELL_RE.finditer(text) if cm.group(4).strip("\\") == ep]
+        if len(matches) != 1:
+            raise RuntimeError(f"hold delay: expected 1 cell {ep}, got {len(matches)}")
+        cm = matches[0]
+        body = cm.group(6)
+        body_off = cm.start(6)
+        new_body = None
+        for pm in PIN_RE.finditer(body):
+            if pm.group(1) != "D":
+                continue
+            orig = pm.group(2).strip()
+            n1 = f"eco_hold_net_{idx}_1"
+            n2 = f"eco_hold_net_{idx}_2"
+            new_wires.extend([n1, n2])
+            for stage in range(HOLD_DELAY_CHAIN):
+                bname = f"eco_hold_dly_{idx}_{stage + 1}"
+                src = orig if stage == 0 else f"eco_hold_net_{idx}_{stage}"
+                dst = f"eco_hold_net_{idx}_{stage + 1}"
+                new_cells.append(
+                    f"  {HOLD_DELAY_CELL} {bname} (\n"
+                    f"    .A({_fmt(src)}),\n"
+                    f"    .X({dst})\n"
+                    f"  );"
+                )
+            es, ee = pm.span(2)
+            new_body = body[:es] + n2 + body[ee:]
+            break
+        if new_body is None:
+            raise RuntimeError(f"hold delay: no D pin on {ep}")
+        text = text[:body_off] + new_body + text[body_off + len(body) :]
+        hold_added += 1
+
     # add wire declarations just before first cell instance
     first = CELL_RE.search(text)
     if not first:
@@ -280,7 +349,9 @@ def transform_netlist(path):
         "ctrl": len(macro_ctrl),
         "din": len(macro_din),
         "single": len(single_buffers),
-        "buffers": len(new_cells),
+        "hold_delay_cells": hold_added * HOLD_DELAY_CHAIN,
+        "buffers": len(new_cells) - hold_added * HOLD_DELAY_CHAIN,
+        "new_cells": len(new_cells),
         "new_wires": len(new_wires),
     }
 

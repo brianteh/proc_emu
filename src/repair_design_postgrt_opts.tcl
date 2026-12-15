@@ -261,9 +261,14 @@ proc project_buffer_high_slew_nets {} {
         # place the new buffer directly beside the driver pin (same/nearest row)
         $bi setLocation [expr {int(round($dx))}] [expr {int(round($row_y))}]
         # If this is a top-output net, move the output BTerm(s) to the new
-        # buffer output net so the buffer drives the port wire too.
+        # buffer output net so the buffer drives the port wire too.  Rename
+        # the old driver-side net away from the port name and give the port
+        # name to the new buffer output net; otherwise the Verilog writer
+        # emits `assign uio_out[3] = proj_pg_net_...`, shorting both sides
+        # in the LVS source netlist (seen on sram_g34).
         if {[llength $pnames] > 0} {
             set newdbnet ""
+            set olddbnet ""
             foreach it [$bi getITerms] {
                 set mterm [$it getMTerm]
                 set tn [$mterm getName]
@@ -276,13 +281,27 @@ proc project_buffer_high_slew_nets {} {
                 foreach pname $pnames {
                     set bt [$block findBTerm $pname]
                     if {$bt eq "NULL" || $bt eq ""} { continue }
+                    if {$olddbnet eq ""} {
+                        set olddbnet [$bt getNet]
+                    }
                     if {[catch {$bt disconnect} ed]} {
                         puts "\[postgrt\] WARN disconnect $pname failed: $ed"
                     }
                     if {[catch {$bt connect $newdbnet} ec]} {
                         puts "\[postgrt\] WARN connect $pname failed: $ec"
                     } else {
-                        puts "\[postgrt\] moved port $pname to $nname"
+                        puts "\[postgrt\] moved port $pname to [$newdbnet getName]"
+                    }
+                }
+                if {$olddbnet ne "" && $olddbnet ne "NULL" && $olddbnet ne $newdbnet} {
+                    set oldname [$olddbnet getName]
+                    if {[catch {$olddbnet rename "${oldname}__pg_drv"} er1]} {
+                        puts "\[postgrt\] WARN rename old net $oldname failed: $er1"
+                    }
+                    if {[catch {$newdbnet rename $oldname} er2]} {
+                        puts "\[postgrt\] WARN rename new net to $oldname failed: $er2"
+                    } else {
+                        puts "\[postgrt\] renamed driver-side net to ${oldname}__pg_drv and port net to $oldname"
                     }
                 }
             }

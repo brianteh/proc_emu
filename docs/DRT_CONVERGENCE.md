@@ -1518,5 +1518,135 @@ intended to go through the full Classic flow: main DRT convergence,
 post-DRT antenna repair iterations, fill/RCX/post-route STA, GDS streamout,
 KLayout XOR/DRC, LVS, setup/hold/slew/cap checkers.
 
+`sram_g33` main DRT reached **0** violations at pass 19:
+54,228 -> 25,175 -> 22,465 -> 12,400 -> 8,912 -> 6,898 -> 5,456 ->
+4,496 -> 3,800 -> 3,079 -> 787 -> 322 -> 195 -> 162 -> 101 -> 34 -> 19 ->
+19 -> 6 -> 3 -> 2 -> 2 -> 0.  Post-DRT antenna repair then ran:
+104 -> 161 diodes, 24 -> 24, 6 -> 6, 2 -> 2, then recovery inserted 3
+diodes in iteration 5 but the VM crashed during that DRT; step 41 was
+salvaged from `drt-run-4` ODB (DRT 0, 2 residual antenna nets) plus
+`state_out.json`, and the resumed flow completed.
+
+Final sram_g33 signoff results:
+
+| check | result |
+|---|---|
+| TritonRoute DRC (`Checker.TrDRC`) | clear (0 violations) |
+| KLayout XOR Magic/KLayout GDS | clear (0 differences) |
+| KLayout DRC IHP-SG13CMOS5L full runset | clear (0 errors, 715.5 s) |
+| Netgen LVS (`Checker.LVS`) | pass (45,053 devices, 45,011 nets; 1 disconnected pin is a filler) |
+| Setup slow/typ/fast | +3.6034 / +7.1612 / +9.3257 ns, 0 violations |
+| Hold slow/typ/fast | WNS +0.1681 / +0.1125 / +0.0437 ns, 0 violations |
+| Max cap violations slow/typ/fast | 24 / 25 / 26 pins |
+| Max slew violations slow/typ/fast | 52 / 6 / 5 pins |
+| CheckAntennas | **fail**: 2 net / 2 pin violations |
+
+The 2 antenna violations are cumulative-area-ratio (CAR) rules on Metal3/
+Metal4 on high-fanout nets `_13369_` (pin `_63047_/A2`, CAR 230.63/438.84
+vs 200) and `_15843_` (pin `_46883_/A`, CAR 222.72 vs 200); `_15843_`
+already has one diode `ANTENNA_87`. OpenROAD `repair_antennas` inserts one
+diode per violating gate/net per pass and the loop was stopped at iteration
+4 by the VM crash; DRT_ANTENNA_REPAIR_ITERS was 3.  The slow-corner max
+slew residuals (on the ECO netlist) were 6 macro B_DIN pins (macro input
+limit 0.5952 ns), 4 `fanout*` buf_1 buffers inserted post-GPL (max cap
+drivers of 13 nets), and 2 nor4_1-driven logic nets (`_11610_`, `_34560_`,
+slew 3.016 / 2.979 vs 2.5074); the slow max cap residuals were 13 buf_1
+drivers and 11 macro A_DOUT/B_DOUT pins (64 fF limit).
+
+### 18.23 sram_g34: fixed macro-pin placement, DIN buffers, post-GRT low-slew buffers
+
+`sram_g34` (config `b1f2a0d`) fixes every residual category:
+
+- `src/post_synth_eco.py` now also buffers all 192 macro A_DIN/B_DIN nets
+  (sg13cmos5l_buf_4) and upsizes the top-output port drivers generically
+  from the output port list.  ECO delta: 192x3 DOUT + 192 DIN + 36 ADDR +
+  12 CTRL + 12 logic = 828 new buffers; synthesis stdcell area about
+  517,612 um2.
+- `Project.RepairDesign` (`src/repair_design_opts.tcl`) puts every buffer
+  directly adjacent to a macro A_DIN/B_DIN/A_DOUT/B_DOUT/A_ADDR/B_ADDR/
+  MEN/REN/WEN pin into the first legal row outside the macro pin face
+  (before and after forecast repair_design), and swaps all remaining
+  post-GPL `buf_1`/`inv_1` to `buf_2`/`inv_2`.  The g33 macro DOUT first
+  stages had sat up to ~370 um sideways from the pin; probe runs now put
+  423-438 macro-side buffers on the pin-face rows.
+- New `Project.PostGRTRepair` (`librelane_plugin_postgrtopts.py` +
+  `src/repair_design_postgrt_opts.tcl`, `RUN_POST_GRT_DESIGN_REPAIR=true`,
+  `GRT_DESIGN_REPAIR_MAX_SLEW_PCT/CAP_PCT` 60): after GRT it scans the slow
+  scene for nets above 40 % of their max-slew limit or with GRT max-cap
+  violations and inserts one `sg13cmos5l_buf_4` directly beside the driver
+  pin, moving output BTerms to the new buffer output net for port nets.
+  This targets weak complex gates with no `_2` variant (a22oi_1, o21ai_1,
+  a221oi_1, nand3/4_1, ...) that drive 700-1400 um wires; GRT estimates
+  underestimate routed slew by up to ~2.4x, and g33 routed residual nets
+  had GRT slews 1.21-1.83 ns (all above the 1.003 ns threshold).
+- `DRT_ANTENNA_REPAIR_ITERS` 3 -> 10 to let the CAR diode loop converge.
+
+Probe `sram_g34_probe` to GlobalRouting: GRT congestion 0/0/0, total usage
+41.95 % (M2 51.0 %, M3 60.5 %, M4 8.4 %, TopMetal1 27.2 %), wirelength
+3,076,257 um; post-GRT repair inserted 36 low-slew buffers and moved
+`uio_out[3]` BTerm to its new buffer net; final GRT 0/0/0, usage 41.96 %,
+placed cell area 702,090 um2.
+
+`sram_g34` launched 18:55 UTC on the current committed RTL (includes the
+concurrent session's SPI/bridge UART verification and RTL audit changes).
+Main DRT initial route **53,381** violations and reached **0** after 17
+optimization passes: 53,381 -> 23,914 -> 21,694 -> 9,148 -> 4,945 -> 3,323
+-> 2,190 -> 1,793 -> 1,665 -> 1,410 -> 557 -> 232 -> 209 -> 209 -> 156 ->
+101 -> 101 -> 92 -> 0.  The post-DRT antenna loop converged in 4 iterations
+(103 nets / 134 diodes -> 20/32 -> 4/4 -> 1/1) and final `CheckAntennas`
+reported 0 net / 0 pin violations (270 antenna cells; 171 antenna diodes in
+the metrics).  `Checker.TrDRC` was clear, KLayout XOR 0, KLayout DRC 0,
+setup WNS +3.6494 / +7.2832 / +9.4368 ns (slow/typ/fast), max slew 0 in all
+corners and max cap 0 in all corners.
+
+Two issues remained in g34:
+
+1. **Netgen LVS failed with 1 unmatched net (`uio_out[3]`).**  In g34 the
+   post-GRT repair moved the output BTerm of `uio_out[3]` from the driver
+   `_57532_/Y` net to the new low-slew buffer output net `proj_pg_net_20`
+   (leaving the old driver net still named `uio_out[3]`).  The Verilog
+   writer therefore emitted `assign uio_out[3] = proj_pg_net_20;` in
+   `50-openroad-fillinsertion/tt_um_protoemu.pnl.v`.  Netgen circuit 2
+   (source) thus saw a short between the nor4 driver and the buffer output,
+   while circuit 1 (Magic layout) correctly had two separate nets; device
+   counts matched and only that net differed (`Netlists do not match`).
+2. **Hold timing had 14 violations:** fast corner 13 endpoints, WNS
+   -0.148913 ns, TNS -0.5788 ns; typ 1 endpoint, WNS -0.058051 ns; slow
+   clean (+0.0463 ns).  A global `repair_timing -hold` probe on the g34
+   post-GRT ODB inserted 4 buffers at 0.0 margin, 8 at 0.02 ns, 26 at 0.05
+   ns, 107 at 0.08 ns and 567 at 0.10 ns; because the endpoints cluster at
+   near-zero slack, a global margin would have over-fixed hundreds of paths.
+   Instead the 24 flop endpoints with g34 fast/typ hold slack < 0.05 ns were
+   collected for targeted synthesis-ECO delay insertion.
+
+### 18.24 sram_g35: LVS port-net rename and targeted hold delay cells
+
+`sram_g35` keeps every g34 routing/antenna/ECO setting and adds two fixes:
+
+- **`src/repair_design_postgrt_opts.tcl`:** when buffering a top-output port
+  net, record the old driver-side `dbNet`, disconnect the BTerm and connect
+  it to the new buffer output net, then rename the old net to
+  `<port>__pg_drv` and the new buffer output net to `<port>`.  This avoids
+  the writer's `assign` short.  `test_rename2.tcl` and the clean probe
+  `sram_g35_probe` confirm no `assign` statements: `_57532_/Y` drives
+  `\uio_out[3]__pg_drv ` and `proj_pg_buf_294422/X` drives `uio_out[3]`.
+- **`src/post_synth_eco.py`:** for each of the 24 hold-critical flop D
+  endpoints, insert `HOLD_DELAY_CHAIN = 2` series cells of
+  `sg13cmos5l_dlygate4sd3_1` between the original D net and the flop D pin
+  (`eco_hold_net_<i>_{1,2}`, `eco_hold_dly_<i>_{1,2}`).  This adds 48 tiny
+  delay cells (LEF size 4.32 x 3.78 um) at synthesis; the LEF pins are
+  A/X, the netlist links cleanly, and the large setup margin is unchanged.
+
+Clean probe `sram_g35_probe` (from scratch to `Project.PostGRTRepair`):
+48 hold delay cells present, `Project.RepairDesign` placed 438 macro-side
+buffers, post-GRT repair found 44 candidate nets above 40 % slew or max-cap
+and inserted 44 low-slew buffers (including moving/renaming `uio_out[3]`
+cleanly); final GRT congestion 0/0/0, total demand 334,188 of 783,531
+resource (42.65 %; Metal2 50.84 %, Metal3 62.22 %, Metal4 8.57 %,
+TopMetal1 28.91 %), wirelength 3,127,708 um, 45,283 placed cells.
+
+The full `sram_g35` run (launched after the probe) is recorded below once
+complete.
+
 
 
