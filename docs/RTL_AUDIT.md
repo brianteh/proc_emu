@@ -180,9 +180,12 @@ move with ABC mapping and are not used for the logic delta.)
   pass 2 74,645, then stopped at the start of iteration 3 (`EXIT=137`); not a
   floor.
 - `sram_g17` (audit RTL, halo 5/10) still overflowed GRT (1,149 / 106
-  macro-crossing nets) and DRT stopped at pin access. The audit's synthesis
-  probe saving (−23 kµm² across engines) is partly reabsorbed by LibreLane's
-  ABC/opt stages: g17 reports 584,626.9 µm² movable instances (g14: 588,392).
+  macro-crossing nets) and DRT stopped at pin access.
+- **Full-top synthesis evidence:** LibreLane Yosys state for g14/g16 is
+  **527,344.25 µm² / 36,619 gates**; the g17 tree is **504,811.82 µm² /
+  34,318 gates** = **−22,532.4 µm² (−4.27 %), −2,301 gates (−6.3 %)**.
+  The synthesis saving is real; placement re-optimisation makes the movable
+  placement-area delta look smaller (584,626.9 vs 588,392 µm²).
 - `sram_g18` (audit RTL, halo 10/10) is the pending full tile-fit verdict.
 
 So the store costs ≈ **180,291 µm²** as flops against **52,621 µm²** for the

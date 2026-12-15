@@ -48,9 +48,12 @@ Three tests, in order. A primitive that fails the first is a liability:
    violations; it is not a floor and it predates the 2026-12-15 audit.
    `sram_g17` then ran the audit RTL with halo 5/10, but GRT still had overflow
    (1,149 / 106 macro-crossing nets) and DRT was stopped during pin access;
-   the halo 10/10 run g18 is the pending tile-fit verdict. The density lesson
-   is recorded in the 2026-12-15 area/speed audit below: keep the design
-   local/compact and do not add wide global structures or waste area.
+   the audit did land in the real synthesis: full-top Yosys g14/g16
+   527,344.25 µm² / 36,619 gates → g17 **504,811.82 µm² / 34,318 gates**
+   (−22,532.4 µm², −4.27 %). The halo 10/10 run g18 is the pending tile-fit
+   verdict. The density lesson is recorded in the 2026-12-15 area/speed audit
+   below: keep the design local/compact and do not add wide global structures
+   or waste area.
 
 ## 2. What already generalises (and the evidence)
 

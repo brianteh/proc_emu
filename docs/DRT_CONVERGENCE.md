@@ -1031,15 +1031,18 @@ clear strip, horizontal 10, GRT 0.0/100, clearance 0, antenna repair 0) did
 - DRT began but was stopped during pin access (`EXIT=137`) before an
   optimization iteration / floor report. No `final/` signoff.
 - The flow's placement report shows **584,626.9 µm² movable instances** and
-  **157,862.7 µm² fixed instances** (three SRAM macros). The LibreLane
-  ABC/opt stages partially reabsorb the synthesis-probe savings, so the
-  core-probe −23 kµm² does not translate one-for-one into placed area.
+  **157,862.7 µm² fixed instances** (three SRAM macros). The authoritative
+  area comparison is the LibreLane Yosys state:
+  **g14/g16 527,344.25 µm² (36,619 gates) → g17 504,811.82 µm² (34,318
+  gates)** = **−22,532.4 µm² (−4.27 %), −2,301 gates (−6.3 %)**. The audit's
+  core-probe saving therefore lands in the real synthesis; the smaller
+  movable-placement delta is ABC/placement re-optimisation, not the logic
+  saving.
 
 The next run (`sram_g18`) restores **halo 10/10** with the audited RTL
 (the `src/config.json` working note records the expected occupancy fall to
-~63 % once the audit's original-area reduction is applied) and is the run to
-judge the tile fit. At the time of writing (10:09) g18 had not yet been
-launched.
+~63 % with the 504.8 kµm² synthesized area) and is the run to judge the tile
+fit. At the time of writing (10:09) g18 had not yet been launched.
 
 
 
