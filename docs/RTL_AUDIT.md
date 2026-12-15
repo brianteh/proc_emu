@@ -200,9 +200,11 @@ move with ABC mapping and are not used for the logic delta.)
   violations and was stopped at iteration 1 10 %.
 - `sram_g22` uses **SYNTH_STRATEGY AREA 3** (ORFS area script): synthesis area
   **481,351.6 µm²** vs DELAY-4 504,811.8 µm² (−23,460, −4.7 %), pre-PnR setup
-  worst +9.53 ns slow, 0 setup violations and the same hold picture. It is
-  running with halo 10/10 and GRT 0.0. The next tile-fit lever is
-  buffering/hold repair plus floorplan, then a fresh hardening run.
+  worst +9.53 ns slow, 0 setup violations; post-CTS standard-cell area
+  **560,579 µm²** vs g18 583,765 (−23,186), hold WNS −0.122 ns vs −0.296.
+  DRT stopped in 0th iteration at 70 % (36,898 violations); no floor.
+  `sram_g23` adds TritonRoute pin-access/patch options on the same layout and
+  is running.
 
 So the store costs ≈ **180,291 µm²** as flops against **52,621 µm²** for the
 `RM_IHPSG13_2P_64x32_c2` macro — a 3.4× ratio that matches the branch's

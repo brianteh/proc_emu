@@ -1107,9 +1107,27 @@ violations, same max-cap/slew and same hold picture); AREA 0/1 failed timing
 (−26 ns) because they lack the upsize/dnsize pass. g22 launched at 12:14 and
 is running the 64-pass verdict.
 
+### 18.10 sram_g22 (AREA 3) result and sram_g23 (DRT options)
+
+`sram_g22` confirmed the AREA-3 synthesis saving in the post-CTS database:
+standard-cell area **560,579 µm²** (vs g18 583,765, **−23,186 µm²**),
+47,470 stdcells, utilization 53.37 %; hold WNS improved to **−0.122 ns**
+(g18 −0.296); timing-repair buffers 4,517 (65,511 µm²), clock buffers 515
+(13,626 µm²). GRT final usage 1,222,128 with `GRT-0115`; DRT 0th iteration
+reached 70 % at **36,898 violations** (better than g16/g18's >45k at the same
+stage) and was stopped (`EXIT=137`) before completing the initial route.
+No floor.
+
+`sram_g23` (launched 12:42) keeps AREA 3 + audit RTL + halo 10/10 + GRT 0.0
+and substitutes `Project.DetailedRouting` with extra TritonRoute options
+(`-min_access_points 1`, `-via_in_pin_bottom_layer Metal1`,
+`-via_in_pin_top_layer Metal2`, `-clean_patches`) to attack the Metal2
+cell-pin access short storm. Its result is pending.
+
 So the next tile-fit lever is not just RTL logic area (already cut 22.5 kµm² in
-Yosys) but the **post-synthesis buffering/hold repair** (28 % of stdcell area)
-and floorplan; a new hardening run is needed after that is addressed.
+Yosys) but the **post-synthesis buffering/hold repair** (~28 % of stdcell area)
+and floorplan/DRT pin-access; a new hardening run is needed after that is
+addressed.
 
 
 

@@ -61,10 +61,12 @@ Three tests, in order. A primitive that fails the first is a liability:
    (`EXIT=2`) — flow-script issues, not RTL verdicts. `sram_g21`
    (GRT_ADJUSTMENT 0.15, no CUGR) reached DRT 0th iteration 81,306 violations
    then stopped at iteration 1; `sram_g22` uses **SYNTH_STRATEGY AREA 3**
-   (synthesis 481,351.6 µm², −23,460 µm² vs DELAY-4, timing clean) with halo
-   10/10 and GRT 0.0, and is running. The density lesson is recorded in the
-   2026-12-15 area/speed audit below: keep the design local/compact and do not
-   add wide global structures or waste area.
+   (synthesis 481,351.6 µm², −23,460 µm² vs DELAY-4, timing clean; post-CTS
+   stdcell 560,579 µm², hold WNS −0.122 ns) and reached DRT 0th iteration 70 %
+   at 36,898 violations before stopping; `sram_g23` adds DRT pin-access
+   options and is running. The density lesson is recorded in the 2026-12-15
+   area/speed audit below: keep the design local/compact and do not add wide
+   global structures or waste area.
 
 ## 2. What already generalises (and the evidence)
 
