@@ -67,7 +67,7 @@ release), and 0xA carries `MATCH` instead. Verified by
 `verif/top/test_match.py`.
 
 **Week-1 RTL scope** (engine-0, no codec/CRC yet): NOP_DLY, WAIT_COND, SET_PINS,
-SHIFT_OUT (NRZ), SHIFT_IN (NRZ, with REBASE), SHIFT_IO, SHIFT_IMM, POP_TX,
+SHIFT_OUT (NRZ), SHIFT_IN (NRZ, with legacy REBASE side-set), SHIFT_IO, SHIFT_IMM, POP_TX,
 PUSH_RX, LOAD_CNT, DEC_JNZ, BR_BIT, HALT_IRQ. CRC_OP / FLAG_SYNC landed in
 Week 2; LINE_SPEC was replaced by MATCH in the generalisation pass
 (`docs/PRIMITIVES.md`).
@@ -102,6 +102,11 @@ Week 2; LINE_SPEC was replaced by MATCH in the generalisation pass
 | 0x6 | CRC_CTRL | 9 | [5:0] width (1..32; 0→1, >32 clamps), [6] init all-ones, [7] feed enable, [8] reflected mode (right-shifting LFSR, LSB-first data bit) |
 | 0x7 | ENG_CTRL | 8 | [0] run, [1] halt, [2] clear FIFOs |
 | 0x8 | CRC_RESID | 16 | residue[15:0] the CRC_OP verify compares against (masked by width) |
+
+**Reserved/readback:** the engine stores only the fields it uses — `CODEC_CFG[13:0]`
+and `CRC_CTRL[8:0]`; `CODEC_CFG[15:14]` and `CRC_CTRL[15:9]` are ignored by the
+datapath. The `pe_top` shadows still return all 16 written bits on a register
+read, so host software can round-trip the value it wrote.
 
 **CRC-32 / reflected mode:** the LFSR is 32 bits wide; the high polynomial
 and residue halves are written packed in offset `0x0`. `CRC_CTRL[8]=1`
@@ -229,7 +234,8 @@ LABEL:  MNEMONIC  TARGET_LABEL|., IMM, [COND], [DATA=0, CLK=1, AUX=Z, REBASE]
 ```
 
 - `IMM` accepts dec/0x/0b literals; `.` means "next instruction".
-- Side-set keys: DATA/CLK actions LOW/HIGH/TOG; AUX LOW/HIGH/Z; REBASE flag.
+- Side-set keys: DATA/CLK actions LOW/HIGH/TOG; AUX LOW/HIGH/Z; REBASE flag
+  (legacy no-op, accepted for encoding compatibility).
 - COND defaults to ALWAYS (or the mnemonic's natural condition).
 - Directives: `.eng`, `.bit_period`, `.codec`, `.crc_poly`, `.crc_ctrl`,
   `.crc_resid`, `.chain`, `.map`.
