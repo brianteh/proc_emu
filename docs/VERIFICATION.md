@@ -108,6 +108,7 @@ register map is exercised the way a Pico would exercise it.
 |---|---|
 | `test_top.py` | host SPI transactions, ID/status reads, loader, bridge movement, zero-host loop, host FIFO wrap (F65) |
 | `test_capture.py` | edge capture in engine 2's 64×32 store: edge records/timestamps, full+overrun, passive running engine, start guard, UART byte decoded from the log alone |
+| `test_misc.py` | LOAD_CNT/DEC_JNZ three-iteration loop + FLAG_SYNC set/wait/clear/wait-clear (previously unexercised opcodes) |
 | `test_translate.py` | protocol A → bridge → protocol B, all four sync/async combinations, rate mismatch |
 | `test_cpu_port.py` | an engine program acting as the host's byte path, full duplex |
 
@@ -152,6 +153,7 @@ suite to go red:
 | Host MISO/IRQ swapped | `test_top` register reads |
 | `HOST_RX_DATA` returns zero | `test_top` host RX path |
 | Capture write/full/read/timestamp/start guard | `test_capture` (`tools/capture_mutants.sh`) |
+| DEC_JNZ branch / FLAG_SYNC set / LOAD_CNT immediate | `test_misc` (`tools/misc_mutants.sh`) |
 
 Rules learned the hard way (F22) and enforced by the scripts: the mutation is
 applied by **verified exact-string replacement** (a pattern that does not occur

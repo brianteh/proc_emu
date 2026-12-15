@@ -118,12 +118,13 @@ alone did not catch until lint and the append test were added:
 
 | Check | Icarus 11.0 (distro) | Verilator 5.055 (OSS) |
 |---|---|---|
-| Engine suite | **35/35 PASS** | **35/35 PASS** |
+| Engine suite | **36/36 PASS** | **36/36 PASS** |
 | Top suite | **30/30 PASS** | **30/30 PASS** |
 | Mutants (w2 + w3) | **8/8 killed** | (killed via Icarus) |
 | CRC-32 mutants (`tools/crc32_mutants.sh`) | **5/5 killed** | — |
 | stuff_thr mutants (`tools/stuff_thr_mutants.sh`) | **5/5 killed** | — |
 | capture mutants (`tools/capture_mutants.sh`) | **5/5 killed** | — |
+| misc-opcode mutants (`tools/misc_mutants.sh`) | **3/3 killed** | — |
 | Lint | — | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; **0 WIDTH warnings** (was 9 WIDTHEXPAND); remaining 22 BLKSEQ, 21 UNUSEDSIGNAL, 1 UNUSEDPARAM |
 
 ### Synthesis probe (PDK installed)

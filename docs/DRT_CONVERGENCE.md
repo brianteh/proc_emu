@@ -973,10 +973,15 @@ But GRT regressed: **overflow 2,695** (g14: 4), 228 nets with guide boxes
 crossing macro footprints (g14: 0), because cells press against the macro
 faces and the narrow gaps and GRT overflows through the arrays again. So
 halo 10 is the floorplan of record: sram_g16 restores halo 10/10 (the g14
-config) and is left to run all 64 DRT passes without stopping.
+config) and is the full 64-pass verdict attempt.
 
 sram_g16 GRT: usage 47.53 %, congestion 4 (0/1/3), blockages 7,080, M4 7.07 %,
-same numbers as g14.
+same numbers as g14. Its DRT initial route was **103,466**, pass 1 **81,422**,
+pass 2 **74,645**; it was stopped at the start of the **3rd** optimization
+iteration (`EXIT=137`) before the iteration-3 collapse that g12 showed. That
+is **not a floor**: g16 predates the post-g16 area/speed audit, and the next
+hardening run must include that RTL and be allowed through iteration 3
+(see §18.5).
 
 Operational note: sram_g12's main 64-pass run (floor 842) was followed by the
 post-DRT antenna loop: check_antennas 55+58 -> 64 diodes -> drt-run-1

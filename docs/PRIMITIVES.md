@@ -43,10 +43,12 @@ Three tests, in order. A primitive that fails the first is a liability:
    GRT 0.0/100) had initial route 103,466 / pass1 81,422 with the macro class
    gone — the bottleneck became **cell-area M2/M3 shorts** (91.9 %
    signal-vs-signal). `sram_g15` (halo 0) regressed GRT (overflow 2,695, 228
-   macro-crossing nets). `sram_g16` restored halo 10 and is running the full
-   64-pass verdict; see `docs/DRT_CONVERGENCE.md` §18. The density lesson is
-   recorded in the 2026-12-15 area/speed audit below: keep the design
-   local/compact and do not add wide global structures or waste area.
+   macro-crossing nets). `sram_g16` restored halo 10 but was stopped at the
+   start of its 3rd DRT iteration (`EXIT=137`) after 103,466 / 81,422 / 74,645
+   violations; it is not a floor and it predates the 2026-12-15 audit. The
+   density lesson is recorded in the 2026-12-15 area/speed audit below: keep
+   the design local/compact and do not add wide global structures or waste
+   area.
 
 ## 2. What already generalises (and the evidence)
 
@@ -190,8 +192,8 @@ three engines) to keep the additions inside the tile budget.
 **Closure evidence for rejected items:** #3, COBS/SLIP, pulse-width and
 bit-reverse add **no RTL**, so they have no lint or area delta by
 construction. The baseline they leave untouched was re-verified after the
-area/speed audit: engine suite **35/35** on Icarus and Verilator, top suite
-**30/30** on both, mutants **23/23 killed**, lint with no WIDTH warnings
+area/speed audit: engine suite **36/36** on Icarus and Verilator, top suite
+**30/30** on both, mutants **26/26 killed**, lint with no WIDTH warnings
 (22 BLKSEQ, 21 UNUSEDSIGNAL, 1 UNUSEDPARAM), and the final measured core area
 is **CAPTURE=1 107,425.2 µm²; CAPTURE=0 101,996.7 µm²**.
 
@@ -257,5 +259,5 @@ and STA. Two consequences:
 | CRC-32 / reflect | **done** (`pe_engine.v`, `pe_top.v` +0x0 packed highs/readback + `test_top.py::test_crc_hi_config_roundtrip`, `golden.py`, `asm.py` 32-bit, `test_crc32.py` 5 tests incl. chained append and SHIFT_IO RX-only feed, `crc32_mutants.sh` 5/5 killed; lint clean; area audit −7,696 µm²/engine core, final net +12,825 µm² vs pre-CRC core) |
 | Symbol table | **rejected for this revision (final)** — g12 did not close; g13/g14/g15 with the larger netlist show cell-area density as the bottleneck (g16 running the halo-10 full verdict) and no free opcode (all 0x0..0xF assigned); revisit only if routing closes and an opcode is freed |
 | Edge capture | **done** — engine 2's existing 64×32 program SRAM is a 64-record ring in `CAPTURE=1` mode; global `0x0F` control/status, engine-2 `+0x0E` read, start guard; `test_capture.py` 5/5 both sims, `capture_mutants.sh` 5/5 killed, latest measured +5,428.5 µm² core (`docs/EDGE_CAPTURE.md` §11) |
-| programmable `stuff_thr` register (`CODEC_CFG[13:10]`) | **done** (`pe_engine.v`, `golden.py`, `test_stuff_thr.py` 5 tests, `stuff_thr_mutants.sh` 5/5 killed; engine 35/35 both sims, top 30/30 both sims, lint clean, +360.0 µm² core) |
+| programmable `stuff_thr` register (`CODEC_CFG[13:10]`) | **done** (`pe_engine.v`, `golden.py`, `test_stuff_thr.py` 5 tests, `stuff_thr_mutants.sh` 5/5 killed; engine 36/36 both sims, top 30/30 both sims, lint clean, +360.0 µm² core) |
 | COBS/SLIP escape, pulse-width, bit-reverse | **bit-reverse dropped** — redundant with `CODEC_CFG[4]`; **COBS/SLIP rejected as hardware** (byte-level, instruction-heavy in software, no free opcode; no RTL/lint/area delta); **pulse-width rejected** (needs an opcode and all 0x0..0xF are occupied; no existing primitive is made redundant) |

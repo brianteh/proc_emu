@@ -311,10 +311,10 @@ observation) with examples is in `docs/DATA_PATH.md` §10.
 | RTL | `pe_engine` `CAPTURE` parameter; engine-2 store port B writes the ring, port A feeds `cap_shadow`; `pe_top` global `0x0F` control/status and engine-2 `+0x0E` read; start guard |
 | Functional tests | `verif/top/test_capture.py` **5/5 PASS** on Icarus 11 and Verilator 5.055: edge/time records, full+overrun at 64, passive UART, start guard, and UART decode from the log alone |
 | Mutation | `tools/capture_mutants.sh` **5/5 killed**: write disabled, full stuck low, read pointer stuck, timestamp frozen, start guard removed |
-| Regression | engine suite **34/34** both sims, top suite **30/30** both sims |
+| Regression | engine suite **36/36** both sims, top suite **30/30** both sims |
 | Lint | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; warning counts unchanged from the pre-capture baseline |
 | Area | latest: CAPTURE=0 core 101,996.7 µm² (seq 37,623.4) → CAPTURE=1 core 107,425.2 µm² (seq 40,807.7): **+5,428.5 µm²**, ~78 control flops, no new memory. The 2026-12-15 CRC/area audit cut 7,696.0 µm² from the CAPTURE=0 core (CAPTURE=1 −6,905.9) |
-| g12→g16 | final `sram_g12` did not close (run-0 floor 842, post-antenna rerun 1,638, run-2 killed `EXIT=137`). Later g13/g14/g15 include this RTL and show the macro-guide class fixed by GRT 0.0 but cell-area M2/M3 density as the new bottleneck; g16 (halo 10) is running the full 64-pass verdict (`docs/DRT_CONVERGENCE.md` §18). Reusing the already placed macro remains lower risk than a new RAM |
+| g12→g16 | final `sram_g12` did not close (run-0 floor 842, post-antenna rerun 1,638, run-2 killed `EXIT=137`). Later g13/g14/g15 include this RTL and show the macro-guide class fixed by GRT 0.0 but cell-area M2/M3 density as the new bottleneck; g16 (halo 10) reached 103,466/81,422/74,645 then was stopped at the start of iteration 3 (`EXIT=137`), so it is not a floor and predates the 2026-12-15 audit (`docs/DRT_CONVERGENCE.md` §18). Reusing the already placed macro remains lower risk than a new RAM |
 
 ### Pin accounting — capture consumes no pins
 
