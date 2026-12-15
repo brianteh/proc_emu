@@ -37,6 +37,25 @@ cd "$HOME/asic/protoemu" || exit 1
 bash "$REPO/sync_wsl.sh"
 ./tt/tt_tool.py --pdk "$PDK" --no-docker --create-user-config
 
+# tt_tool writes user_config.json (and config_merged.json) with the tech
+# default RT_MAX_LAYER=Metal4 and user_config overrides src/config.json.
+# Let an explicit RT_MAX_LAYER in src/config.json win so TopMetal1 routing
+# can be enabled from config.
+python3 - <<'PY'
+import json, os
+if os.path.exists("src/config.json") and os.path.exists("src/config_merged.json"):
+    c = json.load(open("src/config.json"))
+    if "RT_MAX_LAYER" in c:
+        v = c["RT_MAX_LAYER"]
+        u = json.load(open("src/user_config.json"))
+        u["RT_MAX_LAYER"] = v
+        json.dump(u, open("src/user_config.json", "w"), indent=2)
+        m = json.load(open("src/config_merged.json"))
+        m["RT_MAX_LAYER"] = v
+        json.dump(m, open("src/config_merged.json", "w"), indent=2)
+        print(f"config override: RT_MAX_LAYER = {v}")
+PY
+
 mkdir -p "runs/$RUN"
 LOG="$HOME/$RUN.$ENGINE.log"
 ARGS=()
