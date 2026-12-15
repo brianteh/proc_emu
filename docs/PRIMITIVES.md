@@ -54,9 +54,11 @@ Three tests, in order. A primitive that fails the first is a liability:
    GRT-0115 (final usage 1,235,883) and was stopped at DRT 0th iteration 60 %
    (45,670 violations); post-CTS/resizer stdcell area 583,765 µm² (28 %
    buffering, hold WNS −0.296 ns), so buffering/hold repair plus floorplan is
-   the next tile-fit lever. The density lesson is recorded in the 2026-12-15
-   area/speed audit below: keep the design local/compact and do not add wide
-   global structures or waste area.
+   the next tile-fit lever. `sram_g19` tried the CUGR global router but failed
+   before routing on a missing `RT_MIN_LAYER` environment variable in
+   `grt_cugr.tcl` (flow bug, not an RTL verdict). The density lesson is
+   recorded in the 2026-12-15 area/speed audit below: keep the design
+   local/compact and do not add wide global structures or waste area.
 
 ## 2. What already generalises (and the evidence)
 

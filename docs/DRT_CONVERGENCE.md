@@ -1054,6 +1054,25 @@ launched at 10:10; its result (stopped 10:37, `EXIT=137`):
 - DRT was stopped in the **0th optimization iteration at 60 %** (45,670
   violations) before any pass report; no floor and no `final/` signoff.
 
+### 18.7 sram_g19 (CUGR experiment): flow error before routing
+
+`sram_g19` replaced OpenROAD.GlobalRouting with the project-local CUGR
+router (`librelane_plugin_cugr.py` + `src/grt_cugr.tcl`, 11:04–11:05) but
+failed in `Project.GlobalRouting` before producing guides:
+
+```text
+no such variable
+    (read trace on "::env(RT_MIN_LAYER)")
+    invoked from within
+"set signal_min_layer $::env(RT_MIN_LAYER)"
+    (file ".../openroad/common/set_routing_layers.tcl" line 15)
+    (file "/home/twj/asic/protoemu/src/grt_cugr.tcl" line 14)
+```
+
+`EXIT=1`; no GRT/DRT result and no `final/` signoff. This is a flow-script
+bug (`RT_MIN_LAYER` is not exported in LibreLane's environment), not an RTL
+or floorplan verdict; the next sram run is pending the CUGR script fix.
+
 So the next tile-fit lever is not just RTL logic area (already cut 22.5 kµm² in
 Yosys) but the **post-synthesis buffering/hold repair** (28 % of stdcell area)
 and floorplan; a new hardening run is needed after that is addressed.
