@@ -77,16 +77,18 @@ proc project_buffer_tie_net {net bufcell max_fanout} {
         if {$n <= $max_fanout} {
             break
         }
-        # spatially order the loads (50 um x-bucket, then y) so each group
-        # of max_fanout sinks is local and the buffer sits in its centroid
+        # dbITerm has no getLocation in this OpenROAD; use its bbox centre
+        # (dbu).  Order loads spatially (50 um x-bucket, then y) so each
+        # group of max_fanout sinks is local and the buffer sits in its
+        # centroid.
         set items [list]
         foreach p $loads {
             set x 0.0; set y 0.0
             set nm [get_full_name $p]
             if {![catch {set it [$block findITerm $nm]}] && $it ne "NULL" && $it ne ""} {
-                if {![catch {set pt [$it getLocation]}]} {
-                    set x [expr {double([lindex $pt 0])}]
-                    set y [expr {double([lindex $pt 1])}]
+                if {![catch {set bb [$it getBBox]}]} {
+                    set x [expr {0.5 * (double([$bb xMin]) + double([$bb xMax]))}]
+                    set y [expr {0.5 * (double([$bb yMin]) + double([$bb yMax]))}]
                 }
             }
             set bucket [expr {int($x / (50.0 * $dbu))}]
