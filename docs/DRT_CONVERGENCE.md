@@ -1379,5 +1379,43 @@ than stopped; no macro guide crossings with GRT_ADJUSTMENT 0.0.
   further RTL logic sharing; a small-fanout tie-cell clustering (2-4 loads
   per local tie cell) instead of the fanout-10 tree.
 
+### 18.19 sram_g32: TopMetal1 + M2/M3-only 10 % derate, no tie tree
+
+Layer adjustment mapping in `set_layer_adjustments.tcl`: the 5-entry
+`GRT_LAYER_ADJUSTMENTS` array is applied to the routing layers in tech order
+Metal1, Metal2, Metal3, Metal4, TopMetal1. GRT probes on the g28tie2 ODB
+with `RT_MAX_LAYER=TopMetal1` and `GRT_ADJUSTMENT 0.0`:
+
+| M2/M3 derate | M2 demand | M3 demand | M4 | TopMetal1 | total congestion | crossings |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 121,504 | 196,886 | 12,029 | 9,708 | 0 | 1 box |
+| 0.10 | 112,927 | 185,845 | 22,992 | 20,935 | 0 | 1 box |
+| 0.15 | 112,281 | 186,660 | 26,650 | 23,304 | 1 | 1 box |
+| 0.20 | 111,367 | 180,641 | 32,179 | 28,482 | 125 | 11 nets |
+
+Derating only M2/M3 by 0.10 spills ~20k track demand onto M4/TopMetal1 with
+zero congestion and no macro overflow; TopMetal1 makes the layer derate
+legal where uniform GRT_ADJUSTMENT 0.3 produced macro-crossing guides. This
+also motivated dropping the shared tie tree (see 18.15): `sram_g32` has
+`GRT_LAYER_ADJUSTMENTS [0, 0.1, 0.1, 0, 0]`, `RT_MAX_LAYER TopMetal1`, no
+`Project.Synthesis`/`Project.RepairDesign`, and otherwise the g26 config.
+
+`sram_g32` results (launched 10:30 UTC):
+- GPL: min feasible density 0.62, inflation +13.65 %, placed 656,594 um2.
+- GRT: M2 109,657/221,153 (49.58 %), M3 182,474/299,030 (61.02 %), M4
+  18,042/198,664 (9.08 %), TopMetal1 17,518/64,684 (27.08 %), total
+  327,691/783,531 (41.82 %), **congestion 0/0/0**.
+- DRT log totals: initial **53,979** (-25 % vs g26's 70,220), pass 1
+  **24,955**, pass 2 **22,474**, pass 3 **11,636**, pass 4 **7,783**,
+  pass 5 **5,815**, pass 6 running (5,437 at 30 %). Declining ~20-25 % per
+  pass with iterations now minutes long; the run is being left to complete
+  all 64 passes.
+- Pass-1 DRT table: Short M2 14,912 / M3 4,514 / M4 217 / TopMetal1 139;
+  spacing M2 4,817 / M3 130 / M4 53 / TopMetal1 169; wirelength M2 814,999
+  / M3 1,350,501 / M4 202,851 / TopMetal1 116,942 um (total 2,485,294);
+  vias 292,445. This is the first configuration whose M2/M3 wirelength and
+  pass counts are close to sram_g12's (M2 813,238, M3 1,344,021 um, pass 1
+  16,217), with M3 demand 182.5k vs g12's 182.7k.
+
 
 
