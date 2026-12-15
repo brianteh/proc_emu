@@ -1240,5 +1240,144 @@ cells / 11,226 µm², antenna cells 128, class counts inverter 3,971, buffer
 (3.6 %, same share as g12's 653/15,345). `sram_g25` is left running in
 parallel.
 
+### 18.14 sram_g25 stop, sram_g26 third pass, and sram_g27 DRT-defaults A/B
+
+`sram_g25` continued to pass 5 (23,203, -6 %) and was stopped during pass 6;
+its log series is 79,569 -> 39,633 -> 36,059 -> 27,791 -> 24,820 -> 23,203.
+No GDS; screening run with halo 10 / uncertainty 0.25, superseded by the
+g26 layout and area work.
+
+`sram_g26` (AREA 3, audit RTL, unc 0.1, margins 0, halo 43/10, GRT 0.0/100,
+`Project.DetailedRouting` `-min_access_points 1 -clean_patches`) ran three
+passes: **70,220 -> 33,209 -> 30,114 -> 22,731**; it was stopped at the
+start of pass 4 to run g27 on the same CPU (screening stop, not a floor).
+Its GRT was clean: 0/0/0 congestion, M2 121,614, M3 200,643, M4 8,584,
+wirelength 3,074,788 um, 44,337 routed nets, no deep-inside macro guides.
+
+`sram_g27` was the same netlist/layout/GRT as g26 but stock
+`OpenROAD.DetailedRouting` with default TritonRoute arguments (the g24-g26
+options removed). The OpenROAD `RouterConfiguration` defaults are
+`MINNUMACCESSPOINT_STDCELLPIN = MINNUMACCESSPOINT_MACROCELLPIN = 3` and
+`CLEAN_PATCHES = false`; the g24-g26 options lowered access points to 1
+and enabled patch cleaning. The A/B says the options **help**:
+
+| run | DRT args | initial | pass 1 | pass 2 | pass 3 |
+|---|---|---:|---:|---:|---:|
+| sram_g26 | min_ap 1 + clean_patches | 70,220 | **33,209** | **30,114** | **22,731** |
+| sram_g27 | stock defaults | 65,567 | 48,186 | 44,808 | 40 % 36,715 (stopped) |
+
+So g28+ keeps `Project.DetailedRouting` with
+`DRT_EXTRA_ARGS "-min_access_points 1 -clean_patches"`.
+
+### 18.15 Tie cells: one per constant bit, and a failed shared buffer tree
+
+The synthesized netlist had **3,154 `sg13cmos5l_tiehi` cells**, one driving
+each no-reset flop's `RESET_B` pin (fanout 1), plus 99 `tielo` cells =
+3,253 tie cells, ~7.3 % of all stdcells, one net/pin each. Cause: Yosys
+`hilomap` without `-singleton` creates one tie cell per constant bit
+(confirmed by `yosys -p "help hilomap"`), and OpenROAD
+`repair_tie_fanout` always copies a tie cell per load (`-max_fanout` is
+parsed by Resizer.tcl but not passed to `rsz::repair_tie_fanout_cmd`).
+
+Experiments (`Project.Synthesis` = src/synthesize_opts.py with
+`hilomap -singleton`, `Project.RepairDesign` = src/repair_design_opts.tcl):
+
+- `hilomap -singleton` leaves 1 tiehi + 1 tielo: Yosys synthesis
+  481,395 -> **457,800 um2**, 42,432 -> **39,181 cells**.
+- `Project.RepairDesign` replaces `repair_tie_fanout` with a spatially
+  ordered `sg13cmos5l_buf_1` buffer tree (fanout 10) on the tie nets:
+  316 + 32 + 4 = 352 tiehi buffers + 10 tielo buffers = **362 tiebuf
+  cells**, root tie net fanout 11, tiehi/tielo = 1 each. Post-CTS resizer
+  test: 485,388 um2 / 41,262 cells (vs 505,989 / 44,127) = **-20,601 um2
+  (-4.1 %), -2,865 cells (-6.5 %)**; setup 0 violations (+7.45 ns),
+  max_fanout/max_cap 0 violations, hold repaired (142 endpoints, 247 hold
+  buffers).
+- First sram_g28 attempt read `$iterm getLocation`, which does not exist on
+  odb `dbITerm`; caught errors left all loads at (0,0), buffers clustered
+  at x < 45 um, GRT wirelength jumped to 4,215,276 um and congestion to
+  3,969 (GRT-0115). Fixed to `$iterm getBBox` centre (dbu) and /dbu
+  conversion: `g28tie2` flow test gave GPL placed 623,419 um2 (g26
+  678,637), GRT **0/0/0**, M2 125,757, M3 206,828, M4 12,147, wirelength
+  3,197,772 um, 41,448 nets, zero macro crossing boxes.
+- `sram_g29` (fixed tie tree + g28 config) DRT: **76,879 -> 38,619 ->
+  35,711 -> 27,212** (pass 3 -24 %), stopped in pass 4. Despite -2.9k
+  cells, pass 1 is worse than g26's 33,209. Tie nets appear directly in the
+  pass-1 report: 962 of 16,359 report records (capped), e.g.
+  `tienet_0_751037` 40, `tienet_1_71285` 37, `_35890_` 8; the tie tree adds
+  ~123 kum (4 %) routed wirelength. The cell/area saving does not pay for
+  the added tie-net routing/DRC in DRT; a smaller fanout (4-5) or keeping
+  one local tie cell per small cluster is the remaining variant.
+
+### 18.16 What differs in DRT pass 1: g12 vs g29
+
+`DRT-0199` logs the full violation-type/layer table (no 10k cap) and wire
+length per layer. Pass-1 comparison:
+
+| metric | sram_g12 | sram_g29 |
+|---|---:|---:|
+| total violations | 16,217 | 38,619 |
+| Short M2 / M3 / M4 | 8,094 / 1,266 / 1,512 | **22,768 / 8,806 / 686** |
+| Metal Spacing M2 / M3 / M4 | 4,513 / 130 / 687 | 6,056 / 264 / 34 |
+| wirelength M2 / M3 / M4 (um) | 813,238 / 1,344,021 / 279,560 | 896,155 / 1,521,867 / 219,619 |
+| total wirelength (um) | 2,436,820 | 2,637,642 |
+| vias | 275,079 | 304,695 |
+
+The excess is almost entirely M2/M3 shorts: M3 wirelength is +13 % but
+M3 shorts are 7x. The same table for `sram_g31` with TopMetal1 (below):
+pass 1 36,261 = Short M2 21,325 / M3 8,028 / M4 452 / TopMetal1 88;
+spacing M2 5,925 / M3 215 / M4 51 / TopMetal1 169; wirelength M2 860,136 /
+M3 1,432,820 / M4 192,019 / TopMetal1 80,462; vias 297,324. TopMetal1
+takes ~80 kum off M2-M4 (-5.9 % M3 wire, -8.8 % M3 shorts) but does not
+explain the gap to g12.
+
+Connectivity from the 32-CTS DEFs: g12 35,600 components / 108,463 signal
+connections; g26 43,909 / 131,907; g29 41,019 / 129,379 (+15.2 % components,
++19.3 % connections over g12). Cell mix: g12 inverter 364, buffer 8,421,
+multi-input 22,486, sequential 2,768; g26/g29 inverter 3,971, buffer 8,698,
+multi-input 26,615, sequential 3,148 (AREA 3 maps ~3.4k more inverters than
+DELAY 4). g12 ran DELAY 4 / old RTL; the new RTL (CRC-32 x3, stuff_thr,
+edge capture) plus AREA 3 accounts for the higher pin density.
+
+### 18.17 TopMetal1 routing layer and sram_g31
+
+The IHP sg13cmos5l tech LEF has `TopMetal1` (horizontal, pitch 3.28 um,
+width 1.64 um) reached through `TopVia1` from Metal4, but LibreLane's
+`RT_MAX_LAYER` defaults to Metal4. A standalone GRT probe on the g28tie2
+post-CTS ODB with `RT_MAX_LAYER=TopMetal1`, GRT_ADJUSTMENT 0.0:
+
+- TopMetal1 Resource 64,684, Demand 9,708 (15.0 %); M2 121,504 (from
+  125,757), M3 196,886 (from 206,828), M4 12,029; total congestion
+  **0/0/0**; wirelength 3,150,907 um (from 3,197,772); runtime 6 s vs 28 s.
+
+`src/config.json` set `RT_MAX_LAYER: TopMetal1` for sram_g30, but
+`tt_tool.py --create-user-config` regenerated `user_config.json` with the
+tech default Metal4 and gave it precedence (`override_config`), so g30's
+resolved.json and `_env.tcl` still had Metal4 and GRT had no TopMetal1 row;
+g30 was stopped. `tools/run_sram_harden.sh` now re-applies an explicit
+`RT_MAX_LAYER` from `src/config.json` to `user_config.json` and
+`config_merged.json`; sram_g31 launched with it (`config override:
+RT_MAX_LAYER = TopMetal1`).
+
+`sram_g31` (g28 config + TopMetal1, tie tree kept): GPL inflation dropped
+from +21.07 % to +8.85 % (placed cell area 623,419 -> **578,279 um2**,
+min feasible density 0.59); GRT M2 119,855, M3 195,253, M4 11,529,
+TopMetal1 11,203, total 337,840, usage 39.12 %, **congestion 0/0/0**. DRT:
+initial **71,937**, pass 1 **36,261**, pass 2 **33,119**, pass 3 running at
+the time of writing. It is left running for a full 64-pass verdict rather
+than stopped; no macro guide crossings with GRT_ADJUSTMENT 0.0.
+
+### 18.18 Running state and next levers
+
+- Only `sram_g31` is running (started 10:02 UTC; pass 3 in progress).
+- `sram_g31` pass 1 36,261 vs g26 pass 1 33,209: the tie tree still costs
+  more in DRT than its -20.6 kum2 saves. If g31 does not converge, the next
+  clean comparison is g26 + TopMetal1 + g26 DRT options **without** the tie
+  tree (3154 tiehi cells), then optionally DELAY 4 instead of AREA 3 to
+  remove ~3.4k inverters at +25 kum2 / +1.5k cells.
+- Still unexplored: GRT layer/clock routing knobs that reduce M2/M3 demand
+  without overflow through macros (TopMetal1 already removes 9k M3 demand);
+  further RTL logic sharing; a small-fanout tie-cell clustering (2-4 loads
+  per local tie cell) instead of the fanout-10 tree.
+
 
 
