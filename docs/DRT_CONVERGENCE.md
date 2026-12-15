@@ -1139,5 +1139,106 @@ Yosys) but the **post-synthesis buffering/hold repair** (~28 % of stdcell area)
 and floorplan/DRT pin-access; a new hardening run is needed after that is
 addressed.
 
+### 18.11 sram_g24 (DRT pin-access/patch options) and sram_g25 (zero hold margins)
+
+`sram_g24` used `Project.DetailedRouting` (`librelane_plugin_drtopts.py` +
+`src/drt_opts.tcl`) with `DRT_EXTRA_ARGS "-min_access_points 1 -clean_patches"`
+on the AREA-3 + audit + halo-10/10 configuration. Log `DRT-0199` totals:
+initial route **83,490**, pass 1 **42,783**, pass 2 **37,499**, pass 3 at
+80 % **31,499**; no macro class (report `drc-2` 16,032 records capped at
+10,000 Short; signal 14,547, power 1,448, cells 15,837). It was stopped at
+pass 3 (80 %), before pass 3 completed.
+
+`sram_g25` added zero hold overfix margins (`PL_RESIZER_HOLD_SLACK_MARGIN`
+0.1 -> 0.0, `GRT_RESIZER_HOLD_SLACK_MARGIN` 0.05 -> 0.0) to the same
+configuration. Pass series (log counts, still running at the time of
+writing): initial **79,569**, pass 1 **39,633**, pass 2 **36,059**, pass 3
+**27,791**, pass 4 **24,820**, pass 5 **23,203** (-9 to -23 % per pass, no
+iteration-3 collapse). GPL: cut 266 rows / 545,320 sites, free 989,428 µm²,
+original 548,188 µm², inflation +10.49 % -> final placement 621,326 µm².
+GRT: M2 126,186/255,648 (49.36 %), M3 214,491/338,847 (63.30 %), M4
+8,785/198,664 (4.42 %), total congestion 155. Post-CTS database at DRT
+entry: 46,415 instances / 698,650 µm² total (stdcell 539,530 µm² in the
+flow test, 46,181 cells), timing-repair class 3,228 cells / 44,462 µm².
+
+Pass-1 report spatial detail (16,358 records, M2 Short capped at 10,000):
+regions cells 10,966, mid-open 5,135, channel-bottom 237, macro 20; top
+100×100 µm tiles are the cell bands directly above the macro pin faces:
+(500,100) 1,046, (600,100) 914, (100,500) 905, (500,200) 705, (500,500)
+675. Nets are ordinary 7–9 fanout combinational nets (`_34000_`,
+`_34049_`, ...); clock nets are ~3.5 % of records, same as sram_g12.
+
+### 18.12 Hold-repair root cause: SRAM hold time + 0.25 ns uncertainty
+
+`docs/RTL_AUDIT.md` measured 2,297 hold buffers after the zero-margin flow
+test. The DEF cell delta is unambiguous: every hold buffer is the
+**`sg13cmos5l_dlygate4sd3_1`** delay cell (16.33 µm² each, 3,586 cells in
+g22; 2,297 in the margin-0 flow test), not a chain of ordinary buffers.
+The SRAM library hold constraint is **0.48–0.58 ns** on data/address/control
+pins (e.g. 0.4805 ns in the g22 hold path to `u_macro/A_ADDR[1]`) and the
+flow SDC added `CLOCK_UNCERTAINTY_CONSTRAINT: 0.25` ns, so every macro-input
+hold path needed ~14 delay cells; the fast corner also had ~2,100 additional
+reg-to-reg hold endpoints below margin 0.
+
+Two CTS experiments did **not** help:
+
+| experiment | hold endpoints | hold buffers | post-CTS stdcell area |
+|---|---:|---:|---:|
+| g25 base (margins 0, unc 0.25) | 2,174 | 2,297 | 539,530 µm² |
+| `CTS_DELAY_BUFFER_DERATE_PCT: 0` | 2,174 | 2,297 | 539,530 µm² |
+| `CTS_DELAY_BUFFER_DERATE_PCT: 1` | 2,174 | 2,297 | 539,530 µm² |
+| `-no_insertion_delay` (`Project.CTS` probe) | 2,177 | 2,264 | 538,721 µm² |
+
+(The OpenROAD build still inserted the 4 macro-tree delay buffers for
+derate 0.0/0.01; `-no_insertion_delay` removed them and merged the macro
+sinks into the register tree, but changed hold only 0.626 -> 0.571 ns and
+area by -809 µm².)
+
+`CLOCK_UNCERTAINTY_CONSTRAINT 0.25 -> 0.1` was the effective lever. Flow
+test to `OpenROAD.ResizerTimingPostCTS` (AREA 3, audit RTL, margins 0):
+
+| metric | unc 0.25 | unc 0.10 | delta |
+|---|---:|---:|---:|
+| hold endpoints | 2,174 | **140** | -2,034 |
+| hold buffers | 2,297 | **243** | -2,054 |
+| timing-repair class | 3,228 cells / 44,462 µm² | 1,174 cells / 10,921 µm² | -2,054 cells / -33,541 µm² |
+| post-CTS stdcell area | 539,530 µm² | **505,989 µm²** | **-33,541 µm² (-6.2 %)** |
+| post-CTS stdcell count | 46,181 | **44,127** | -2,054 |
+| setup | 0 violations (+9.28 ns slow) | 0 violations (+9.68 ns slow) | clean |
+| hold after resizer | 0 | 0 | repaired |
+
+### 18.13 sram_g26: uncertainty 0.1 + halo 43 (GRT clean)
+
+The smaller netlist makes the g12 floorplan viable again. Flow test to
+`OpenROAD.GlobalRouting` with `FP_MACRO_VERTICAL_HALO: 43` (horizontal 10),
+unc 0.1, margins 0:
+
+- cut_rows: 302 rows / 491,068 sites, free **890,994 µm²**, GPL original
+  548,188 µm², min feasible density 0.62, inflation +21.07 % -> final
+  placement 678,637 µm² (g12: original 478,746, min density 0.54,
+  inflation +29.99 % -> 622,346 µm²).
+- GRT: M2 121,614/260,392 (46.70 %), M3 200,643/339,938 (59.02 %), M4
+  8,584/198,664 (4.32 %), **total congestion 0/0/0**, usage 41.41 %,
+  wirelength **3,074,788 µm**, 44,337 nets, 7,080 blockages.
+- Guide crossing check: no deep-inside macro boxes; only 2 edge
+  false-positive boxes at e1's right edge (x 1699.2–1706.4, macro ends
+  1703.15) on Metal2.
+- Actual post-CTS stdcell density 505,989/890,994 = **56.8 %**, matching
+  g12's 503,258/890,994 = 56.5 %, with 8 % shorter GRT wirelength than g12.
+
+`sram_g26` (config `bbfdc55`) launched at 06:40 UTC with AREA 3, audit RTL,
+unc 0.1, margins 0, halo 43/10, GRT 0.0/100, clearance 0, obstructions
+null, `Project.DetailedRouting` `-min_access_points 1 -clean_patches`,
+DRT 64, antenna repair 0. DRT log counts so far: initial **70,220**, pass 1
+**33,209**, pass 2 **30,114**, pass 3 running. Post-CTS/DRT entry database:
+44,282 instances / 664,857 µm² total (macros 157,863), timing-repair 1,196
+cells / 11,226 µm², antenna cells 128, class counts inverter 3,971, buffer
+8,698, multi-input 26,615, sequential 3,148, clock buffer 515 (g12: inverter
+364, buffer 8,421, multi-input 22,486, sequential 2,768, timing repair
+4,173, clock 483). The pass-1 report (15,778 records, capped) has cells
+11,103, mid-open 4,230, channel 445, macro 10; clock nets ~572 records
+(3.6 %, same share as g12's 653/15,345). `sram_g25` is left running in
+parallel.
+
 
 
