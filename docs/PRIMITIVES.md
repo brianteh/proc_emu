@@ -50,10 +50,13 @@ Three tests, in order. A primitive that fails the first is a liability:
    (1,149 / 106 macro-crossing nets) and DRT was stopped during pin access;
    the audit did land in the real synthesis: full-top Yosys g14/g16
    527,344.25 µm² / 36,619 gates → g17 **504,811.82 µm² / 34,318 gates**
-   (−22,532.4 µm², −4.27 %). The halo 10/10 run g18 is the pending tile-fit
-   verdict. The density lesson is recorded in the 2026-12-15 area/speed audit
-   below: keep the design local/compact and do not add wide global structures
-   or waste area.
+   (−22,532.4 µm², −4.27 %). `sram_g18` (audit RTL, halo 10/10) still warned
+   GRT-0115 (final usage 1,235,883) and was stopped at DRT 0th iteration 60 %
+   (45,670 violations); post-CTS/resizer stdcell area 583,765 µm² (28 %
+   buffering, hold WNS −0.296 ns), so buffering/hold repair plus floorplan is
+   the next tile-fit lever. The density lesson is recorded in the 2026-12-15
+   area/speed audit below: keep the design local/compact and do not add wide
+   global structures or waste area.
 
 ## 2. What already generalises (and the evidence)
 

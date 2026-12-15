@@ -186,7 +186,15 @@ move with ABC mapping and are not used for the logic delta.)
   34,318 gates** = **−22,532.4 µm² (−4.27 %), −2,301 gates (−6.3 %)**.
   The synthesis saving is real; placement re-optimisation makes the movable
   placement-area delta look smaller (584,626.9 vs 588,392 µm²).
-- `sram_g18` (audit RTL, halo 10/10) is the pending full tile-fit verdict.
+- `sram_g18` (audit RTL, halo 10/10) was stopped in DRT's 0th iteration at
+  60 % (45,670 violations) after GRT again warned `GRT-0115` (final usage
+  1,235,883); no floor. Post-CTS/resizer stdcell area is **583,765 µm²**
+  (total with macros 741,628; utilization 61.38 %) versus Yosys synthesis
+  504,811.82 µm² — **~79 kµm² / ~11.6 k instances added by CTS/resizer**,
+  with buffers 10,059 (83,408 µm²), timing-repair 4,640 (65,208 µm²) and
+  clock buffers 517 (13,673 µm²): ~28 % of stdcell area is buffering, driven
+  by hold repair (hold WNS −0.296 ns; setup WNS 0.0). The next tile-fit lever
+  is buffering/hold repair plus floorplan, then a fresh hardening run.
 
 So the store costs ≈ **180,291 µm²** as flops against **52,621 µm²** for the
 `RM_IHPSG13_2P_64x32_c2` macro — a 3.4× ratio that matches the branch's

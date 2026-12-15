@@ -1039,10 +1039,24 @@ clear strip, horizontal 10, GRT 0.0/100, clearance 0, antenna repair 0) did
   movable-placement delta is ABC/placement re-optimisation, not the logic
   saving.
 
-The next run (`sram_g18`) restores **halo 10/10** with the audited RTL
-(the `src/config.json` working note records the expected occupancy fall to
-~63 % with the 504.8 kµm² synthesized area) and is the run to judge the tile
-fit. At the time of writing (10:09) g18 had not yet been launched.
+The next run (`sram_g18`) restored **halo 10/10** with the audited RTL and
+launched at 10:10; its result (stopped 10:37, `EXIT=137`):
+
+- **GRT still ended with congestion** (`GRT-0115`), final 3D usage **1,235,883**,
+  46,067 nets, 45,891 instances. The post-CTS/resizer standard-cell area is
+  **583,765 µm²** (macros 157,863; total 741,628; utilization 61.38 %,
+  stdcell 55.58 %, 266 rows / 545,320 sites). This is much larger than the
+  g17 Yosys synthesis result 504,811.82 µm²: CTS/resizer/timing repair added
+  ~79 kµm² / ~11.6 k instances after synthesis. Buffer classes:
+  **10,059 buffers = 83,408 µm²**, **4,640 timing-repair buffers = 65,208 µm²**,
+  **517 clock buffers = 13,673 µm²** — ~162 kµm² (28 % of stdcells) is
+  buffering. Setup WNS is 0.0 (met); hold WNS is **−0.296 ns** (violated).
+- DRT was stopped in the **0th optimization iteration at 60 %** (45,670
+  violations) before any pass report; no floor and no `final/` signoff.
+
+So the next tile-fit lever is not just RTL logic area (already cut 22.5 kµm² in
+Yosys) but the **post-synthesis buffering/hold repair** (28 % of stdcell area)
+and floorplan; a new hardening run is needed after that is addressed.
 
 
 
