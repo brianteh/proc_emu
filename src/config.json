@@ -33,7 +33,8 @@
   "meta": {
     "flow": "Classic",
     "substituting_steps": {
-      "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes"
+      "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes",
+      "OpenROAD.DetailedRouting": "Project.DetailedRouting"
     }
   },
   "MACROS": {
@@ -107,6 +108,7 @@
   "PL_ROUTABILITY_DRIVEN": true,
   "DRT_OPT_ITERS": 64,
   "DRT_ANTENNA_REPAIR_ITERS": 0,
+  "DRT_EXTRA_ARGS": "-min_access_points 1 -via_in_pin_bottom_layer Metal1 -via_in_pin_top_layer Metal2 -clean_patches",
   "//drt": "Per-pass violation counts come from the router's own reports (DRT_SAVE_DRC_REPORT_ITERS=1), not the block-buffered log: see tools/drt_counts.py and the pass-10 progress gate in tools/drt_watchdog.sh. DRT_ANTENNA_REPAIR_ITERS is 0 for the exploratory sram_g13/g14 runs: sram_g12's main 64-pass run was followed by 64 diodes -> drt-run-1 (another 64 passes, floor 1638) and then 8 more diodes -> drt-run-2; the post-DRT antenna loop reruns full 64-pass DRT up to three times and would triple every experiment's runtime. The pre-DRT antenna repair (steps 39-40) still runs and antenna compliance is re-enabled for the final passing run.",
   "DRT_SAVE_DRC_REPORT_ITERS": 1
 }
