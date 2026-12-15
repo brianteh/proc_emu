@@ -533,7 +533,6 @@ def synthesize(
 
         d.run_pass(
             "hilomap",
-            "-singleton",
             "-hicell",
             *config["SYNTH_TIEHI_CELL"].split("/"),
             "-locell",
