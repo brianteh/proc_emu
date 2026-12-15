@@ -1018,5 +1018,28 @@ top-level overhead, directly targeting the cell-area density bottleneck found
 in g13/g14. It is not yet part of g16; the next hardening run must confirm
 the top-level netlist delta and floor.
 
+### 18.6 sram_g17 (audit RTL, halo 5/10) and the pending g18
+
+`sram_g17` (launched 09:57, post-audit RTL `771154f`, halo
+5/10 — vertical 5 to free ~21 kµm² more rows while keeping a 5 µm pin-face
+clear strip, horizontal 10, GRT 0.0/100, clearance 0, antenna repair 0) did
+**not** get past the routing gate cleanly:
+
+- GRT still finished with overflow (`GRT-0115`), final 3D usage **1,261,864**,
+  **1,149 overflow / 106 macro-crossing nets** (the halo-5 face strip was too
+  small; g14/g16's halo 10 kept 0 crossing nets).
+- DRT began but was stopped during pin access (`EXIT=137`) before an
+  optimization iteration / floor report. No `final/` signoff.
+- The flow's placement report shows **584,626.9 µm² movable instances** and
+  **157,862.7 µm² fixed instances** (three SRAM macros). The LibreLane
+  ABC/opt stages partially reabsorb the synthesis-probe savings, so the
+  core-probe −23 kµm² does not translate one-for-one into placed area.
+
+The next run (`sram_g18`) restores **halo 10/10** with the audited RTL
+(the `src/config.json` working note records the expected occupancy fall to
+~63 % once the audit's original-area reduction is applied) and is the run to
+judge the tile fit. At the time of writing (10:09) g18 had not yet been
+launched.
+
 
 

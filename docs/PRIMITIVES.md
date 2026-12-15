@@ -45,10 +45,12 @@ Three tests, in order. A primitive that fails the first is a liability:
    signal-vs-signal). `sram_g15` (halo 0) regressed GRT (overflow 2,695, 228
    macro-crossing nets). `sram_g16` restored halo 10 but was stopped at the
    start of its 3rd DRT iteration (`EXIT=137`) after 103,466 / 81,422 / 74,645
-   violations; it is not a floor and it predates the 2026-12-15 audit. The
-   density lesson is recorded in the 2026-12-15 area/speed audit below: keep
-   the design local/compact and do not add wide global structures or waste
-   area.
+   violations; it is not a floor and it predates the 2026-12-15 audit.
+   `sram_g17` then ran the audit RTL with halo 5/10, but GRT still had overflow
+   (1,149 / 106 macro-crossing nets) and DRT was stopped during pin access;
+   the halo 10/10 run g18 is the pending tile-fit verdict. The density lesson
+   is recorded in the 2026-12-15 area/speed audit below: keep the design
+   local/compact and do not add wide global structures or waste area.
 
 ## 2. What already generalises (and the evidence)
 

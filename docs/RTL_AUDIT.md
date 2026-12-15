@@ -174,6 +174,17 @@ move with ABC mapping and are not used for the logic delta.)
   enabled; non-chain programs no longer touch the SRAM port for lookahead.
 - **Dead wires removed** — `pc_next1`/`pc_next2`.
 
+### Hardening feedback (g16 → g18)
+
+- `sram_g16` (old RTL, halo 10) reached DRT initial 103,466 → pass 1 81,422 →
+  pass 2 74,645, then stopped at the start of iteration 3 (`EXIT=137`); not a
+  floor.
+- `sram_g17` (audit RTL, halo 5/10) still overflowed GRT (1,149 / 106
+  macro-crossing nets) and DRT stopped at pin access. The audit's synthesis
+  probe saving (−23 kµm² across engines) is partly reabsorbed by LibreLane's
+  ABC/opt stages: g17 reports 584,626.9 µm² movable instances (g14: 588,392).
+- `sram_g18` (audit RTL, halo 10/10) is the pending full tile-fit verdict.
+
 So the store costs ≈ **180,291 µm²** as flops against **52,621 µm²** for the
 `RM_IHPSG13_2P_64x32_c2` macro — a 3.4× ratio that matches the branch's
 decision to move to SRAM (`docs/SRAM_VARIANT.md`).
