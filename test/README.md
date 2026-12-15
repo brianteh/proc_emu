@@ -1,47 +1,19 @@
-# Sample testbench for a Tiny Tapeout project
+# Project verification lives in `verif/`
 
-This is a sample testbench for a Tiny Tapeout project. It uses [cocotb](https://docs.cocotb.org/en/stable/) to drive the DUT and check the outputs.
-See below to get started or for more information, check the [website](https://tinytapeout.com/hdl/testing/).
+The old Tiny Tapeout template smoke bench (`tb.v` / `test.py` / `Makefile`)
+was for the fixed-function template UART example and no longer describes this
+design. It has been removed so judges do not land on a stale smoke test.
 
-## Setting up
+Start with:
 
-1. Edit [Makefile](Makefile) and modify `PROJECT_SOURCES` to point to your Verilog files.
-2. Edit [tb.v](tb.v) and replace `tt_um_example` with your module name.
+- [`verif/README.md`](../verif/README.md) — map of all verification layers,
+  suites, commands and current counts;
+- [`tools/verify/run_all.sh`](../tools/verify/run_all.sh) — one-command
+  regression entry point (lint, cocotb on Icarus + Verilator, Rust UVM-like
+  layer, SymbiYosys formal proofs, mutation suites, optional synthesis);
+- [`docs/VERIFICATION.md`](../docs/VERIFICATION.md) — verification architecture
+  and rationale;
+- [`docs/INDEX.md`](../docs/INDEX.md) — full documentation map.
 
-## How to run
-
-To run the RTL simulation:
-
-```sh
-make -B
-```
-
-To run gatelevel simulation, first harden your project and copy `../runs/wokwi/results/final/verilog/gl/{your_module_name}.v` to `gate_level_netlist.v`.
-
-Then run:
-
-```sh
-make -B GATES=yes
-```
-
-If you wish to save the waveform in VCD format instead of FST format, edit tb.v to use `$dumpfile("tb.vcd");` and then run:
-
-```sh
-make -B FST=
-```
-
-This will generate `tb.vcd` instead of `tb.fst`.
-
-## How to view the waveform file
-
-Using GTKWave
-
-```sh
-gtkwave tb.fst tb.gtkw
-```
-
-Using Surfer
-
-```sh
-surfer tb.fst
-```
+Python dependencies for CI/local tests are in
+[`verif/requirements.txt`](../verif/requirements.txt).

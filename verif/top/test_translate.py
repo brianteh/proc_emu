@@ -682,3 +682,90 @@ async def test_translate_spi_slave_resyncs_after_abort(dut):
     assert uart[:2] == [0xA5, 0x5A], (
         f"UART decoded {[hex(f) for f in uart[:4]]}; the aborted frame must "
         f"leave no byte and must not shift the next one")
+
+
+# ---------------------------------------------------------------------------
+# Bridge data-rate match / mismatch (sustained, not just a short burst).
+#
+# A free-running S5 producer (madeup_sync5_gen, unpaced) feeds the S5 sink
+# (madeup_sync5_tx) through the on-chip bridge.  We count producer clock
+# frames, sink frames and delivered words over a fixed window:
+#   * matched service capacity (sink keeps up with the producer): every
+#     complete produced frame is delivered;
+#   * sustained unmatched rate (producer much faster than sink): the two
+#     8-entry FIFOs fill, the bridge is buffer-then-drop, and delivered is
+#     strictly less than produced (while the link keeps moving).
+# ---------------------------------------------------------------------------
+
+
+def _attach_s5_rate_monitor(sim, data_vp, prod_clk_vp):
+    peer = S5Slave([])
+    state = {"prev_prod_clk": 0, "prod_clk_edges": 0}
+
+    def tick(s):
+        mosi, clk, cs = s5_observe(s, data_vp)
+        peer.tick(mosi, clk, cs)
+        pclk = (s.uio_out >> (prod_clk_vp - 5)) & 1
+        if state["prev_prod_clk"] == 0 and pclk == 1:
+            state["prod_clk_edges"] += 1
+        state["prev_prod_clk"] = pclk
+
+    sim.on_step = tick
+    return peer, state
+
+
+async def _run_s5_rate_case(dut, prod_bp, sink_bp, cycles):
+    sim = await bring_up(dut)
+    idle = 1 << RX_VP
+    await load_engine(sim, 0, "madeup_sync5_gen", bp=prod_bp, ext_in=idle,
+                      maps=gen_maps())
+    await load_engine(sim, 1, "madeup_sync5_tx", bp=sink_bp, ext_in=idle,
+                      maps=s5_maps(8))
+    await spi_xfer(sim, 0x08, 0x81, ext_in=idle)     # source 0 -> dest 1
+    await spi_xfer(sim, 0x07, 0x01, ext_in=idle)     # enable source 0
+    peer, state = _attach_s5_rate_monitor(sim, 8, 5)
+    await start_engine(sim, 1, ext_in=idle)
+    await start_engine(sim, 0, ext_in=idle)
+    for _ in range(cycles):
+        await sim.step(ext_in=idle)
+    produced = state["prod_clk_edges"] // 5
+    return produced, len(peer.rx), peer.frames, peer.clocks
+
+
+@cocotb.test()
+async def test_bridge_rate_matched_sustained(dut):
+    """Sustained S5->S5 bridge stream at matched service rate: no drops."""
+    dut._log.info("bridge S5->S5 matched rate")
+    # Producer bit period 16 vs sink bit period 10: the sink's frame time
+    # (5 shift bits + two bit-period CS delays) is slightly shorter than the
+    # producer's, so it keeps up over the sustained run.
+    produced, delivered, frames, clocks = await _run_s5_rate_case(
+        dut, prod_bp=16, sink_bp=10, cycles=4000)
+    dut._log.info("matched: produced=%d delivered=%d frames=%d clocks=%d",
+                  produced, delivered, frames, clocks)
+    assert produced >= 15, f"only {produced} producer frames in window"
+    assert delivered >= produced - 4, (
+        f"matched-rate stream dropped frames: produced {produced}, "
+        f"delivered {delivered}")
+    assert delivered <= produced, (
+        f"delivered {delivered} > produced {produced} (spurious words)")
+    assert frames - delivered <= 1, (
+        f"sink frame framing mismatch: frames {frames}, complete {delivered}")
+
+
+@cocotb.test()
+async def test_bridge_rate_unmatched_sustained_drops(dut):
+    """Sustained S5->S5 with producer ~5x faster than sink: FIFOs overflow
+    and surplus frames are dropped (buffer-then-drop bridge contract)."""
+    dut._log.info("bridge S5->S5 unmatched rate")
+    produced, delivered, frames, clocks = await _run_s5_rate_case(
+        dut, prod_bp=6, sink_bp=24, cycles=4000)
+    dut._log.info("unmatched: produced=%d delivered=%d frames=%d clocks=%d",
+                  produced, delivered, frames, clocks)
+    assert produced >= 60, f"only {produced} producer frames in window"
+    assert delivered > 0, "sink delivered nothing under rate mismatch"
+    assert delivered < produced - 20, (
+        f"unmatched-rate stream was expected to drop frames: produced "
+        f"{produced}, delivered {delivered}")
+    assert frames - delivered <= 1, (
+        f"sink frame framing mismatch: frames {frames}, complete {delivered}")

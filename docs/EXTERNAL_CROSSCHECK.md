@@ -133,10 +133,11 @@ and the RTL already detects SE0 (`C_USB_SE0`, `pe_engine.v:347`). What it does
 `DATA`, and side-sets apply once per instruction, while a low-speed bit moves
 D- between driven-low (K) and released-high (J). The bit stream is also owned
 by the hardware stuffer, so a program cannot predict the stuffed bits in order
-to drive the pair itself. `LINE_SPEC 2` (USB SE0/EOP) is still a
-`sticky_config` halt (`pe_engine.v:938-945`). So USB-LS signalling needs a
-small RTL addition (a differential codec mode emitting J/K/SE0) *and* program
-work — it is not program-only, as `docs/DIFFERENTIATION.md:94` already says
+to drive the pair itself. `LINE_SPEC` was retired and replaced by `MATCH`
+(`docs/PRIMITIVES.md`); EOP/SE0 on a single line is done with `SET_PINS` and
+the `USB_SE0` condition. So USB-LS signalling on a real pair needs a small RTL
+addition (a differential codec mode emitting J/K/SE0) *and* program work — it
+is not program-only, as `docs/DIFFERENTIATION.md` already says
 ("No USB device stack. Packet-level reflexes only"). The implementation plan
 is `docs/USB_LS_PAIR_MODE.md`. Until then
 `nrzi_decode_dpll` in `verif/engine/test_usb.py` is the check, and it is ours.
@@ -181,7 +182,7 @@ python -c "import cocotbext.uart, cocotbext.spi, cocotbext.i2c; print('ok')"
 
 - `cocotb 2.0` removed `cocotb.clock.BaseClock`, and `cocotbext-spi 0.5.0`
   imports it. Use **`cocotbext-spi >= 0.6.2`**, or add the three-line shim at
-  the top of the test module. `test/requirements.txt` pins `cocotb==2.1.0`.
+  the top of the test module. `verif/requirements.txt` pins `cocotb==2.1.0`.
 - The two SPI APIs differ: `0.3.x` takes `SpiSignals(sclk=, mosi=, miso=, cs=)`;
   `0.6.x` takes `SpiBus.from_entity(dut)` / `from_prefix(dut, "spi0")` plus a
   `SpiConfig(word_width=, sclk_freq=, cpol=, cpha=, msb_first=)`. `cocotbext-uart`
@@ -267,10 +268,12 @@ Practical consequences:
 - The Windows build embeds Python 3.4 for decoders, so a decoder release that
   needs a newer interpreter is simply absent — `-L` is the authority for what
   this install can do.
-- WSL Ubuntu has `fst2vcd` now but **no iverilog/vvp and no cocotb**: the FSTs
-  in `build/waves` were produced elsewhere (OSS CAD Suite or the repo's Docker
-  image). Converting them needs only the one binary.
-- Pin the cocotb toolchain (`test/requirements.txt`: `cocotb==2.1.0`) and add
+- At the time of the external cross-check, WSL Ubuntu had `fst2vcd` but no
+  iverilog/cocotb, so those FSTs were produced in the OSS CAD Suite or Docker
+  image. The current Ubuntu-22.04 environment has the full OSS CAD Suite +
+  cocotb venv and produces the FSTs locally; conversion still needs only
+  `fst2vcd`.
+- Pin the cocotb toolchain (`verif/requirements.txt`: `cocotb==2.1.0`) and add
   `cocotbext-spi>=0.6.2`; the combination that works is the one where
   `import cocotbext.spi` succeeds before any test runs.
 - First run of any new install: `sigrok-cli -L`, then

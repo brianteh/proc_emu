@@ -13,7 +13,7 @@ COMPILE_ARGS += -DPE_SRAM_BEHAV
 
 SIM_BUILD = sim_build
 TOPLEVEL = tb_engine
-COCOTB_TEST_MODULES = test_engine,test_usb,test_madeup,test_crc32,test_stuff_thr,test_misc
+COCOTB_TEST_MODULES = test_engine,test_usb,test_madeup,test_crc32,test_stuff_thr,test_misc,test_spi_modes
 
 export PYTHONPATH := $(PWD)/../../tools$(if $(PYTHONPATH),:$(PYTHONPATH))
 

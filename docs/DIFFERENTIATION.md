@@ -65,7 +65,9 @@ Claims that can be checked in this repository, each with its evidence:
    full-duplex mode-0 SPI slave (`programs/spi_slave_io.asm` — MISO driven by
    `SHIFT_OUT ., 1`, per-bit watchdog with a `RESYNC` path) feeding and
    draining two routes at once; `test_translate_spi_uart_both_directions` and
-   `test_translate_spi_slave_resyncs_after_abort` in the top suite (17/17).
+   `test_translate_spi_slave_resyncs_after_abort` in the current top suite
+(49/49 on both simulators; the `17/17` figure in older notes was a snapshot
+before SPI-mode/bridge/capture/UVM additions).
 4. **An SRAM program store with a synchronous two-port fetch.** The macro is
    `RM_IHPSG13_2P_64x32_c2`, port A fetches, port B loads *and* prefetches
    the chained successor; the fetch gains a cycle (`S_FETCH2`), matched

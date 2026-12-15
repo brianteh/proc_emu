@@ -1,10 +1,12 @@
-# Manual Test Guide — Week 1–3
+# Manual Test Guide — Week 1–3 + current verification layers
 
-> Re-verified 2026-12-12. Everything below runs **inside WSL `kali-linux`**.
-> The Windows copy `D:\asic_workspace\protocol_emulator_janestreet\ttihp-verilog-template`
-> is canonical; `tools/*.sh` sync it to the WSL working copy `~/asic/protoemu`
-> before running anything, so always invoke the scripts by their `/mnt/d/...`
-> path.
+> Updated 2026-12-16. The scripts below run in the WSL/Linux working copy
+> `~/asic/protoemu` (`sync_wsl.sh` mirrors the canonical Windows checkout into
+> it; on this machine the active WSL distro is **Ubuntu-22.04**). The old
+> `kali-linux` references in dated sections describe the earlier parallel
+> hardening environment; prefer `tools/verify/run_all.sh` for current runs.
+> Current verification map and counts: `verif/README.md`; architecture:
+> `docs/VERIFICATION.md`.
 
 This guide has three layers:
 
@@ -30,15 +32,21 @@ A change counts only when the suite is green on **both** Icarus and Verilator
 (the F6 policy), and when planted defects turn the suite red (mutation
 checks). The one-command script enforces all of that.
 
-Current expected summary:
+Current expected summary (printed by `tools/verify/run_all.sh` / `verif/README.md`):
 
-| Gate | Expected |
+| Gate | Expected at 2026-12-16 |
 |---|---|
-| Icarus co-simulation | `TESTS=9 PASS=9 FAIL=0` |
-| Verilator co-simulation | `TESTS=9 PASS=9 FAIL=0` |
-| Mutation checks | 4/4 killed |
-| Synthesis probe | flop-store engine 228,798 µm²; core 84,400 µm² |
-| Overall | `RESULT ALL GREEN` |
+| Engine cocotb (Icarus + Verilator) | `44/44` each |
+| Chip-top cocotb (Icarus + Verilator) | `49/49` each |
+| Rust UVM-like layer (`cargo test`) | `34/34` |
+| SymbiYosys formal | `4/4` proofs pass |
+| Mutation suites | all six suites killed (`tools/verify/run_mutants.sh`) |
+| Lint | Verilator no WIDTH/LATCH/MULTIDRIVEN/UNOPTFLAT/CASEINCOMPLETE |
+| Synthesis probe (if enabled) | `SYNTH_PROBE_OK` (numbers depend on current RTL) |
+| Overall | `RESULT: ALL GREEN` |
+
+Historical counts in the Week-1/Week-2/Week-3 steps below (`TESTS=9`, `TESTS=5`)
+are snapshots of those weeks; use the counts printed by the current run.
 
 ---
 
@@ -47,7 +55,7 @@ Current expected summary:
 Open WSL and source the environment:
 
 ```bash
-wsl -d kali-linux
+wsl -d Ubuntu-22.04
 source /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template/env.sh
 ```
 
@@ -87,45 +95,39 @@ second copy.
 ## 2. One-command re-verification
 
 ```bash
-bash /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template/tools/verify_w1w2.sh
+bash /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template/tools/verify/run_all.sh
 ```
 
 It runs, in order:
 
-1. assembly of all six programs (`uart_tx`, `uart_rx`, `spi_master`,
-   `i2c_master`, `usb_tx`, `usb_rx`);
-2. the seven cocotb suites on Icarus;
-3. the seven cocotb suites on Verilator;
-4. the four mutation checks;
-5. the yosys synthesis probe on the IHP CMOS5L worst corner.
-
-Expected tail:
-
-```text
-==================================================================
- VERDICT
-==================================================================
-  Icarus     TESTS=9 PASS=9 FAIL=0
-  Verilator  TESTS=9 PASS=9 FAIL=0
-  Mutants    4 killed / 4 run
-  Synth      Chip area for module '\pe_engine': 84399.651000
-  Log        /home/twj/asic/protoemu/build/logs/verify_w1w2.log
-  RESULT     ALL GREEN
-```
+1. Verilator lint gate (`tools/verify/run_lint.sh`);
+2. assembly of all `programs/*.asm` and the engine + chip-top cocotb suites on
+   Icarus and Verilator (`tools/verify/run_cocotb.sh`);
+3. the Rust UVM-like layer (`tools/verify/run_rust_uvm.sh`);
+4. the four SymbiYosys formal proofs (`tools/verify/run_formal.sh`);
+5. all six mutation suites (`tools/verify/run_mutants.sh`);
+6. optional synthesis probes (`tools/w1_build.sh --synth` + top synth) unless
+   `--no-synth` is passed.
 
 Useful options:
 
 ```bash
-# skip the ~2-minute yosys probe
-bash .../tools/verify_w1w2.sh --no-synth
-
-# skip the mutation runs (four extra suites)
-bash .../tools/verify_w1w2.sh --no-mutants
+bash .../tools/verify/run_all.sh --no-mutants --no-synth
+bash .../tools/verify/run_cocotb.sh engine both
+bash .../tools/verify/run_cocotb.sh top icarus
+bash .../tools/verify/run_rust_uvm.sh
+bash .../tools/verify/run_formal.sh
 ```
 
-The full log is kept at `~/asic/protoemu/build/logs/verify_w1w2.log`
-(WSL side). `build/` is excluded from the sync, so it will not be
-overwritten by `sync_wsl.sh`.
+Each runner prints a machine-readable summary line (`COCOTB PASS ...`,
+`RUST_UVM_ALL_PASS`, `FORMAL_ALL_PASS`, `ALL_MUTATION_SUITES_PASS`,
+`VERILATOR_LINT_PASS`) and keeps logs under `build/logs/` in the WSL copy.
+`build/` is excluded from the sync, so logs are not overwritten by
+`sync_wsl.sh`.
+
+Legacy Week-1/2/3 commands (`tools/verify_w1w2.sh`, `tools/w3_build.sh`) still
+work for old records but print historical suite totals; the counts above are
+authoritative for the current tree.
 
 ---
 
@@ -133,8 +135,8 @@ overwritten by `sync_wsl.sh`.
 
 Week 1 covers the ISA, assembler, golden model, the engine's UART path,
 the two-simulator co-simulation and the synthesis decision. The engine
-tests live in `verif/engine/`; they are independent of the Tiny Tapeout
-template test (`test/`), which exercises the smoke design instead.
+tests live in `verif/engine/`; the stale Tiny Tapeout template smoke bench
+was removed (`test/` is now a pointer README to `verif/`).
 
 ### 3.1 Assemble a program and inspect the output
 
@@ -330,12 +332,13 @@ worse than no check).
 
 ```bash
 rm -rf sim_build results.xml
-make -B SIM=icarus          # 9 suites
+make -B SIM=icarus          # all engine modules
 rm -rf sim_build results.xml
-make -B SIM=verilator       # 9 suites
+make -B SIM=verilator       # all engine modules
 ```
 
-Expected: `TESTS=9 PASS=9 FAIL=0` on both.
+Expected current result: `TESTS=44 PASS=44 FAIL=0` on both (earlier Week-2
+notes recorded `TESTS=9`; modules were added since).
 
 ### 4.7 Mutation checks — planted defects must turn the suite red
 
@@ -405,28 +408,33 @@ portability problems that the simulators forgive (F20).
 
 Week 3 adds the chip top: host SPI slave, register file, program loader,
 three engines, host FIFOs, the 4×4 bridge and the system toolchain; plus
-packet chaining for the USB packet. The engine suite grows to nine tests
-and the chip-top suite has five.
+packet chaining for the USB packet. The suites have since grown to **44
+engine tests** and **49 chip-top tests** (including the SPI-mode and bridge
+matrix, capture, CPU port, match, and rate tests).
 
 ### 4A.1 One command
 
 ```bash
-bash /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template/tools/w3_build.sh
+bash /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template/tools/verify/run_all.sh
 ```
 
-Expected verdict:
+Expected current verdict highlights:
 
 ```text
- engine (Icarus)    TESTS=9 PASS=9 FAIL=0
- engine (Verilator) TESTS=9 PASS=9 FAIL=0
- top    (Icarus)    TESTS=5 PASS=5 FAIL=0
- top    (Verilator) TESTS=5 PASS=5 FAIL=0
- mutants            2b: 4 killed; W3: 4 killed
- RESULT             ALL GREEN
+VERILATOR_LINT_PASS
+COCOTB PASS engine/icarus TESTS=44 PASS=44 FAIL=0 SKIP=0
+COCOTB PASS engine/verilator TESTS=44 PASS=44 FAIL=0 SKIP=0
+COCOTB PASS top/icarus TESTS=49 PASS=49 FAIL=0 SKIP=0
+COCOTB PASS top/verilator TESTS=49 PASS=49 FAIL=0 SKIP=0
+RUST_UVM_ALL_PASS
+FORMAL_ALL_PASS (4/4 harnesses: capture, fifo, config_crc, bridge)
+ALL_MUTATION_SUITES_PASS
+RESULT: ALL GREEN
 ```
 
-Options: `--no-synth`, `--no-mutants`. The log is
-`~/asic/protoemu/build/logs/verify_w3.log`.
+Options: `--no-synth`, `--no-mutants`, `--no-rust`, `--no-formal`. The full
+log is `~/asic/protoemu/build/logs/verify_all.log`. `tools/w3_build.sh` is the
+legacy Week-3 package and still prints the old suite counts when run alone.
 
 ### 4A.2 Chip-top suite one test at a time
 
@@ -703,17 +711,18 @@ Week-4 record (timing, area, DRC/LVS, GL, precheck) is in
 ## 8. Checklist
 
 - [ ] `source env.sh` prints the PDK banner
-- [ ] `bash tools/verify_w1w2.sh` → `RESULT ALL GREEN`
-- [ ] Week 1: `uart_tx` decodes `A7 53 00`; `uart_rx` receives `3C C3 5A`
-- [ ] Week 2: SPI `A5 5A` ↔ `C3 3C`; I²C `A0`/`77`/`5A` + stretch
-- [ ] Week 2: USB TX wire CRC `0x56AC`; RX good `0x3F9D`; corrupt halts
-- [ ] Week 3: `bash tools/w3_build.sh` → `RESULT ALL GREEN`
-- [ ] Week 3: top suite 5/5 (host SPI, loader, bridge, zero-host loopback)
-- [ ] Week 3: `python3 tools/sysgen_selftest.py` → `SYSGEN_SELFTEST_OK`
-- [ ] Week 3: chained TX = 41 wire bits on an exact 8-cycle grid
-- [ ] Week 3: chained RX verifies with the DPLL off (`usb_rx_chain`)
-- [ ] Mutation checks: 2b 4/4 and Week-3 4/4 killed
-- [ ] Synthesis: core ≤ 84.4k µm², `SYNTH_PROBE_OK`
+- [ ] `bash tools/verify/run_all.sh` → `RESULT: ALL GREEN` (or run layers individually)
+- [ ] Engine cocotb: **44/44** on Icarus and Verilator (same for chip top **49/49**)
+- [ ] SPI modes 0..3 master/slave pass; bridge matrix 17/17 in Python and Rust
+- [ ] UART `uart_tx` decodes `A7 53 00`; `uart_rx` receives `3C C3 5A`
+- [ ] I²C `A0`/`77`/`5A` + stretch; USB TX wire CRC `0x56AC`, RX good `0x3F9D`, corrupt halts
+- [ ] `bash tools/verify/run_rust_uvm.sh` → `RUST_UVM_ALL_PASS` (34/34)
+- [ ] `bash tools/verify/run_formal.sh` → `FORMAL_ALL_PASS` (4/4)
+- [ ] `bash tools/verify/run_mutants.sh` → `ALL_MUTATION_SUITES_PASS`
+- [ ] `python3 tools/sysgen_selftest.py` → `SYSGEN_SELFTEST_OK`
+- [ ] `bash tools/verify/run_lint.sh` → `VERILATOR_LINT_PASS`
+- [ ] Week 3: chained TX = 41 wire bits on an exact 8-cycle grid; chained RX verifies DPLL off
+- [ ] Optional synthesis probe → `SYNTH_PROBE_OK` / top synth area logged
 - [ ] `bash tools/wave.sh all --no-gui` → `WAVE_CAPTURE_OK (7 cases)`
 - [ ] `python3 tools/wave_check.py` → `WAVE_CHECK_OK`
 - [ ] Open at least one FST in GTKWave and match the table in §5.4

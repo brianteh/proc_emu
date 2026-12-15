@@ -20,12 +20,12 @@ Branch: `feat/three-engine-sram` (off `main` at `d6b7d57`).
   `prog[pc+2]` is prefetched into `pf_next`, so the chained bit grid does
   not stretch.
 
-## Verification (both suites green)
+## Verification (snapshot at the SRAM variant landing; both suites green)
 
-| Suite | Result |
+| Suite | Result at that date |
 |---|---|
-| `verif/engine` (cocotb, cycle-exact vs golden) | **25/25 PASS** |
-| `verif/top` (chip top + translations) | **15/15 PASS** |
+| `verif/engine` (cocotb, cycle-exact vs golden) | **25/25 PASS** (current tree 44/44 both sims) |
+| `verif/top` (chip top + translations) | **15/15 PASS** (current tree 49/49 both sims) |
 
 The extra fetch cycle is absolute, so the bit-banged receivers that were
 tuned at a heavily scaled `BP = 16` now sample at the bit edge; those tests

@@ -48,8 +48,12 @@ board's clock. The design closes timing at 60 MHz.
 
 The RTL is verified by cycle-exact co-simulation against a Python reference
 model (`tools/golden.py`) for every engine program, by chip-top tests for the
-host bus, loader, bridge and zero-host path, and by gate-level simulation of
-the hardened netlist.
+host bus, loader, bridge and zero-host path (including UART/I²C/SPI-mode 0–3
+bridging and matched vs unmatched rate tests), by a Rust UVM-like test layer
+driving the Verilated top, by four SymbiYosys formal proofs (capture, FIFO,
+config/CRC, bridge/pin conflict), by Verilator lint and planted-defect mutation
+suites, and by gate-level simulation of the hardened netlist. See
+`verif/README.md` and `docs/VERIFICATION.md`.
 
 ## External hardware
 

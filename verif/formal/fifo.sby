@@ -1,0 +1,15 @@
+[options]
+mode prove
+depth 8
+
+[engines]
+smtbmc z3
+
+[script]
+read_verilog -formal -DFORMAL -DPE_SRAM_BEHAV -sv pe_engine.v pe_sram_64x32.v fifo_formal.v
+prep -top fifo_formal
+
+[files]
+fifo_formal.v
+../../src/pe_engine.v
+../../src/pe_sram_64x32.v

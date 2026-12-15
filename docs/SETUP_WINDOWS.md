@@ -54,8 +54,12 @@ is needed.
 python3 -m venv ~/ttsetup/venv
 source ~/ttsetup/venv/bin/activate
 cd /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template
-pip install -r test/requirements.txt          # cocotb==2.1.0, pytest
+pip install -r verif/requirements.txt         # cocotb==2.1.0, pytest
 pip install "cocotbext-spi>=0.6.2" cocotbext-uart cocotbext-i2c   # optional
+
+# Rust UVM-like layer (optional layer, required to run run_rust_uvm.sh):
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+# SymbiYosys (`sby`), z3, bitwuzla, yosys come with OSS CAD Suite above.
 ```
 
 ## 5. The repo: Windows tree, WSL working copy
@@ -120,8 +124,9 @@ the VCD (`tools/fst_to_vcd.py`).
 
 ```bash
 cd ~/asic/protoemu
-bash tools/verify_w1w2.sh      # engine suites + mutants; needs OSS CAD Suite + venv
-bash run_rtl_test.sh           # top suite
+bash tools/verify/run_all.sh   # all layers; needs OSS CAD Suite + venv (+ Rust for that layer)
+PATH="$HOME/.cargo/bin:$PATH" bash tools/verify/run_rust_uvm.sh
+bash tools/verify/run_cocotb.sh all both
 bash tools/wave.sh uart_tx     # FST + GTKWave
 python3 tools/fst_to_vcd.py build/waves/uart_tx.icarus.fst
 ```
@@ -152,5 +157,6 @@ Expected outcomes and the decoder commands are in `docs/SETUP.md` §4 and
 - `wsl -l -v` → version 2
 - `which iverilog verilator` → under `~/tools/oss-cad-suite/bin`
 - `source env.sh` → prints `env ready: ...` and lands in `~/asic/protoemu`
-- `bash tools/verify_w1w2.sh` → suites PASS, `ALL_MUTANTS_KILLED`
+- `bash tools/verify/run_all.sh --no-synth` → `RESULT: ALL GREEN`
+- `which sby cargo` → OSS CAD Suite `sby` and `~/.cargo/bin/cargo`
 - `docker run --rm hello-world` (if hardening)

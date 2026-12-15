@@ -10,41 +10,79 @@ protocols that didn't exist at tape-out — are firmware, not silicon.
 
 Scope note: USB low-speed is a **single-line packet reflex** today (NRZI,
 stuffing, CRC, both directions). A real D+/D− pair needs one small RTL
-increment, planned in `docs/USB_LS_PAIR_MODE.md`.
+increment, proposed in `docs/USB_LS_PAIR_MODE.md` (updated for the current
+`CODEC_CFG` map; not implemented).
 
 ## Start here
 
-**[`docs/INDEX.md`](docs/INDEX.md) is the map** — reading paths by role, which
-configuration each document describes, the conventions, and a "where to find X"
-lookup. The short path for a new collaborator:
+**[`docs/INDEX.md`](docs/INDEX.md) is the documentation map** — current vs
+historical documents, reading paths, conventions, and a "where to find X"
+lookup. For verification, **[`verif/README.md`](verif/README.md)** is the map.
 
-1. `docs/SETUP.md` — install the toolchain; Windows and Linux each have a
-   step-by-step guide (`SETUP_WINDOWS.md`, `SETUP_LINUX.md`). Do this first.
-2. `docs/LIMITATIONS.md` — what the chip is, and what it is not.
-3. `docs/ISA.md` — the 32-bit microcode a protocol is written in (frozen v0).
-4. `docs/DATA_PATH.md` — how a byte moves: two FIFOs, the shifter, the crossbar.
-5. `docs/VERIFICATION.md` — how anything here is proven, and what is not proven.
-6. `docs/CAPABILITY_TRANSLATOR.md` — emulator *and* translator, and why that is
-   a byte-level differential test.
-7. `docs/DIFFERENTIATION.md` — what is new here, and what is not claimed.
-8. `docs/PRIMITIVES.md` — which hardware helpers generalise (the CRC is a
-   parameterised LFSR), which was dead (`LINE_SPEC` → `MATCH`), and what to add
-   next, ranked against the cost of a re-harden.
-9. `docs/EDGE_CAPTURE.md` — how to record an undescribed bus on chip and let
-   the host CPU classify, decode or break it (plan, not built).
-10. `docs/DRT_CONVERGENCE.md` — why the SRAM harden plateaus at ~2.3 k
-    violations (98 % of them on Metal4, colliding with the power grid), and the
-    ranked list of changes that could actually move it.
-11. `docs/VIEWING_LAYOUT.md` — how to actually look at a run: the OpenROAD web
-    viewer on any ODB, headless screenshots of it with `agent-browser`, and what
-    is (and is not) on disk while detailed routing is in flight.
-12. `docs/IHP_SRAM_INTEGRATION.md` — what makes the IHP SRAM easy or impossible
-    for detailed routing in a compact tile: the macro's own pin/obstruction
-    numbers, the reference design that hardened the same tile at zero DRC, and
-    two floorplans ready to apply.
-13. `docs/SHARED_STORE_PROPOSAL.md` — proposal only: one 256×32 SRAM with three
-    64-word windows instead of three macros, the address arithmetic, the port
-    bandwidth budget that decides it, and what it would change in the claims.
+Short path:
+
+1. `docs/SETUP.md` — toolchain overview; Windows and Linux guides are
+   `SETUP_WINDOWS.md` / `SETUP_LINUX.md`.
+2. `docs/ISA.md` — the 32-bit microcode a protocol is written in (frozen v0).
+3. `docs/DATA_PATH.md` — how a byte moves: two FIFOs, the shifter, the crossbar.
+4. `verif/README.md` + `docs/VERIFICATION.md` — how everything is tested and
+   what is not proven.
+5. `docs/CAPABILITY_TRANSLATOR.md` + `docs/DIFFERENTIATION.md` — emulator and
+   translator, and the claims this entry defends.
+6. `docs/LIMITATIONS.md` — envelope of the recorded **2-engine flop harden**;
+   the working tree (`src/`) builds the **3-engine SRAM** variant with edge
+   capture (`docs/SRAM_VARIANT.md`, `docs/EDGE_CAPTURE.md`).
+
+## What is implemented (current tree)
+
+| Feature | Status |
+|---|---|
+| UART TX/RX 8N1, SPI master/slave **modes 0, 1, 2, 3**, I²C master open-drain write/read with clock stretch | Implemented as `.asm` programs, tested in cocotb and Rust UVM-like layer |
+| 4×4 on-chip byte bridge (3 engines + host) | Implemented; tested for **UART↔SPI modes 0–3**, **SPI slave modes 0–3→UART**, **UART↔I²C**, **SPI modes 0–3↔I²C**; **matched vs unmatched sustained data-rate** cases included |
+| Host SPI loader/register file, host FIFOs, CPU byte port | Implemented and tested |
+| Edge capture on engine 2's 64×32 SRAM | **Implemented** (arm/dump/full/overrun/start guard, UART decode from capture log; not a plan) |
+| CRC-32/reflected, programmable stuff threshold, MATCH, LOAD_CNT/DEC_JNZ/FLAG_SYNC | Implemented, verified by co-sim + mutants, covered by formal/CRC checks |
+| Rust UVM-like verification layer (`verif/uvm_rs/`) | Implemented: Verilator C++ FFI, transactions, sequencer, driver/monitor/agent, scoreboard, coverage, Env; **34 tests** |
+| SymbiYosys formal verification (`verif/formal/`) | Implemented: **4 k-induction proofs** (capture, FIFO, config/CRC, bridge/pin conflict) |
+| USB low-speed | Single-line protocol pieces/reflex in simulation; real D+/D− pair mode proposed only |
+
+## Verification at a glance
+
+Everything is reproducible from WSL/Linux with:
+
+```bash
+bash tools/verify/run_all.sh                 # full verification
+bash tools/verify/run_all.sh --no-mutants --no-synth
+```
+
+Individual layers:
+
+```bash
+bash tools/verify/run_lint.sh                # Verilator lint gate
+bash tools/verify/run_cocotb.sh all both     # engine + top, Icarus + Verilator
+bash tools/verify/run_rust_uvm.sh            # Rust UVM-like cargo test (FFI to Verilated pe_top)
+bash tools/verify/run_formal.sh              # SymbiYosys sby proofs
+bash tools/verify/run_mutants.sh             # planted RTL defects -> suites must go red
+```
+
+Latest full pass (2026-12-16, WSL Ubuntu-22.04):
+
+- Engine cocotb suite: **44/44** on Icarus and **44/44** on Verilator (cycle-exact
+  against `tools/golden.py` plus wire-level peers; includes SPI modes 0–3).
+- Chip-top cocotb suite: **49/49** on Icarus and **49/49** on Verilator
+  (includes `test_protocol_bridge.py`: 17 bridge-mode tests, and S5 rate
+  matched sustained 45 produced/44 delivered vs unmatched 102 produced/22
+  delivered with intact delivered words).
+- Rust UVM-like layer: **34/34** tests pass (`cargo test`: 3 unit + 4
+  host/UART/I²C + 8 SPI master/slave modes 0–3 + 17 bridge + 2 rate tests).
+- SymbiYosys: **4/4** harnesses pass (`capture`, `fifo`, `config_crc`, `bridge`).
+- Verilator lint: no errors and no `WIDTH*` / `LATCH` / `MULTIDRIVEN` /
+  `UNOPTFLAT` / `CASEINCOMPLETE` warnings (remaining notices are the
+  pre-existing 22 BLKSEQ, 21 UNUSEDSIGNAL, 1 UNUSEDPARAM style items).
+- Formal verification drove two RTL corrections in `src/pe_engine.v`:
+  simultaneous capture-arm + engine-start is refused, and FIFO clear
+  (`ENG_CTRL[2]`) atomically overrides same-cycle pushes/pops at the single
+  FIFO update site (preventing pointer/count divergence, the F65 error class).
 
 Two numbers look contradictory until you know the configurations: this tree
 builds the **three-engine SRAM** variant (`src/config.json`, ≈50 % of the core),
@@ -52,20 +90,12 @@ while the measured **harden of record** is the **two-engine flop** configuration
 (712,741 µm² = 58.99 %, WNS +1.2463 ns, `docs/W4_PROGRESS.md`).
 `docs/INDEX.md` §"Which configuration are you reading about?" says which
 documents describe which, and every result should be quoted with its
-configuration.
+configuration. Historical counts in the week records are snapshots at their
+dates; the current counts are the ones printed by the commands above.
 
-Reproduce the whole Week-1/Week-2 state with one command:
-`bash tools/verify_w1w2.sh`. Reproduce Week 3 (both suites, both
-simulators, all mutants, both synthesis probes) with
-`bash tools/w3_build.sh`. Week 4 is the ASIC record: `bash run_rtl_test.sh`,
-then `bash run_harden.sh`, `bash run_gl_test.sh` and `bash run_precheck.sh`
-(Docker Desktop with the cached LibreLane image is required for the harden).
-Capture a waveform and open it in GTKWave with
-`bash tools/wave.sh <case>`; validate the save files with
-`python3 tools/wave_check.py`. Convert a captured FST into a VCD an external
-decoder can read with `python3 tools/fst_to_vcd.py build/waves/<case>.fst`
-(`docs/EXTERNAL_CROSSCHECK.md`). The full manual procedure, expected outputs
-and per-signal waveform checks are in `docs/MANUAL_TESTING.md`.
+Legacy entry points still work for old notes: `bash tools/verify_w1w2.sh`,
+`bash tools/w3_build.sh`, `bash run_rtl_test.sh`. Waveform capture/GTKWave and
+FST→VCD conversion are in `docs/MANUAL_TESTING.md` and `docs/EXTERNAL_CROSSCHECK.md`.
 
 ---
 
@@ -77,8 +107,9 @@ matters:
 - `info.yaml` declares `source_files` and `top_module` — update it when `src/`
   changes.
 - `docs/info.md` is the datasheet text shown on the chip page.
-- `test/` is the template's own cocotb bench; **this project's suites live in
-  `verif/`** (engine and chip top), as mapped in `docs/INDEX.md`.
+- `test/` is now only a pointer: the stale template smoke bench was removed and
+  **this project's suites live in `verif/`** (engine, chip top, Rust UVM-like,
+  formal), as mapped in `verif/README.md` and `docs/INDEX.md`.
 - **Provenance.** This project began from the Tiny Tapeout Verilog template
   (Apache-2.0). The template's 67 commits were removed when the repository
   history was re-rooted on 2026-12-13, so the commit authors no longer include

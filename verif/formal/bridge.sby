@@ -1,0 +1,17 @@
+[options]
+mode prove
+depth 12
+
+[engines]
+smtbmc z3
+
+[script]
+read_verilog -formal -DFORMAL -sv formal_engine_stub.v pe_top.v spi_slave.v pe_sync.v bridge_formal.v
+prep -top bridge_formal
+
+[files]
+bridge_formal.v
+formal_engine_stub.v
+../../src/pe_top.v
+../../src/spi_slave.v
+../../src/pe_sync.v

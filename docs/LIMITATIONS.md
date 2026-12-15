@@ -1,16 +1,17 @@
-# Limitations — 2 engines, 64-word flop store, FIFO depth 8
+# Limitations — 2-engine flop harden of record, FIFO depth 8
 
-> 2026-12-12. This is the **current ASIC harden candidate** (commit
-> `a52f9b6` and later): two engine slices, 64 × 32-bit **flop** program
-> stores, 8-byte engine/host FIFOs, 60 MHz, 8×4 tile. The third engine and
-> the SRAM program store are intentionally not in this configuration; they
-> are the long-term path (see `docs/W4_PROGRESS.md`, F27/F39).
+> 2026-12-12. **Historical record of the 2-engine flop harden of record**
+> (commit `a52f9b6` and later): two engine slices, 64 × 32-bit **flop**
+> program stores, 8-byte engine/host FIFOs, 60 MHz, 8×4 tile. Keep this as
+> the honest limitation record for that configuration; it is not a
+> description of the current working tree.
 >
-> **Configuration note.** This document describes the *2-engine harden of
-> record*. The working tree in `src/` builds the *3-engine SRAM* variant
-> (`docs/SRAM_VARIANT.md`, ≈50 % area). Both are true of their own
-> configuration; see `docs/INDEX.md` §"Which configuration are you reading
-> about?" before quoting a number.
+> **Configuration note.** The working tree in `src/` builds the **3-engine
+> SRAM** variant (`docs/SRAM_VARIANT.md`, ≈50 % area) and implements edge
+> capture in engine 2's SRAM (`docs/EDGE_CAPTURE.md`). Therefore statements
+> below such as "no third engine" or "Engine 2 has no logic" apply to the
+> recorded 2-engine harden, not to current `src/`. See `docs/INDEX.md`
+> §"Which configuration are you reading about?" before quoting a number.
 
 This document records what the configuration can and cannot do so the
 limitations are not discovered by a future protocol program.
@@ -28,7 +29,7 @@ limitations are not discovered by a future protocol program.
 | Host SPI | Mode 0, 5-byte transactions (`{R/W, addr}` + 4 data bytes) |
 | Clock / tile | 60 MHz target, 8×4 |
 | Area | **712,741 µm² = 58.99%** of the 1.208 mm² core (TT-flow synthesis) |
-| Top suite | 5/5 on Icarus and Verilator |
+| Top suite (snapshot at this record) | 5/5 on Icarus and Verilator; current tree 49/49 (see `verif/README.md`) |
 
 ## Supported
 

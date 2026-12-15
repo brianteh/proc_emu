@@ -25,6 +25,11 @@ fpga/output.txt
 **/sim_build/
 **/results.xml
 **/__pycache__/
+verif/uvm_rs/target/
+verif/formal/capture/
+verif/formal/fifo/
+verif/formal/config_crc/
+verif/formal/bridge/
 *.orig
 *.w3orig
 ~$*

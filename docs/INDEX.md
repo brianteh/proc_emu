@@ -44,9 +44,12 @@ So: `LIMITATIONS.md` says "two engines, no third engine" *because it describes
 the record*. The tree instantiates `u_e2`. Both statements are true of their
 own configuration. When you quote a result, say which one.
 
-Test-suite totals also move (`25/25`, `15/15`, `17/17` in different documents) —
-the suites grew between records. Use the count printed by the run, not by the
-doc.
+Test-suite totals also move (`25/25`, `15/15`, `17/17` in dated records) —
+the suites grew between records. The current tree's counts (engine **44/44**,
+chip-top **49/49** on both Icarus and Verilator, Rust UVM-like **34/34**,
+SymbiYosys **4/4**) are printed by the commands in `verif/README.md` and are
+the authoritative current figures; numbers inside week records and dated
+audits are snapshots of their own configurations.
 
 ## Reading paths
 
@@ -57,11 +60,20 @@ doc.
 path).
 
 **Verifying something**
-`VERIFICATION.md` (the layers and what each one proves) →
-`verif/engine/Makefile` and `verif/top/Makefile` (how a suite is run) →
-`DATA_PATH.md` → `MADEUP_PROTOCOLS.md` (co-sim, then bridge translation) →
-`EXTERNAL_CROSSCHECK.md` (decode with somebody else's implementation) →
+`verif/README.md` (map of all layers and commands) →
+`docs/VERIFICATION.md` (the layers and what each one proves) →
+`verif/engine/Makefile` and `verif/top/Makefile` (cocotb suites) →
+`verif/uvm_rs/README.md` (Rust UVM-like layer) →
+`verif/formal/README.md` (SymbiYosys proofs) →
+`DATA_PATH.md` → `MADEUP_PROTOCOLS.md` → `EXTERNAL_CROSSCHECK.md` →
 `MANUAL_TESTING.md` (waveforms).
+
+**Reviewing verification at a glance**
+`verif/README.md` / `docs/VERIFICATION.md` → run
+`bash tools/verify/run_all.sh` (logs under `build/logs/` in the WSL copy).
+The canonical verification entry points are grouped in `tools/verify/`; the
+legacy `tools/w1_build.sh`, `tools/verify_w1w2.sh`, `tools/w3_build.sh` and
+`run_rtl_test.sh` names are kept for old records.
 
 **Setting up a machine**
 `SETUP.md` (choose the platform) → `SETUP_WINDOWS.md` or `SETUP_LINUX.md` →
@@ -107,7 +119,6 @@ planning.
 |---|---|---|
 | `ISA.md` | frozen v0 | Instruction word, side-set, all 16 opcodes, conditions, config registers, loader contract |
 | `ASSISTIVE_PRIMITIVES.md` | current | The catalogue a new protocol is built from: codec, stuffer, DPLL, CRC, side-sets, conditions — and their limits |
-| `PRIMITIVES.md` | current | Review of the same primitives: what generalises (parameterised CRC), what was dead (LINE_SPEC → MATCH), ranked additions against a re-harden |
 | `VERILOG_RTL_GUIDELINES.md` | current | Talk outline + review checklist for synthesizable RTL in this repo, adapted from Teman's *How to write Synthesizeable RTL*, with an RTL line for every rule |
 | `RTL_AUDIT.md` | current | The checklist applied to every `src/*.v`: verdict per item, the two deliberate deviations, lint evidence, and F65 (host FIFO pointer width) |
 | `DATA_PATH.md` | current | End-to-end byte movement with cycle counts and RTL line references |
@@ -119,15 +130,23 @@ planning.
 | Document | Status | Contents |
 |---|---|---|
 | `MANUAL_TESTING.md` | current | Step-by-step runs, expected outputs, GTKWave layouts, per-signal checks |
-| `VERIFICATION.md` | current | The verification architecture: 17-signal cycle-exact co-sim, wire peers, chip-top suite, GL/SDF, outside decoders, 8 mutants, and what none of it proves |
-| `MADEUP_PROTOCOLS.md` | current | Three invented protocols (S5, A82, E5), cycle-exact co-sim, bridge translation, flow-control measurements |
+| `VERIFICATION.md` | current | The verification architecture: cycle-exact co-sim, wire peers, chip-top bridge/mode/rate suites, Rust UVM-like layer, SymbiYosys formal proofs, GL/SDF, outside decoders, mutants, and what none of it proves |
+| `EDGE_CAPTURE.md` | current (implemented 2026-12-15) | Edge capture in engine 2's 64×32 SRAM: ring format, host control/readout, tests, formal invariants, and the rejected flop-FIFO plan kept for history |
+| `PRIMITIVES.md` | current | Primitive generalisation review and eliminations: parameterised CRC/stuff_thr added, `LINE_SPEC` replaced by `MATCH`, bit-reverse dropped as redundant, COBS/SLIP and pulse-width rejected with reasons |
+| `MADEUP_PROTOCOLS.md` | current | Three invented protocols (S5, A82, E5), cycle-exact co-sim, bridge translation, flow-control/rate measurements |
 | `TRANSLATION_TOPOLOGY.md` | current | Rule sheet for A→B: who is master, who owns the clock, pacing vs ready line |
 | `FLOW_CONTROL_STAGES.md` | current | Options for rate mismatch, with costs; the 16-byte route budget and loss conditions |
 | `CPU_PORT.md` | current | A byte path on engine pins (`cpu_port.asm`), ~4× the host register bus |
 | `EXTERNAL_CROSSCHECK.md` | current | Breaking the self-consistency circle: sigrok on existing dumps, third-party cocotb VIP, real hardware |
 | `USB_LS_PAIR_MODE.md` | **proposed** | The next RTL increment: drive a real USB low-speed D+/D− pair (J/K/SE0) |
 
-### Records (chronological, historical)
+### Records and rationale (chronological, historical — kept intentionally)
+
+These are **not stale current-state docs to delete**: they record the
+thought process, rejected alternatives and eliminations (LINE_SPEC → MATCH,
+bit-reverse redundancy, COBS/SLIP/pulse-width rejection, DRT/tie-cell/
+TopMetal1 experiments, F-numbered defects). Where a record's counts or
+configuration are dated, the current figures are in `verif/README.md`.
 
 | Document | Status | Contents |
 |---|---|---|
@@ -162,6 +181,7 @@ planning.
 | Why is there no NVM / why load every power-up? | `info.md`, `HOST_INTERFACE.md` |
 | How do I check a protocol with an outside tool? | `EXTERNAL_CROSSCHECK.md` (sigrok, cocotbext, real hardware) |
 | How do I install the toolchain / why won't a suite run? | `SETUP.md`, then `SETUP_WINDOWS.md` or `SETUP_LINUX.md` |
+| How do I run all verification in one command? | `verif/README.md`, `tools/verify/run_all.sh` |
 | What does a test prove, and how do I add one? | `VERIFICATION.md` (§11 is the checklist) |
 | How do I know a test is not vacuous? | `VERIFICATION.md` §8 (mutants and refusals) |
 | Why does USB stop at one line? | `USB_LS_PAIR_MODE.md`, `EXTERNAL_CROSSCHECK.md` §USB |
@@ -201,12 +221,20 @@ Rules the documents follow, and you should too:
 ```text
 src/            RTL: pe_engine (core), pe_top (chip top), pe_sram_64x32,
                 pe_sync, spi_slave, project.v (TT wrapper), config.json (flow)
-programs/       microcode: UART, SPI, I2C, USB-LS reflex, CPU port, made-up protocols
+programs/       microcode: UART, I2C, SPI modes 0..3 master/slave, USB-LS reflex,
+                CPU port, made-up protocols
 verif/engine/   one engine + synchroniser, co-sim against tools/golden.py
 verif/top/      whole chip: host SPI, register file, 3 engines, bridge
-tools/          asm.py, golden.py, sysgen.py, wave.sh, fst_to_vcd.py, ...
+verif/uvm_rs/   Rust UVM-like layer (Verilator C++ FFI, agents/scoreboards/coverage)
+verif/formal/   SymbiYosys harnesses/proofs (capture, FIFO, config/CRC, bridge)
+verif/README.md map of verification layers, suites, commands and counts
+test/           pointer README only (stale template smoke bench removed)
+tools/          asm.py, golden.py, sysgen.py (core toolbench)
+tools/verify/   canonical runners: run_all.sh, run_lint.sh, run_cocotb.sh,
+                run_rust_uvm.sh, run_formal.sh, run_mutants.sh
+tools/README.md map of tools and legacy entry points
 fpga/           Z7-Lite bench: header build, self-test bitstream, host SPI drivers
-docs/           this map plus the specs, rule sheets and week records
+docs/           this map plus specs, rule sheets, rationale and dated week records
 harden_artifacts/  the flow's output records (metrics, GDS, netlist)
 ```
 

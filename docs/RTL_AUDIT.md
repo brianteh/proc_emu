@@ -6,6 +6,17 @@
 > deviation, 1 qualified deviation**, and **three defects found and fixed**
 > (F65-F67), each with a regression test or a rebuild behind it.
 > Rules and rationale: `docs/VERILOG_RTL_GUIDELINES.md`.
+>
+> **Update 2026-12-16.** The dated audit below (F65–F69) is retained as the
+> rationale record. The current lint gate is `tools/verify/run_lint.sh`
+> (Verilator 5.055); it passes with no errors and no `WIDTH*` / `LATCH` /
+> `MULTIDRIVEN` / `UNOPTFLAT` / `CASEINCOMPLETE` warnings (remaining notices:
+> 22 BLKSEQ, 21 UNUSEDSIGNAL, 1 UNUSEDPARAM). SymbiYosys proofs in
+> `verif/formal/` also drove two RTL corrections after this audit: same-cycle
+> capture-arm + start gating, and atomic FIFO clear (`fifo_clear`) overriding
+> same-cycle push/pop at the single FIFO update site. Current suite counts:
+> engine 44/44, chip top 49/49 on both simulators, Rust UVM-like 34/34,
+> formal 4/4, mutation suites 26/26 killed.
 
 ## How it was checked
 
@@ -114,7 +125,11 @@ alone did not catch until lint and the append test were added:
   and `test_crc32_chained_append_zeroes_state` (`tools/crc32_mutants.sh`
   mutants 4 and 5 killed).
 
-## Results after the fixes (2026-12-15, CRC-32 + stuff_thr + capture + area/speed audit)
+## Results after the fixes (snapshot 2026-12-15, CRC-32 + stuff_thr + capture + area/speed audit)
+
+> The counts in this section are the dated snapshot at that audit; current
+> counts and the formal-driven fixes are in the update note at the top and in
+> `verif/README.md`.
 
 | Check | Icarus 11.0 (distro) | Verilator 5.055 (OSS) |
 |---|---|---|

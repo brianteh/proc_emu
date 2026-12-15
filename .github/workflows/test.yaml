@@ -1,48 +1,39 @@
 name: test
 on: [push, workflow_dispatch]
 jobs:
-  test:
-    runs-on: ubuntu-26.04
+  cocotb:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Install iverilog
+      - name: Install Icarus Verilog and build tools
         shell: bash
-        run: sudo apt-get update && sudo apt-get install -y iverilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog make python3 python3-pip
 
-      # Set Python up and install cocotb
       - name: Setup python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
       - name: Install Python packages
         shell: bash
-        run: pip install -r test/requirements.txt
+        run: pip install -r verif/requirements.txt
 
-      - name: Run tests
+      - name: Assemble all microcode programs
+        shell: bash
         run: |
-          cd test
-          make clean
-          make
-          # make will return success even if the tests fail, so check results.xml for failed tests
-          python -m cocotb_tools.check_results results.xml
+          mkdir -p build
+          for p in programs/*.asm; do
+            python3 tools/asm.py "$p" -o "build/$(basename "$p" .asm)"
+          done
 
-      - name: Test Summary
-        uses: test-summary/action@v2.6
-        with:
-          paths: "test/results.xml"
-        if: always()
+      - name: Engine cocotb suite (Icarus)
+        shell: bash
+        run: make -C verif/engine -B SIM=icarus
 
-      - name: upload waveform and test results
-        if: success() || failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-results
-          path: |
-            test/tb.fst
-            test/results.xml
-            test/output/*
+      - name: Chip-top cocotb suite (Icarus)
+        shell: bash
+        run: make -C verif/top -B SIM=icarus

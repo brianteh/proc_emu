@@ -209,13 +209,20 @@ as the bottleneck under the larger netlist; g14/g15/g16 refine the floorplan.
 The 2026-12-15 area/speed audit recovered ~7.7 kµm² per engine (~23 kµm² over
 three engines) to keep the additions inside the tile budget.
 
-**Closure evidence for rejected items:** #3, COBS/SLIP, pulse-width and
-bit-reverse add **no RTL**, so they have no lint or area delta by
-construction. The baseline they leave untouched was re-verified after the
+**Closure evidence for rejected items (snapshot 2026-12-15):** #3, COBS/SLIP,
+pulse-width and bit-reverse add **no RTL**, so they have no lint or area delta
+by construction. The baseline they leave untouched was re-verified after the
 area/speed audit: engine suite **36/36** on Icarus and Verilator, top suite
 **30/30** on both, mutants **26/26 killed**, lint with no WIDTH warnings
 (22 BLKSEQ, 21 UNUSEDSIGNAL, 1 UNUSEDPARAM), and the final measured core area
 is **CAPTURE=1 107,425.2 µm²; CAPTURE=0 101,996.7 µm²**.
+
+> **2026-12-16 note.** These eliminations/rejections stand unchanged. Later
+> verification additions (SPI modes 0..3, UART/I²C/SPI bridge matrix, Rust
+> UVM-like layer, SymbiYosys proofs + two formal-driven RTL fixes) grew the
+> suites to engine 44/44, chip top 49/49 on both simulators, Rust 34/34, formal
+> 4/4 (see `verif/README.md`). The dated counts above are retained as the
+> closure record for the primitive batch.
 
 **Final decisions for the remaining helpers (2026-12-15):**
 

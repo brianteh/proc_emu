@@ -83,6 +83,23 @@ module pe_engine #(
     output reg            sticky_stuff,     // 2b
     output reg            sticky_crcerr,   // 2b
     output reg            irq
+`ifdef FORMAL
+    ,
+    // Formal-only observation outputs (absent from synthesis/simulation).
+    // They expose internal invariants to the SymbiYosys harness without
+    // changing any behaviour or the normal module interface.
+    output wire [4:0]     dbg_tx_diff,
+    output wire [4:0]     dbg_rx_diff,
+    output wire [8:0]     dbg_crc_ctrl,
+    output wire [5:0]     dbg_crc_w,
+    output wire [31:0]    dbg_crc_poly,
+    output wire [31:0]    dbg_crc_mask,
+    output wire [31:0]    dbg_crc_poly_m,
+    output wire [31:0]    dbg_crc_base_m,
+    output wire [31:0]    dbg_crc_fb0,
+    output wire [31:0]    dbg_crc_fb1,
+    output wire [3:0]     dbg_stuff_thr
+`endif
 );
 
   // ---------------------------------------------------------------- states
@@ -357,6 +374,11 @@ module pe_engine #(
 
   // ---------------------------------------------------------------- FIFOs
   localparam PTRW = $clog2(FIFO_DEPTH);
+  // ENG_CTRL clear is a synchronous FIFO reset.  It must override every
+  // same-cycle push/pop (host, bridge, or engine core), not just the pointer
+  // assignments in the config case: otherwise the pointer and count could
+  // see different winners and disagree.  Formal harness: verif/formal.
+  wire fifo_clear = cfg_wr && (cfg_waddr == CFG_ENG_CTRL) && cfg_wdata[2];
 
   reg [7:0] tx_mem [0:FIFO_DEPTH-1];
   reg [PTRW-1:0] tx_wr_ptr, tx_rd_ptr;
@@ -682,11 +704,11 @@ module pe_engine #(
       cap_armed   <= 1'b0;
     end else begin
       // ---------------- host-side FIFO ports (live even when halted)
-      if (tx_push && !tx_full) begin
+      if (tx_push && !tx_full && !fifo_clear) begin
         tx_mem[tx_wr_ptr] <= tx_byte;
         tx_wr_ptr <= tx_wr_ptr + 1'b1;
       end
-      if (rx_pop && (rx_count_q != 5'd0))
+      if (rx_pop && (rx_count_q != 5'd0) && !fifo_clear)
         rx_rd_ptr <= rx_rd_ptr + 1'b1;
 
       // ---------------- edge capture (CAPTURE=1 instance only)
@@ -752,7 +774,10 @@ module pe_engine #(
             crc_resid[31:16] <= cfg_wdata[31:16];
           end
           CFG_ENG_CTRL: begin
-            if (cfg_wdata[0] && !cap_armed) begin
+            // An arm accepted in this same cycle also blocks start: the host
+            // must not be able to arm capture and start the engine together
+            // and leave both armed and running.
+            if (cfg_wdata[0] && !cap_armed && !(cap_arm && !running)) begin
               running_q <= 1'b1;
               running   <= 1'b1;
               state     <= S_FETCH;
@@ -772,10 +797,8 @@ module pe_engine #(
               running   <= 1'b0;
               release_pins;
             end
-            if (cfg_wdata[2]) begin
-              tx_rd_ptr <= {PTRW{1'b0}}; tx_wr_ptr <= {PTRW{1'b0}}; tx_count_q <= 5'd0;
-              rx_rd_ptr <= {PTRW{1'b0}}; rx_wr_ptr <= {PTRW{1'b0}}; rx_count_q <= 5'd0;
-            end
+            // cfg_wdata[2] (fifo_clear) is handled in the single FIFO update
+            // site below so it atomically overrides same-cycle push/pop.
           end
           default: ;
         endcase
@@ -1362,24 +1385,47 @@ module pe_engine #(
       end
 
       // ---------------- FIFO pointer/count updates (single site)
-      if (pop_tx_now) begin
-        tx_rd_ptr <= tx_rd_ptr + 1'b1;
-      end
-      tx_count_q <= tx_count_q
-                    + ((tx_push && !tx_full) ? 5'd1 : 5'd0)
-                    - ((pop_tx_now)          ? 5'd1 : 5'd0);
-
-      if (push_rx_now) begin
-        if (rx_count_q != FIFO_DEPTH[4:0]) begin
-          rx_mem[rx_wr_ptr] <= push_rx_byte;
-          rx_wr_ptr         <= rx_wr_ptr + 1'b1;
+      if (fifo_clear) begin
+        tx_rd_ptr <= {PTRW{1'b0}}; tx_wr_ptr <= {PTRW{1'b0}};
+        tx_count_q <= 5'd0;
+        rx_rd_ptr <= {PTRW{1'b0}}; rx_wr_ptr <= {PTRW{1'b0}};
+        rx_count_q <= 5'd0;
+      end else begin
+        if (pop_tx_now) begin
+          tx_rd_ptr <= tx_rd_ptr + 1'b1;
         end
+        tx_count_q <= tx_count_q
+                      + ((tx_push && !tx_full) ? 5'd1 : 5'd0)
+                      - ((pop_tx_now)          ? 5'd1 : 5'd0);
+
+        if (push_rx_now) begin
+          if (rx_count_q != FIFO_DEPTH[4:0]) begin
+            rx_mem[rx_wr_ptr] <= push_rx_byte;
+            rx_wr_ptr         <= rx_wr_ptr + 1'b1;
+          end
+        end
+        rx_count_q <= rx_count_q
+                      + ((push_rx_now && rx_count_q != FIFO_DEPTH[4:0]) ? 5'd1 : 5'd0)
+                      - ((rx_pop   && rx_count_q != 5'd0)               ? 5'd1 : 5'd0);
       end
-      rx_count_q <= rx_count_q
-                    + ((push_rx_now && rx_count_q != FIFO_DEPTH[4:0]) ? 5'd1 : 5'd0)
-                    - ((rx_pop   && rx_count_q != 5'd0)               ? 5'd1 : 5'd0);
     end
   end
+
+`ifdef FORMAL
+  wire [PTRW-1:0] dbg_tx_diff_w = tx_wr_ptr - tx_rd_ptr;
+  wire [PTRW-1:0] dbg_rx_diff_w = rx_wr_ptr - rx_rd_ptr;
+  assign dbg_tx_diff    = {{(5-PTRW){1'b0}}, dbg_tx_diff_w};
+  assign dbg_rx_diff    = {{(5-PTRW){1'b0}}, dbg_rx_diff_w};
+  assign dbg_crc_ctrl   = crc_ctrl;
+  assign dbg_crc_w      = crc_w;
+  assign dbg_crc_poly   = crc_poly;
+  assign dbg_crc_mask   = crc_mask;
+  assign dbg_crc_poly_m = crc_poly_m;
+  assign dbg_crc_base_m = crc_base_m;
+  assign dbg_crc_fb0    = crc_fb0;
+  assign dbg_crc_fb1    = crc_fb1;
+  assign dbg_stuff_thr  = stuff_thr;
+`endif
 
 endmodule
 

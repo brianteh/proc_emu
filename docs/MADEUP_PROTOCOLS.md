@@ -30,7 +30,9 @@ behavioural peer that trusts neither implementation decodes the wire.
 | `test_madeup_async8n2_rx_cosim` | two A82 frames driven on the input pin, both stop bits checked | PASS (BP=16) |
 | `test_madeup_extclk_capture_cosim` | 6 cycles/bit external clock vs `BIT_PERIOD` 16, 8 bits captured | PASS |
 
-Suite: **25/25** (`test_engine`, `test_usb`, `test_madeup`).
+Suite at the time of those measurements: 25/25 (`test_engine`, `test_usb`,
+`test_madeup`); the current engine suite is **44/44** on both simulators
+(`verif/README.md`) after adding SPI modes 0..3, CRC/stuff/misc probes.
 
 ## Translation through the bridge (`verif/top/test_translate.py`)
 
@@ -43,11 +45,18 @@ Two engines, invented protocols on both sides, host used only as the loader:
 | `test_translate_async_to_sync` | A82 received by engine 0 (16 cycles/bit) → bridge → S5 sent by engine 1 (8 cycles/bit) | PASS: `0x5A` received, sink sent `0x0B`, 1 CS frame / 5 SCLK rises |
 | `test_translate_sync_to_async_rate_mismatch` | S5 at 6 cycles/bit → bridge → A82 at 16 cycles/bit, one frame | PASS: `0x1C` transmitted |
 | `test_translate_sync_to_sync_matched_burst` | S5 @ 6 cycles/bit → S5 @ 16 cycles/bit, one frame | PASS: 1 CS frame, 5 SCLK rises delivered |
+| `test_bridge_rate_matched_sustained` | unpaced S5 producer bp16 → S5 sink bp10 over 4000 cycles | PASS: 45 produced / 44 delivered, 0 drops (sink keeps up) |
+| `test_bridge_rate_unmatched_sustained_drops` | unpaced S5 producer bp6 → S5 sink bp24 over 4000 cycles | PASS: 102 produced / 22 delivered; surplus dropped by buffer-then-drop bridge, delivered words intact |
 
 So all four class combinations are exercised: sync→async, async→sync,
-async→async, and sync→sync, each with at least one rate-mismatched variant.
+async→async, and sync→sync, each with at least one rate-mismatched variant;
+the last two tests pin sustained matched-vs-unmatched bridge behaviour rather
+than only a short burst. The Rust UVM-like layer mirrors them in
+`verif/uvm_rs/tests/rates.rs` with identical produced/delivered counts.
 
-Suite: **15/15** (`test_top` + `test_translate`).
+Suite at the time of those translations: 15/15 (`test_top` + `test_translate`);
+the current chip-top suite is **49/49** on both simulators after bridge-matrix,
+CPU-port, capture, and rate tests were added.
 
 ## Flow control for a sustained sync→sync mismatch
 

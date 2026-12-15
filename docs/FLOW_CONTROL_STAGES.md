@@ -1,8 +1,19 @@
 # Flow-control options for bridged protocols
 
-> 2026-12-13. Alternatives to absorb rate mismatch between two bridged
-> engines (or an engine and the host), ordered by cost. The shipped ASIC
-> sits at **Stage 0 / depth 8**; everything else is optional.
+> 2026-12-13, updated 2026-12-16. Alternatives to absorb rate mismatch between
+> two bridged engines (or an engine and the host), ordered by cost. This was
+> written against the **2-engine flop harden of record** (Stage 0 / depth 8).
+> The **current working tree** already has the SRAM program store and a third
+> engine (`docs/SRAM_VARIANT.md`, `docs/EDGE_CAPTURE.md`), but still has FIFO
+> depth 8 and the same **buffer-then-drop** bridge contract, so program-level
+> flow control / matched rates remain the only drop-free mechanisms there.
+>
+> The rate contract is now pinned by explicit top and Rust tests:
+> `test_bridge_rate_matched_sustained` (S5 producer 16 vs sink 10 bp: 45
+> produced, 44 delivered, 0 lost) and
+> `test_bridge_rate_unmatched_sustained_drops` (producer 6 vs sink 24 bp: 102
+> produced, 22 delivered, delivered words intact); Rust mirrors these in
+> `verif/uvm_rs/tests/rates.rs`.
 >
 > Context: the bridge is **buffer-then-drop**. There is no ready/valid toward
 > the wire; when a destination TX FIFO is full the bridge stops moving
@@ -20,9 +31,9 @@
 | **0** | Flow control in the **programs**: pace the producer, honour a ready pin, or XON/XOFF | none | program work | peer must cooperate; no silicon change | template `programs/spi_master_paced.asm` assembles; co-sim gate **green** |
 | **1** | Parameterise `FIFO_DEPTH`/`HOST_DEPTH`, add sticky host-TX-overflow flag | small, bench-only for the depth | days | low; ASIC config unchanged | not started |
 | **2** | ASIC FIFO **16** | config/parameter | one re-harden | moderate: ~68 % of core, placer handled 68 % before | not started |
-| **3** | **SRAM** program store per engine (256×32) | large: fetch pipeline + chain-prefetch redesign (W3 F27) | weeks | high: macro PDN, new DRC/LVS/precheck | not started |
-| **4** | **Third engine** as a flow-control shim | needs Stage 3 | weeks | high | not started |
-| — | **Do nothing**: keep rates matched | none | — | drops on mismatch | current ASIC |
+| **3** | **SRAM** program store per engine (64×32 two-port macro) | large: fetch pipeline + chain-prefetch redesign (W3 F27) | weeks | high: macro PDN, new DRC/LVS/precheck | **implemented in working tree** (`SRAM_VARIANT.md`); not in the 2-engine flop harden of record |
+| **4** | **Third engine** as a flow-control shim | needs Stage 3 | weeks | high | **third engine exists in working tree** (`u_e2`, also capture); not in 2-engine harden of record. A dedicated shim still needs program design |
+| — | **Do nothing**: keep rates matched | none | — | drops on mismatch | current bridge contract (both configurations) |
 
 ## Stage 0 — program-level flow control (no RTL)
 
@@ -445,8 +456,10 @@ host-visible (Stage 1), so a loss shows up as a missing byte, not a flag.
 - Its value is **programmable flow control** (credit counters, XON/XOFF,
   per-protocol turnaround), not buffer capacity: an engine holds only
   8 + 8 bytes of FIFO.
-- Engine 2 in the shipped build has **no logic** — do not route to
-  destination 2; it silently eats source bytes.
+- Engine 2 in the **2-engine harden of record** has no logic — do not route to
+  destination 2 there; it silently eats source bytes. The current working tree
+  (`src/`) instantiates `u_e2` with SRAM and capture, and `test_protocol_bridge.py`
+  exercises all three engines including SPI↔I²C bridging through engine 2.
 
 ## Decision guide
 

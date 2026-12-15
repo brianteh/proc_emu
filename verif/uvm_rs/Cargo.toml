@@ -1,0 +1,9 @@
+[package]
+name = "pe_uvm"
+version = "0.1.0"
+edition = "2021"
+build = "build.rs"
+description = "UVM-like Rust verification layer for the protocol emulator (drives Verilated pe_top through a C++ FFI)"
+
+[lib]
+path = "src/lib.rs"

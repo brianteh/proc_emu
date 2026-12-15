@@ -34,11 +34,14 @@ stays the codec's state *and* the D+ pin.
 
 ### 2.1 Config bit
 
-`CODEC_CFG` uses bits [9:0]; [15:10] are free (`pe_engine.v:248-254`).
+`CODEC_CFG` now uses bits [13:0]: `[9:0]` original codec/stuffer/DPLL/
+auto-clock/stretch/chain fields and **`[13:10]` = programmable `stuff_thr`**
+(added after this proposal). Bits **[15:14]** are free, so put `PAIR_EN` on
+**bit 14** (and keep bit 15 spare); do not use bit 10.
 
 | Bit | Name | Meaning |
 |---|---|---|
-| 10 | `PAIR_EN` | D+/D− pair mode: the DATA slot is D+, the CLK slot is D− |
+| 14 | `PAIR_EN` | D+/D− pair mode: the DATA slot is D+, the CLK slot is D− |
 
 Nothing else moves. `src/pe_top.v` needs **no change**: the DATA and CLK slots
 are already independent drive slots with their own `OUT_MAP` entries.
@@ -81,7 +84,7 @@ gate.
 
 ### 2.3 Where the pair is *not* driven
 
-- **`SET_PINS` / `LINE_SPEC` own the pair while static.** The program writes
+- **`SET_PINS` owns the pair while static.** The program writes
   both slots explicitly: idle J is `SET_PINS ., 0x0E` (D+ 0, D− 1/release);
   SE0 is `SET_PINS ., 0x0A` (both 0). The codec takes over during a shift.
 - **Auto-clock wins.** `PAIR_EN` with `CODEC_CFG[7:6] != 0` is meaningless (CLK
@@ -97,7 +100,8 @@ gate.
 
 ### 2.4 Not in this increment
 
-- **`LINE_SPEC 2`** (USB SE0, `ISA.md:51`) stays a `sticky_config` halt;
+- **`LINE_SPEC` was retired** and replaced by `MATCH` (see `ISA.md`,
+  `PRIMITIVES.md`); `USB_SE0` remains a condition for single-line reflex;
   `SET_PINS 0x0A` + `NOP_DLY ., 2, TIMER_EXPIRED` is the EOP today. Promote it
   to a symbol later if the program budget wants the word back.
 - **Receive.** No RTL needed: `C_USB_SE0` is already `din && cin` low
@@ -124,7 +128,7 @@ suite fails:
 
 | Change | From | To |
 |---|---|---|
-| Codec | `.codec 0x15` (NRZI \| stuff=USB \| MSB) | `.codec 0x415` (`PAIR_EN` bit 10) |
+| Codec | `.codec 0x15` (NRZI \| stuff=USB \| MSB) | `.codec 0x4015` (`PAIR_EN` bit 14; bits 13:10 `stuff_thr` unchanged) |
 | Pins | `.map DATA 8`, `.map CLK 31` | `.map DATA <D+>`, `.map CLK <D−>` |
 | Idle | `SET_PINS ., 0x03` (D+ high = K) | `SET_PINS ., 0x0E` (D+ 0, D− release = **J**) |
 | EOP | none | `SET_PINS ., 0x0A` → `NOP_DLY ., 2, TIMER_EXPIRED` → `SET_PINS ., 0x0E` |

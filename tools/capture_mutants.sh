@@ -95,9 +95,9 @@ mutate "timestamp frozen" \
   "cap_now <= cap_now + 16'd1;" \
   "cap_now <= cap_now;"
 
-# 5. start guard removed
+# 5. start guard removed (current RTL also blocks same-cycle arm+start)
 mutate "start guard removed" \
-  "if (cfg_wdata[0] && !cap_armed) begin" \
+  "if (cfg_wdata[0] && !cap_armed && !(cap_arm && !running)) begin" \
   "if (cfg_wdata[0]) begin"
 
 echo "------------------------------------------------------------------"

@@ -45,14 +45,16 @@ mirror as well.
 | Tool | Used for | Required? |
 |---|---|---|
 | git, Python 3.10+ | repo, assembler, golden model, cocotb | yes |
-| OSS CAD Suite (`iverilog`, `verilator`, `gtkwave`) | the suites, waveforms | yes (distro packages work but drift) |
-| cocotb 2.1.0 + pytest | the suites | yes — `test/requirements.txt` |
+| OSS CAD Suite (`iverilog`, `verilator`, `yosys`, `sby`, `z3`, `gtkwave`) | cocotb suites, SymbiYosys formal proofs, lint, waveforms | yes (distro packages work but drift; `sby`/z3 come from OSS CAD Suite) |
+| cocotb 2.1.0 + pytest | the suites | yes — `verif/requirements.txt` |
+| Rust toolchain (`rustc`, `cargo`, in `~/.cargo/bin`) + `g++`/`make` | Rust UVM-like layer (`tools/verify/run_rust_uvm.sh`) | optional for general RTL work, required for that layer |
 | LibreLane + PDK + Docker/podman | harden, GL sim, precheck | only for `src/` changes |
 | sigrok-cli | external decode of UART/SPI/I²C dumps | recommended |
 | cocotbext-* | third-party VIP peers | optional |
 | Vivado | FPGA bench bitstream | optional |
 
-Not needed: a commercial simulator, UVM, a board, or a chip.
+Not needed: a commercial simulator, an IEEE SystemVerilog UVM library, a board,
+or a chip. The Rust layer is UVM-like (written in Rust), not IEEE 1800.2.
 
 ## 4. First run — what "working" looks like
 
@@ -60,21 +62,29 @@ Not needed: a commercial simulator, UVM, a board, or a chip.
 cd ~/asic/protoemu
 source env.sh                  # prints "env ready: PDK=... librelane=..."
 
-bash tools/verify_w1w2.sh      # engine suites, then 4 mutants
-bash run_rtl_test.sh           # assembles every programs/*.asm, top suite
-bash tools/w3_build.sh         # both simulators, Week-3 mutants, synth probes
-bash tools/wave.sh uart_tx     # build/waves/uart_tx.icarus.fst + GTKWave
+bash tools/verify/run_all.sh   # all layers (use --no-mutants --no-synth for quick pass)
+bash tools/verify/run_lint.sh
+bash tools/verify/run_cocotb.sh all both   # engine + top, Icarus + Verilator
+bash tools/verify/run_rust_uvm.sh          # 34 Rust UVM-like tests (FFI to Verilated pe_top)
+bash tools/verify/run_formal.sh            # 4 SymbiYosys proofs
+bash tools/verify/run_mutants.sh           # 6 mutation suites (26 mutants)
+bash tools/wave.sh uart_tx                 # build/waves/uart_tx.icarus.fst + GTKWave
 python3 tools/fst_to_vcd.py build/waves/uart_tx.icarus.fst
 ```
 
 | Command | Pass looks like |
 |---|---|
-| `verify_w1w2.sh` | suite PASS lines, `MUTANT KILLED` ×4, `ALL_MUTANTS_KILLED` |
-| `run_rtl_test.sh` | top suite PASS (host SPI, loader, bridge, translation, CPU port) |
-| `w3_build.sh` | both simulators PASS, `ALL_W3_MUTANTS_KILLED`, synth probes report |
+| `tools/verify/run_all.sh` | `VERILATOR_LINT_PASS`, `COCOTB PASS ... FAIL=0`, `RUST_UVM_ALL_PASS`, `FORMAL_ALL_PASS`, `ALL_MUTATION_SUITES_PASS`, `RESULT: ALL GREEN` |
+| `tools/verify/run_cocotb.sh all both` | `engine/icarus 44/44`, `engine/verilator 44/44`, `top/icarus 49/49`, `top/verilator 49/49` |
+| `tools/verify/run_rust_uvm.sh` | cargo test `34 passed`, `RUST_UVM_ALL_PASS` |
+| `tools/verify/run_formal.sh` | `FORMAL PASS capture/fifo/config_crc/bridge`, `FORMAL_ALL_PASS` |
+| `tools/verify/run_mutants.sh` | every planted defect prints `MUTANT KILLED`; `ALL_MUTATION_SUITES_PASS` |
 | `fst_to_vcd.py` | `... (dropped 59 parameter decls, 59 ids)` |
 
-Times: suites are minutes, mutants a few more, the harden is hours.
+Times: cocotb suites are minutes, mutants a few more, Rust build/test under a
+minute after Verilator compiles, formal proofs seconds, the harden hours.
+Legacy Week-1/2/3 commands (`tools/verify_w1w2.sh`, `tools/w3_build.sh`,
+`run_rtl_test.sh`) remain for old records; they print historical counts.
 
 ## 5. The flow (only when RTL or constraints change)
 
@@ -137,15 +147,21 @@ cd verif/engine && make SIM=icarus COCOTB_TEST_MODULES=test_mine
 Keep the new test on `load_and_start` + `CoSim` so all 17 observables are
 compared; see `docs/VERIFICATION.md` §11.
 
-## 9. State of this machine (2026-12-13)
+## 9. State of this machine (historical note 2026-12-13)
 
-Checked, so nobody re-diagnoses it:
+The original setup log recorded Windows tools, a bare WSL Ubuntu and a bare
+Kali distro. The active verification environment is now WSL Ubuntu-22.04 with
+OSS CAD Suite, cocotb venv, Rust in `~/.cargo/bin`, and the synced
+`~/asic/protoemu` working copy; the Kali distro was used for the parallel
+hardening flow. Verify your own machine with `which verilator sby cargo
+cocotb-config` after `source env.sh`; the original note follows only for
+history:
 
 - **Windows**: git, Python 3.14, `sigrok-cli` 0.8.0-git on the user `PATH`;
   no iverilog, no GTKWave.
-- **WSL Ubuntu 22.04**: `gtkwave`/`fst2vcd` installed; **no iverilog,
-  verilator or cocotb**, no `~/asic/protoemu` working copy yet.
+- **WSL Ubuntu 22.04**: `gtkwave`/`fst2vcd` installed; no iverilog,
+  verilator or cocotb, no `~/asic/protoemu` working copy yet.
 - **WSL Kali**: bare.
 
-So the suites cannot run here until §3 of `SETUP_WINDOWS.md` is done; the
+The suites required §3 of `SETUP_WINDOWS.md` at that time; the
 decoders already work. On a Linux machine, follow `SETUP_LINUX.md` from §1.

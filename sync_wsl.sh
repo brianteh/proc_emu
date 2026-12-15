@@ -35,6 +35,14 @@ rsync -a --delete \
   --exclude 'verif/engine/sim_build' \
   --exclude 'verif/engine/results.xml' \
   --exclude 'verif/engine/tb_engine.fst' \
+  --exclude 'verif/top/sim_build' \
+  --exclude 'verif/top/results.xml' \
+  --exclude 'verif/top/tb_top.fst' \
+  --exclude 'verif/uvm_rs/target' \
+  --exclude 'verif/formal/capture' \
+  --exclude 'verif/formal/fifo' \
+  --exclude 'verif/formal/config_crc' \
+  --exclude 'verif/formal/bridge' \
   "$SRC/" "$DST/"
 
 echo "synced D: -> $DST"

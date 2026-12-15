@@ -59,9 +59,18 @@ class TopSim:
         # Called after every step with the sim, so a wire peer can observe
         # the pins even while a host SPI transfer is running.
         self.on_step = None
+        # Optional hook called at the START of every step, before the pins
+        # are driven: (sim, ext_in, ext_uio, loopback) -> (ext_in, ext_uio,
+        # loopback).  Lets a peer/agent update its external drive while the
+        # host SPI loader is still clocking, instead of missing the first
+        # transaction a just-started engine launches.
+        self.ext_in_fn = None
 
     async def step(self, ext_in=0, ext_uio=0, loopback=False):
         d = self.dut
+        if self.ext_in_fn is not None:
+            ext_in, ext_uio, loopback = self.ext_in_fn(
+                self, ext_in, ext_uio, loopback)
         await FallingEdge(d.clk)
         if loopback:
             # vpin 3 (ui_in[6]) follows vpin 8 (uio[3]) when driven

@@ -56,6 +56,26 @@ module pe_top (
     input  wire       ena,
     input  wire       clk,
     input  wire       rst_n
+`ifdef FORMAL
+    ,
+    // Formal-only observation outputs (absent from synthesis/simulation).
+    output wire [3:0] dbg_br_en,
+    output wire [7:0] dbg_route0, dbg_route1, dbg_route2, dbg_route3,
+    output wire       dbg_rx_pop0, dbg_rx_pop1, dbg_rx_pop2, dbg_htx_pop,
+    output wire       dbg_b_tx_push0, dbg_b_tx_push1, dbg_b_tx_push2,
+    output wire       dbg_b_hrx_push,
+    output wire       dbg_h_tx_push0, dbg_h_tx_push1, dbg_h_tx_push2,
+    output wire [4:0] dbg_rx_count0, dbg_rx_count1, dbg_rx_count2,
+    output wire [4:0] dbg_tx_count0, dbg_tx_count1, dbg_tx_count2,
+    output wire [4:0] dbg_htx_count, dbg_hrx_count,
+    output wire [4:0] dbg_om0_d, dbg_om0_c, dbg_om0_a,
+    output wire [4:0] dbg_om1_d, dbg_om1_c, dbg_om1_a,
+    output wire [4:0] dbg_om2_d, dbg_om2_c, dbg_om2_a,
+    output wire       dbg_d_oe0, dbg_d_oe1, dbg_d_oe2,
+    output wire       dbg_c_oe0, dbg_c_oe1, dbg_c_oe2,
+    output wire       dbg_a_oe0, dbg_a_oe1, dbg_a_oe2,
+    output wire       dbg_pin_conflict_next
+`endif
 );
 
   localparam PROG_DEPTH = 64;
@@ -706,6 +726,52 @@ module pe_top (
   assign uio_out = uio_out_r;
   assign uio_oe  = uio_oe_r;
   assign uo_out  = uo_out_r;
+
+`ifdef FORMAL
+  assign dbg_br_en           = br_en;
+  assign dbg_route0          = route0;
+  assign dbg_route1          = route1;
+  assign dbg_route2          = route2;
+  assign dbg_route3          = route3;
+  assign dbg_rx_pop0         = b_rx_pop0;
+  assign dbg_rx_pop1         = b_rx_pop1;
+  assign dbg_rx_pop2         = b_rx_pop2;
+  assign dbg_htx_pop         = b_htx_pop;
+  assign dbg_b_tx_push0      = b_tx_push0;
+  assign dbg_b_tx_push1      = b_tx_push1;
+  assign dbg_b_tx_push2      = b_tx_push2;
+  assign dbg_b_hrx_push      = b_hrx_push;
+  assign dbg_h_tx_push0      = h_tx_push0;
+  assign dbg_h_tx_push1      = h_tx_push1;
+  assign dbg_h_tx_push2      = h_tx_push2;
+  assign dbg_rx_count0       = rx_count0;
+  assign dbg_rx_count1       = rx_count1;
+  assign dbg_rx_count2       = rx_count2;
+  assign dbg_tx_count0       = tx_count0;
+  assign dbg_tx_count1       = tx_count1;
+  assign dbg_tx_count2       = tx_count2;
+  assign dbg_htx_count       = htx_count;
+  assign dbg_hrx_count       = hrx_count;
+  assign dbg_om0_d           = om0_d;
+  assign dbg_om0_c           = om0_c;
+  assign dbg_om0_a           = om0_a;
+  assign dbg_om1_d           = om1_d;
+  assign dbg_om1_c           = om1_c;
+  assign dbg_om1_a           = om1_a;
+  assign dbg_om2_d           = om2_d;
+  assign dbg_om2_c           = om2_c;
+  assign dbg_om2_a           = om2_a;
+  assign dbg_d_oe0           = d_oe0;
+  assign dbg_d_oe1           = d_oe1;
+  assign dbg_d_oe2           = d_oe2;
+  assign dbg_c_oe0           = c_oe0;
+  assign dbg_c_oe1           = c_oe1;
+  assign dbg_c_oe2           = c_oe2;
+  assign dbg_a_oe0           = a_oe0;
+  assign dbg_a_oe1           = a_oe1;
+  assign dbg_a_oe2           = a_oe2;
+  assign dbg_pin_conflict_next = pin_conflict_next;
+`endif
 
 endmodule
 
