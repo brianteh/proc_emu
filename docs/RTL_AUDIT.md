@@ -174,7 +174,7 @@ move with ABC mapping and are not used for the logic delta.)
   enabled; non-chain programs no longer touch the SRAM port for lookahead.
 - **Dead wires removed** — `pc_next1`/`pc_next2`.
 
-### Hardening feedback (g16 → g18)
+### Hardening feedback (g16 → g22)
 
 - `sram_g16` (old RTL, halo 10) reached DRT initial 103,466 → pass 1 81,422 →
   pass 2 74,645, then stopped at the start of iteration 3 (`EXIT=137`); not a
@@ -193,8 +193,16 @@ move with ABC mapping and are not used for the logic delta.)
   504,811.82 µm² — **~79 kµm² / ~11.6 k instances added by CTS/resizer**,
   with buffers 10,059 (83,408 µm²), timing-repair 4,640 (65,208 µm²) and
   clock buffers 517 (13,673 µm²): ~28 % of stdcell area is buffering, driven
-  by hold repair (hold WNS −0.296 ns; setup WNS 0.0). The next tile-fit lever
-  is buffering/hold repair plus floorplan, then a fresh hardening run.
+  by hold repair (hold WNS −0.296 ns; setup WNS 0.0).
+- `sram_g19`/`g20` were CUGR flow experiments that failed before routing /
+  at DRT guide init (`RT_MIN_LAYER` missing; `[DRT-0218]` guide mismatch).
+- `sram_g21` (GRT_ADJUSTMENT 0.15) reached DRT 0th iteration 81,306
+  violations and was stopped at iteration 1 10 %.
+- `sram_g22` uses **SYNTH_STRATEGY AREA 3** (ORFS area script): synthesis area
+  **481,351.6 µm²** vs DELAY-4 504,811.8 µm² (−23,460, −4.7 %), pre-PnR setup
+  worst +9.53 ns slow, 0 setup violations and the same hold picture. It is
+  running with halo 10/10 and GRT 0.0. The next tile-fit lever is
+  buffering/hold repair plus floorplan, then a fresh hardening run.
 
 So the store costs ≈ **180,291 µm²** as flops against **52,621 µm²** for the
 `RM_IHPSG13_2P_64x32_c2` macro — a 3.4× ratio that matches the branch's

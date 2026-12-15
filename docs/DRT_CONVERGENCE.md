@@ -1091,6 +1091,22 @@ No DRT route or floor was produced. This is a CUGR guide-format/interface
 problem between the local CUGR step and TritonRoute, not an RTL or floorplan
 result; the next sram run is pending that fix.
 
+### 18.9 sram_g21 (GRT 0.15) and sram_g22 (SYNTH_STRATEGY AREA 3)
+
+`sram_g21` dropped CUGR and set GRT_ADJUSTMENT 0.15 to put more demand on M4
+(g18 at 0.0 put only 6.7 % of demand on M4). GRT final usage 1,395,662 with
+`GRT-0115` congestion; DRT 0th iteration ended at **81,306** violations
+(M2 32,191 shorts / M3 18,674 / M4 4,182; 127 macro-crossing guide nets
+remain) and the run was stopped at 1st iteration 10 % (`EXIT=137`). No floor.
+
+`sram_g22` keeps the halo-10/audit layout and GRT 0.0 (macro-clean guides)
+but sets **SYNTH_STRATEGY AREA 3**: synthesis test on the current RTL gives
+**481,351.6 µm²** vs DELAY-4 504,811.8 µm² (**−23,460 µm², −4.7 %**) with
+pre-PnR setup worst +9.53 ns slow / +11.54 typ / +12.07 fast (0 setup
+violations, same max-cap/slew and same hold picture); AREA 0/1 failed timing
+(−26 ns) because they lack the upsize/dnsize pass. g22 launched at 12:14 and
+is running the 64-pass verdict.
+
 So the next tile-fit lever is not just RTL logic area (already cut 22.5 kµm² in
 Yosys) but the **post-synthesis buffering/hold repair** (28 % of stdcell area)
 and floorplan; a new hardening run is needed after that is addressed.
