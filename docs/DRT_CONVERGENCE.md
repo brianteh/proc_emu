@@ -1417,5 +1417,106 @@ also motivated dropping the shared tie tree (see 18.15): `sram_g32` has
   pass counts are close to sram_g12's (M2 813,238, M3 1,344,021 um, pass 1
   16,217), with M3 demand 182.5k vs g12's 182.7k.
 
+### 18.20 sram_g32 reaches zero DRT violations; signoff DRC/XOR clean
+
+`sram_g32` completed the main detailed route with **0 violations**:
+
+```text
+initial 53979
+pass 1  24955   pass 2  22474   pass 3  11636   pass 4   7783
+pass 5   5815   pass 6   4264   pass 7   3436   pass 8   2943
+pass 9   2496   pass10   1387   pass11    762   pass12    243
+pass13     86   pass14     56   pass15     55   pass16     55
+pass17    139 (rip-up)  pass18 13  pass19 0
+```
+
+`drt-run-0/tt_um_protoemu.drc-20.rpt` has 0 records and the final
+`tt_um_protoemu.drc` is empty (0 bytes); `Checker.TrDRC` passed. The flow
+continued through CheckAntennas, disconnected pins (1 non-critical),
+wirelength, fill insertion (53,047 fill cells, 384,317 um2), RCX
+(44,314 nets, 256,807 rsegs) and STAPostPNR, then failed at
+`OpenROAD.IRDropReport` on the long-standing **PSM-0069 Check connectivity
+failed on VPWR** (same PSM-0038/0039/0043 warnings present since the PDN
+was generated; the report step is not a DRC check and `RUN_IRDROP_REPORT`
+is set false for the final flow).
+
+A resume from `Magic.StreamOut` with `RUN_MAGIC_DRC=false` skipped (the
+first attempt with Magic GDS DRC ran >30 min on the full SRAM macro GDS and
+was killed), enabled `RUN_KLAYOUT_DRC=true, RUN_KLAYOUT_XOR=true` gave:
+
+- Magic vs KLayout GDS XOR: **0 differences** (`design__xor_difference__count
+  0`, step 59/60).
+- KLayout DRC full IHP-SG13CMOS5L signoff runset on the GDS (715.5 s):
+  **0 errors**, `Checker.KLayoutDRC` clear (step 61/62). This is the
+  full-chip signoff DRC including the three SRAM macros.
+- Antenna after DRT: `OpenROAD.CheckAntennas` (step 43) reported **91 net /
+  98 pin violations** because `DRT_ANTENNA_REPAIR_ITERS` was 0; final run
+  enables the post-DRT antenna repair loop.
+
+Post-route STA on the routed SPEF (g32) showed the remaining full-flow
+issue: slow corner (1.08 V 125 C) setup WNS **-2.807 ns**, 431 setup
+violating endpoints, TNS -480.5 ns; typ +3.164 ns, fast +6.827 ns; max
+slew 117 pins (slow) / 5 (typ), max cap 72 / 74, max fanout 20; hold WNS
++0.024 ns slow / +0.096 ns typ with 0 hold violations. The worst setup path
+starts at input `rst_n`, runs through an **11-deep chain of buf_1 cells**
+(Yosys/ABC reset buffer tree, 375-484 buffers on rst_n) with 0.17-0.41 pF
+per net, then a21oi/nor2 reset logic into a flop. The GRT estimate
+underestimated these caps by ~2.2x (0.17 vs 0.375 pF), so the pre-DRT STA
+saw +7.17 ns while RCX gave +3.16 ns typ / -2.81 ns slow. Max cap
+violators were 51 buf_1 drivers plus 20 macro A_DOUT/B_DOUT output pins
+(limit 0.064 pF, routed cap 0.07-0.104 pF); max slew violators were 12
+long logic nets and 7 macro input pins (limit 0.595 ns).
+
+### 18.21 Routed-SPEF sizing probe and post-synthesis ECO (sram_g33)
+
+A standalone OpenROAD STA probe on the g32 final netlist + routed SPEF
+(slow corner) reproduced WNS -2.81 ns, max slew 117, max cap 72 and then
+tested master-replacement variants without rerouting:
+
+| variant | WNS (ns) | max slew pins | max cap pins | stdcell area (um2) |
+|---|---:|---:|---:|---:|
+| g32 base | -2.81 | 117 | 72 | 506,209 |
+| buf_1->buf_2, inv_1->inv_2 | **+3.74** | 31 | 21 | 529,214 (+23.0k) |
+| + logic _1->_2 where library has _2 | +3.73 | 13 | 20 | 591,268 (+85.1k) |
+| buf_1->buf_4, inv_1->inv_4 | +3.96 | 29 | 22 | 591,181 (+85.0k) |
+
+The 21 remaining max-cap pins after buf_2 were the 20 macro DOUT pins and
+the nor4_1 net `_24271_` (0.31 pF vs 0.3 limit); the 31 max-slew pins were
+12 logic nets and macro control/address pins. `src/post_synth_eco.py`
+(applied by `Project.Synthesis`, `librelane_plugin_synthopts.py`) therefore:
+
+1. replaces every `sg13cmos5l_buf_1` with `buf_2` and `inv_1` with `inv_2`,
+   plus `_43562_` nor3_1 -> nor3_2 (the `uio_out[7]` net);
+2. inserts buf_4/8 series buffers on the 10 remaining long-slew logic nets
+   (`_24271_`, `_21857_`, `_07745_`, `_02967_`, `_08754_`, `_21861_`,
+   `_11660_`, `_34730_`, `_07550_`, `_03673_`) and on all macro A/B_ADDR
+   and A/B_MEN/REN/WEN input nets (36 address + 12 control nets);
+3. inserts **three buf_4 stages** on each of the 192 macro A_DOUT/B_DOUT
+   bit nets (the quadratic placement of a 3-buffer chain puts the first
+   hop at ~1/4 of the macro-to-load distance, keeping the 64 fF macro pin
+   net well under limit).
+
+The first transformer version had a regex bug (escaped nets at end of a
+pin expression were not matched), leaving the buffer outputs dangling; GPL
+piled the 576 macro-output buffers near the macro strip and DPL failed
+(DPL-0033 overlap eco_buf_358/359). With the lookahead fixed (`$`
+alternative) the transformed g32 netlist links cleanly, has 43,066 cells
+and 512,056 um2 synthesis area (+634 cells, +30.7k um2, +6.4 %). The probe
+flow `sram_g33_probe` to GlobalRouting applied the ECO, legalized cleanly
+and reported M2 109,172 / M3 183,687 / M4 16,897 / TopMetal1 18,727, total
+328,483 (41.92 %), **congestion 0/0/0**, wirelength 3,067,113 um.
+
+### 18.22 sram_g33 final post-route ECO and signoff run
+
+`sram_g33` (config `0d136ab`) launched 13:20 UTC with the ECO synthesis step
+(`Project.Synthesis`), `DRT_ANTENNA_REPAIR_ITERS: 3`, `RUN_IRDROP_REPORT:
+false`, `RUN_KLAYOUT_DRC: 1`, `RUN_KLAYOUT_XOR: 1`, and the g32 routing
+configuration (AREA 3, audit RTL, unc 0.1, halo 43/10, GRT 0.0/100,
+GRT_LAYER_ADJUSTMENTS [0,0.1,0.1,0,0], RT_MAX_LAYER TopMetal1,
+`Project.DetailedRouting` `-min_access_points 1 -clean_patches`). It is
+intended to go through the full Classic flow: main DRT convergence,
+post-DRT antenna repair iterations, fill/RCX/post-route STA, GDS streamout,
+KLayout XOR/DRC, LVS, setup/hold/slew/cap checkers.
+
 
 
