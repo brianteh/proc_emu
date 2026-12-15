@@ -629,17 +629,17 @@ module pe_top (
         slot_hit = 1'b0;
         hit_lvl  = 1'b0;
         if (e == 0) begin
-          if      ((om0_d == vp) && d_oe0) begin slot_hit = 1'b1; hit_lvl = d_lvl0; end
-          else if ((om0_c == vp) && c_oe0) begin slot_hit = 1'b1; hit_lvl = c_lvl0; end
-          else if ((om0_a == vp) && a_oe0) begin slot_hit = 1'b1; hit_lvl = a_lvl0; end
+          if      ((om0_d == vp[4:0]) && d_oe0) begin slot_hit = 1'b1; hit_lvl = d_lvl0; end
+          else if ((om0_c == vp[4:0]) && c_oe0) begin slot_hit = 1'b1; hit_lvl = c_lvl0; end
+          else if ((om0_a == vp[4:0]) && a_oe0) begin slot_hit = 1'b1; hit_lvl = a_lvl0; end
         end else if (e == 1) begin
-          if      ((om1_d == vp) && d_oe1) begin slot_hit = 1'b1; hit_lvl = d_lvl1; end
-          else if ((om1_c == vp) && c_oe1) begin slot_hit = 1'b1; hit_lvl = c_lvl1; end
-          else if ((om1_a == vp) && a_oe1) begin slot_hit = 1'b1; hit_lvl = a_lvl1; end
+          if      ((om1_d == vp[4:0]) && d_oe1) begin slot_hit = 1'b1; hit_lvl = d_lvl1; end
+          else if ((om1_c == vp[4:0]) && c_oe1) begin slot_hit = 1'b1; hit_lvl = c_lvl1; end
+          else if ((om1_a == vp[4:0]) && a_oe1) begin slot_hit = 1'b1; hit_lvl = a_lvl1; end
         end else begin
-          if      ((om2_d == vp) && d_oe2) begin slot_hit = 1'b1; hit_lvl = d_lvl2; end
-          else if ((om2_c == vp) && c_oe2) begin slot_hit = 1'b1; hit_lvl = c_lvl2; end
-          else if ((om2_a == vp) && a_oe2) begin slot_hit = 1'b1; hit_lvl = a_lvl2; end
+          if      ((om2_d == vp[4:0]) && d_oe2) begin slot_hit = 1'b1; hit_lvl = d_lvl2; end
+          else if ((om2_c == vp[4:0]) && c_oe2) begin slot_hit = 1'b1; hit_lvl = c_lvl2; end
+          else if ((om2_a == vp[4:0]) && a_oe2) begin slot_hit = 1'b1; hit_lvl = a_lvl2; end
         end
 
         if (slot_hit) begin

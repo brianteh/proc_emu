@@ -33,9 +33,20 @@ Three tests, in order. A primitive that fails the first is a liability:
    antenna repair, `drt-run-1` ran 64 more iterations and ended at **1,638
    violations (1,136 Short + 502 Metal Spacing)**; `drt-run-2` was killed
    during track assignment before writing a report. No `final/` DRC/LVS
-   signoff exists. The design is routing-limited with no headroom, so the
-   harden decision is conservative: **no new wide global mux/ROM**; item #3
-   (symbol table) is rejected and item #4 reuses an already placed macro.
+   signoff exists.
+
+   **g13/g14/g15/g16 generation (current RTL):** the new CRC-32/stuff_thr/
+   capture batch grew the netlist +26 % instances / +22 % stdcell area /
+   +25 % nets vs g12. `sram_g13` (GRT 0.0/100 + track clearance 0.48) made
+   GRT clean (0/0/0, 1 macro-crossing net) but clearance obstructions made
+   initial route 122,535 and was dropped. `sram_g14` (halo 10, clearance 0,
+   GRT 0.0/100) had initial route 103,466 / pass1 81,422 with the macro class
+   gone — the bottleneck became **cell-area M2/M3 shorts** (91.9 %
+   signal-vs-signal). `sram_g15` (halo 0) regressed GRT (overflow 2,695, 228
+   macro-crossing nets). `sram_g16` restored halo 10 and is running the full
+   64-pass verdict; see `docs/DRT_CONVERGENCE.md` §18. The density lesson is
+   recorded in the 2026-12-15 area/speed audit below: keep the design
+   local/compact and do not add wide global structures or waste area.
 
 ## 2. What already generalises (and the evidence)
 
@@ -82,11 +93,15 @@ LSB-first data rather than by hardware bit reversal. Koopman's
 polynomials matter at each width.
 
 Area cost of the CRC-32 pass (measured with `synth_probe.sh`, IHP SG13CMOS5L
-slow 1.08 V 125 °C): core-only `pe_engine` 89,171.8 → 109,047.7 µm²
-(+19,875.9, sequential 34,880.0 → 37,329.5), with SRAM store 269,462.7 →
-289,743.0 µm². This is local to the engine (32-bit LFSR, two 32-bit config
-words, a reflect mux) — no new global mux, so it does not worsen the g12
-routing congestion.
+slow 1.08 V 125 °C): the first implementation took core-only `pe_engine`
+89,171.8 → 109,047.7 µm² (+19,875.9, sequential 34,880.0 → 37,329.5). The
+2026-12-15 area/speed audit replaced the 32-bit mask barrel shifter with a
+comparator mask, shared the CRCs next-state terms (`crc_fb0/crc_fb1`) across
+TX/RX, removed dead timer/config state and gated chain prefetch: the final
+CAPTURE=0 core is **101,996.7 µm²** (a further **−7,696.0 µm²/engine**, −7.0 %;
+full engine+store 283,114.7 µm²). This is local to the engine — no new global
+mux — but the g13/g14 netlist comparison shows that even local additions add
+cell-area density, so the size is tracked against the tile budget.
 
 ### The rest of the configuration
 
@@ -157,26 +172,28 @@ program filter on what it *sent* as easily as on what it received.
 | # | Primitive | RTL cost | Unlocks | Test |
 |---|---|---|---|---|
 | 1 | **`MATCH`** | done: 16 config flops + 8-bit XOR-OR tree | sync words, magic bytes, address filters, frame-boundary search | `test_match.py` (done) |
-| 2 | **CRC-32 + reflect bit** | done: 32-bit LFSR, reflect shift-direction mux, 32-bit poly/resid (high halves packed at +0x0), +19,876 µm² core, local only | Ethernet FCS, storage, industrial CRCs | `test_crc32.py` (done: binascii oracle 0x340BC6D9, append-zeroes-state, wrong-residue sticky flag; 4/4 mutants killed) |
-| 3 | **Symbol table** (`SYM <idx>`, deferred) | ~16 × 4 slots × (level, half-bits) ≈ 600 bits of ROM, or read from the program store; wide mux/ROM routing on an already congested g12 | Manchester/Miller/PPM/PWM as data (Manchester-TX already exists) | DALI-like Manchester + one 1-of-4 PPM |
-| 4 | **Edge capture ring** **done** (SRAM reuse) | no new RAM: engine 2's existing 64×32 two-port store is a 64 × {cycle[15:0], vpin_sync[15:0]} ring; engine halted while armed; ~78 control flops, +4,638.4 µm² core, one host read mux. Capture consumes **0 pins** — it passively taps vpins 0–15 (all 13 input-capable engine pins + 3 output-only); engines 0/1 keep all 19 vpins selectable | protocol inference from an unknown bus | `test_capture.py` 5/5 both sims, `capture_mutants.sh` 5/5 killed (`docs/EDGE_CAPTURE.md` §11) |
+| 2 | **CRC-32 + reflect bit** | done: 32-bit LFSR, reflect shift-direction mux, 32-bit poly/resid (high halves packed at +0x0), comparator mask + shared `crc_fb0/fb1`; net +12,825 µm² vs pre-CRC core after audit (−7,696 from first implementation), local only | Ethernet FCS, storage, industrial CRCs | `test_crc32.py` (done: binascii oracle 0x340BC6D9, append-zeroes-state, chained append, SHIFT_IO RX-only feed, wrong-residue sticky flag; 5/5 mutants killed) |
+| 3 | **Symbol table** (`SYM <idx>`, rejected) | ~16 × 4 slots × (level, half-bits) ≈ 600 bits of ROM, or read from the program store; wide mux/ROM routing on an already density-limited netlist, plus no free opcode | Manchester/Miller/PPM/PWM as data (Manchester-TX already exists) | DALI-like Manchester + one 1-of-4 PPM |
+| 4 | **Edge capture ring** **done** (SRAM reuse) | no new RAM: engine 2's existing 64×32 two-port store is a 64 × {cycle[15:0], vpin_sync[15:0]} ring; engine halted while armed; ~78 control flops, latest measured +5,428.5 µm² core vs CAPTURE=0, one host read mux. Capture consumes **0 pins** — it passively taps vpins 0–15 (all 13 input-capable engine pins + 3 output-only); engines 0/1 keep all 19 vpins selectable | protocol inference from an unknown bus | `test_capture.py` 5/5 both sims, `capture_mutants.sh` 5/5 killed (`docs/EDGE_CAPTURE.md` §11) |
 | 5 | Small helpers | local | **`stuff_thr`** done: 4-bit field in `CODEC_CFG[13:10]` (0 = legacy 6/5), +2 rle flops, +360 µm² core. **Bit-reverse dropped:** reversing a byte then shifting LSB-first equals shifting the original MSB-first, and the same holds for the RX funnel + `PUSH_RX`; `CODEC_CFG[4]` already selects that bit order, so a separate reverse primitive would be the less capable duplicate. Remaining: COBS/SLIP escape (byte-level, can be built from `MATCH` + FIFO + branches), pulse-width (needs an opcode; all 16 are occupied) | `stuff_thr`: CAN-FD-style threshold, custom rates, legacy default preserved | `test_stuff_thr.py` done: 5 tests, independent USB/CAN stuffer oracles, TX/RX, default fallback; 5/5 mutants killed |
 
-**Tile-fit decision (8×4, from g12):** items #2 and #4 are implemented because
-their cost is local to `pe_engine`/one engine and adds no global mux; #4
-reuses engine 2's already placed/DRC-clean 64×32 macro rather than adding a
+**Tile-fit decision (8×4, from g12–g16):** items #2 and #4 are implemented
+because their cost is local to `pe_engine`/one engine and adds no global mux;
+#4 reuses engine 2's already placed/DRC-clean 64×32 macro rather than adding a
 second RAM or 512 flops (`docs/EDGE_CAPTURE.md` §11). #3 is rejected for this
-revision, and #5's remaining items are rejected/dropped below. The final g12
-run did not close (run-0 floor 842; post-antenna rerun 1,638 violations;
-run-2 killed `EXIT=137`), so the conservative decision stands.
+revision, and #5's remaining items are rejected/dropped below. The g12 run
+did not close; g13 fixed the macro-guide class but exposed cell-area density
+as the bottleneck under the larger netlist; g14/g15/g16 refine the floorplan.
+The 2026-12-15 area/speed audit recovered ~7.7 kµm² per engine (~23 kµm² over
+three engines) to keep the additions inside the tile budget.
 
 **Closure evidence for rejected items:** #3, COBS/SLIP, pulse-width and
 bit-reverse add **no RTL**, so they have no lint or area delta by
 construction. The baseline they leave untouched was re-verified after the
-final decisions: engine suite **34/34** on Icarus and Verilator, top suite
-**30/30** on both, mutants **23/23 killed**, lint with no new warning
-classes, and the last measured core area unchanged (CAPTURE=1 114,331.1 µm²;
-CAPTURE=0 109,692.7 µm²).
+area/speed audit: engine suite **35/35** on Icarus and Verilator, top suite
+**30/30** on both, mutants **23/23 killed**, lint with no WIDTH warnings
+(22 BLKSEQ, 21 UNUSEDSIGNAL, 1 UNUSEDPARAM), and the final measured core area
+is **CAPTURE=1 107,425.2 µm²; CAPTURE=0 101,996.7 µm²**.
 
 **Final decisions for the remaining helpers (2026-12-15):**
 
@@ -237,8 +254,8 @@ and STA. Two consequences:
 |---|---|
 | `LINE_SPEC` retired, `MATCH` implemented and tested | **done** (`ISA.md`, `pe_engine.v`, `pe_top.v`, `golden.py`, `test_match.py`) |
 | `docs/ISA.md` no longer claims unimplemented symbols | **done** |
-| CRC-32 / reflect | **done** (`pe_engine.v`, `pe_top.v` +0x0 packed highs/readback + `test_top.py::test_crc_hi_config_roundtrip`, `golden.py`, `asm.py` 32-bit, `test_crc32.py` 4 tests incl. chained append, `crc32_mutants.sh` 5/5 killed; lint clean, area +19,876 µm² core) |
-| Symbol table | **rejected for this revision (final)** — g12 did not close (run-0 floor 842; post-antenna rerun 1,638 violations; run-2 killed `EXIT=137`, no signoff) and no free opcode (all 0x0..0xF assigned); revisit only if routing closes and an opcode is freed |
-| Edge capture | **done** — engine 2's existing 64×32 program SRAM is a 64-record ring in `CAPTURE=1` mode; global `0x0F` control/status, engine-2 `+0x0E` read, start guard; `test_capture.py` 5/5 both sims, `capture_mutants.sh` 5/5 killed, +4,638.4 µm² core (`docs/EDGE_CAPTURE.md` §11) |
-| programmable `stuff_thr` register (`CODEC_CFG[13:10]`) | **done** (`pe_engine.v`, `golden.py`, `test_stuff_thr.py` 5 tests, `stuff_thr_mutants.sh` 5/5 killed; engine 34/34 both sims, top 30/30 both sims, lint clean, +360.0 µm² core) |
+| CRC-32 / reflect | **done** (`pe_engine.v`, `pe_top.v` +0x0 packed highs/readback + `test_top.py::test_crc_hi_config_roundtrip`, `golden.py`, `asm.py` 32-bit, `test_crc32.py` 5 tests incl. chained append and SHIFT_IO RX-only feed, `crc32_mutants.sh` 5/5 killed; lint clean; area audit −7,696 µm²/engine core, final net +12,825 µm² vs pre-CRC core) |
+| Symbol table | **rejected for this revision (final)** — g12 did not close; g13/g14/g15 with the larger netlist show cell-area density as the bottleneck (g16 running the halo-10 full verdict) and no free opcode (all 0x0..0xF assigned); revisit only if routing closes and an opcode is freed |
+| Edge capture | **done** — engine 2's existing 64×32 program SRAM is a 64-record ring in `CAPTURE=1` mode; global `0x0F` control/status, engine-2 `+0x0E` read, start guard; `test_capture.py` 5/5 both sims, `capture_mutants.sh` 5/5 killed, latest measured +5,428.5 µm² core (`docs/EDGE_CAPTURE.md` §11) |
+| programmable `stuff_thr` register (`CODEC_CFG[13:10]`) | **done** (`pe_engine.v`, `golden.py`, `test_stuff_thr.py` 5 tests, `stuff_thr_mutants.sh` 5/5 killed; engine 35/35 both sims, top 30/30 both sims, lint clean, +360.0 µm² core) |
 | COBS/SLIP escape, pulse-width, bit-reverse | **bit-reverse dropped** — redundant with `CODEC_CFG[4]`; **COBS/SLIP rejected as hardware** (byte-level, instruction-heavy in software, no free opcode; no RTL/lint/area delta); **pulse-width rejected** (needs an opcode and all 0x0..0xF are occupied; no existing primitive is made redundant) |

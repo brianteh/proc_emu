@@ -12,7 +12,8 @@ import binascii
 
 import cocotb
 
-from harness import CoSim, WireWorld, cfg_write, engine_start, load_and_start
+from harness import (CoSim, WireWorld, cfg_write, engine_start, host_tx_push,
+                     load_and_start)
 
 MSG = b"123456789"
 EXPECTED_STATE = binascii.crc32(MSG) ^ 0xFFFFFFFF      # 0x340BC6D9
@@ -86,6 +87,50 @@ async def test_crc32_chained_append_zeroes_state(dut):
     assert model.crc == 0, f"chained append did not zero the LFSR: {model.crc:#010x}"
     assert model.crc_ok and not model.sticky_crcerr
     assert not model.running
+
+
+@cocotb.test()
+async def test_crc_shift_io_feeds_rx_only(dut):
+    """Full-duplex SHIFT_IO with CRC feed enabled: the received bits are the
+    single feed (RX wins over TX), matching RTL, golden and the serial model."""
+    BP = 32
+    RX_BYTE = 0xB3
+    bits = [(RX_BYTE >> i) & 1 for i in range(8)]
+
+    def crc16_serial(bs):
+        c = 0xFFFF
+        for b in bs:
+            top = (c >> 15) & 1
+            c = ((c << 1) & 0xFFFF) ^ (0x1021 if (top ^ b) else 0)
+        return c
+
+    expected = crc16_serial(bits)
+    assert expected == 0xE911, hex(expected)
+
+    words, cfg, model = await load_and_start(dut, "crc_io_probe", BP)
+    await cfg_write(dut, 0x8, expected)
+    model.crc_resid = expected
+    await host_tx_push(dut, model, 0xA5)
+
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+    din_vp = cfg["map"]["DIN"]
+    await engine_start(dut, model)
+
+    sim = CoSim(dut, world, model)
+    stim = [0] * (4 * BP)
+    for b in bits:
+        stim += [b] * BP
+    stim += [0] * (4 * BP)
+    for lvl in stim:
+        ext = (lvl << din_vp) if din_vp < 19 else 0
+        await sim.step(ext=ext)
+    for _ in range(20 * BP):
+        await sim.step()
+
+    assert model.crc_ok, f"verify failed; crc={model.crc:#06x}"
+    assert not model.sticky_crcerr
+    assert model.crc == expected, f"crc={model.crc:#06x} != {expected:#06x}"
 
 
 @cocotb.test()

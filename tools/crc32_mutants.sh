@@ -83,10 +83,10 @@ mutate "CRC poly high half dropped" \
   "crc_poly[31:16]  <= cfg_wdata[15:0];" \
   "crc_poly[31:16]  <= 16'd0;"
 
-# 3. width clamp still stops at 16
-mutate "width clamp capped at 16" \
-  "wire [31:0] crc_mask   = (crc_w >= 6'd32) ? 32'hFFFFFFFF" \
-  "wire [31:0] crc_mask   = (crc_w >= 6'd16) ? 32'hFFFFFFFF"
+# 3. CRC input-bit-one path broken (fb1 equals fb0)
+mutate "CRC input-one path broken" \
+  "wire [31:0] crc_fb1    = crc_fb0 ^ crc_poly_m;" \
+  "wire [31:0] crc_fb1    = crc_fb0;"
 
 # 4. append bit count off by one: only 31 bits of state shifted out
 mutate "append bit count off by one" \

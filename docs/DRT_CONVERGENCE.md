@@ -984,5 +984,34 @@ post-DRT antenna loop: check_antennas 55+58 -> 64 diodes -> drt-run-1
 stopped at the start of run-2. This is why exploratory g13/g14/g15 set
 `DRT_ANTENNA_REPAIR_ITERS: 0`; the final passing run re-enables it.
 
+### 18.5 Post-g16 RTL area/speed audit (2026-12-15, not yet in a hardening run)
+
+After g16 started, the RTL was audited for area/speed and dead state
+(`docs/RTL_AUDIT.md`):
+
+- CRC-32 mask barrel shifter replaced by a comparator mask
+  (`crc_w > bit_index`) and TX/RX CRC next-state terms shared
+  (`crc_base_m`/`crc_poly_m`/`crc_fb0`/`crc_fb1`);
+- SHIFT_IO CRC feed made explicit (RX is the single feed; TX feed gated by
+  `!sh_rx`) with a new serial CRC-16 test;
+- dead `now`/`ts`/REBASE timer state removed from RTL and golden;
+- engine config regs trimmed (`codec_cfg` 14 bits, `crc_ctrl` 9 bits);
+- chain prefetch gated by `cd_chain`;
+- `om*_x == vp[4:0]` fixes all 9 WIDTHEXPAND warnings; dead `pc_next*`
+  wires removed.
+
+Measured synthesis delta (`synth_probe.sh`, CAPTURE=0/CAPTURE=1 cores):
+
+| Variant | before audit | after audit | delta |
+|---|---:|---:|---:|
+| Engine core, CAPTURE=0 | 109,692.7 µm² | **101,996.7 µm²** | **−7,696.0 µm² (−7.0 %)** |
+| Engine core, CAPTURE=1 | 114,331.1 µm² | **107,425.2 µm²** | **−6,905.9 µm² (−6.0 %)** |
+| Engine + store, CAPTURE=0 | 290,266.6 µm² | **283,114.7 µm²** | −7,151.9 µm² |
+
+That is roughly **23 kµm² recovered across the three engines** before
+top-level overhead, directly targeting the cell-area density bottleneck found
+in g13/g14. It is not yet part of g16; the next hardening run must confirm
+the top-level netlist delta and floor.
+
 
 

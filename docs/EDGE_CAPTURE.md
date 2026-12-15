@@ -37,7 +37,7 @@ budget).
 | Watched pins | `vpin_sync[15:0]` — vpins 0–15: the 5 input-only, the 8 bidirectional, and `uo_out[2..4]` |
 | Not captured | vpins 16–18 (`uo_out[5..7]`, output-only) — stated as a limitation, not an oversight |
 | Record | `{cycle[15:0], levels[15:0]}` = 32 bits |
-| Stamp | free-running 16-bit cycle counter, **absolute**, wrap at 65 536 cycles (1.09 ms at 60 MHz); the host takes deltas, mirroring how the ISA's own timestamps work |
+| Stamp | free-running 16-bit cycle counter in the capture block, **absolute**, wrap at 65 536 cycles (1.09 ms at 60 MHz); the host takes deltas |
 | Edge strobe | `|(vpin_rise[15:0] | vpin_fall[15:0])` — the synchroniser already produces both |
 | Depth | 64 records with the SRAM-reuse variant (§11), 16 in the flop-only plan |
 | Stop | on full. `full` and `overrun` are sticky; an overrun means *edges happened and were not recorded*, which the host must know rather than infer |
@@ -156,7 +156,7 @@ The last test is the acceptance criterion. Everything else is plumbing.
 | Item | Size |
 |---|---|
 | record storage | **delivered:** one engine's existing 64 × 32 SRAM, 64 records, zero storage flops (§11); the 16 × 32 = 512-flop FIFO was the earlier plan |
-| capture control (delivered) | 16-bit counter + two 7-bit pointers + 32-bit read shadow + flags: **~78 flops**, synthesis **+4,638.4 µm²** core (109,692.7 → 114,331.1; sequential +3,184.3) |
+| capture control (delivered) | 16-bit counter + two 7-bit pointers + 32-bit read shadow + flags: **~78 flops**, latest synthesis **+5,428.5 µm²** core vs CAPTURE=0 (101,996.7 → 107,425.2; sequential +3,184.3; before the CRC/area audit it measured +4,638.4 on 109,692.7 → 114,331.1) |
 | cycle counter | 16 flops (included above) |
 | edge OR + pointers + status | ~20 flops (included above) |
 | register decode | global `0x0F` arms plus engine-2 `+0x0E` read |
@@ -237,10 +237,10 @@ instruction.
 
 ### Timestamp
 
-The engine's `now` only advances while `running && running_q`
-(`pe_engine.v:718-719`), so capture needs its **own** free-running 16-bit
-counter (16 flops), exactly as §3 specified. Wrap at 65,536 cycles
-(1.09 ms at 60 MHz); the host takes deltas.
+Capture has its **own** free-running 16-bit counter (16 flops): the engine's
+former `now`/`ts` timer registers were dead and have been removed in the
+area/speed audit. Wrap at 65,536 cycles (1.09 ms at 60 MHz); the host takes
+deltas.
 
 ### Cost and tile fit
 
@@ -254,9 +254,9 @@ counter (16 flops), exactly as §3 specified. Wrap at 65,536 cycles
 
 No new macro (saves a second 64×32 SRAM or a 512-flop standard-cell array),
 and only one extra 32-bit host read mux plus the capture wires from
-`vpin_sync[15:0]`/edge strobes into the chosen engine. The final g12 result
-did not close (run-0 floor 842; post-antenna rerun 1,638 violations; run-2
-killed `EXIT=137`), so reusing an already placed/DRC-clean macro is lower
+`vpin_sync[15:0]`/edge strobes into the chosen engine. The g12→g15 evidence
+shows the larger netlist pushed cell-area M2/M3 density to the limit while
+GRT 0.0 fixed the macro-guide class; reusing an already placed macro is lower
 routing risk than adding flops or a second RAM. It still invalidates the
 harden, so batch it with the remaining RTL items.
 
@@ -313,8 +313,8 @@ observation) with examples is in `docs/DATA_PATH.md` §10.
 | Mutation | `tools/capture_mutants.sh` **5/5 killed**: write disabled, full stuck low, read pointer stuck, timestamp frozen, start guard removed |
 | Regression | engine suite **34/34** both sims, top suite **30/30** both sims |
 | Lint | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; warning counts unchanged from the pre-capture baseline |
-| Area | CAPTURE=0 core 109,692.7 µm² (seq 37,623.4) → CAPTURE=1 core 114,331.1 µm² (seq 40,807.7): **+4,638.4 µm²**, ~78 control flops, no new memory |
-| g12 | final `sram_g12` did not close: run-0 floor 842 violations after 64 iterations, post-antenna-repair run-1 1,638 violations, run-2 killed `EXIT=137` with no signoff. Reusing the already placed/DRC-clean macro is lower risk than adding a second RAM; the design has no routing headroom |
+| Area | latest: CAPTURE=0 core 101,996.7 µm² (seq 37,623.4) → CAPTURE=1 core 107,425.2 µm² (seq 40,807.7): **+5,428.5 µm²**, ~78 control flops, no new memory. The 2026-12-15 CRC/area audit cut 7,696.0 µm² from the CAPTURE=0 core (CAPTURE=1 −6,905.9) |
+| g12→g16 | final `sram_g12` did not close (run-0 floor 842, post-antenna rerun 1,638, run-2 killed `EXIT=137`). Later g13/g14/g15 include this RTL and show the macro-guide class fixed by GRT 0.0 but cell-area M2/M3 density as the new bottleneck; g16 (halo 10) is running the full 64-pass verdict (`docs/DRT_CONVERGENCE.md` §18). Reusing the already placed macro remains lower risk than a new RAM |
 
 ### Pin accounting — capture consumes no pins
 

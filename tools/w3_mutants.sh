@@ -90,8 +90,8 @@ PY
 
 # 1. chaining off: the fixed-grid TX and no-DPLL RX tests must fail
 mutate "packet chaining disabled" src/pe_engine.v \
-  "cd_chain   = codec_cfg[9];" \
-  "cd_chain   = 1'b0;" \
+  "assign      cd_chain   = codec_cfg[9];" \
+  "assign      cd_chain   = 1'b0;" \
   run_engine_usb
 
 # 2. bridge route 1 gated by the wrong enable bit

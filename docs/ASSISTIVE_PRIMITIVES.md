@@ -48,8 +48,9 @@ without a second timer.
   which only ever implemented "drive DATA low/high" (see `docs/PRIMITIVES.md`).
 - **`LOAD_CNT` / `DEC_JNZ`** — a byte loop counter (e.g. payload length).
 - **`SET_PINS` and side-sets** — set `DATA`/`CLK`/`AUX` level and output
-  enable per instruction (`[DATA=LOW, CLK=TOG, AUX=Z, REBASE]`), including
-  `REBASE` to restart the timed-delay origin.
+  enable per instruction (`[DATA=LOW, CLK=TOG, AUX=Z, REBASE]`). Bit 6
+  (`REBASE`) is a legacy encoded no-op; timed delays are counted from issue
+  by the hardware delay counter.
 - **`FLAG_SYNC` / `HALT_IRQ`** — software flags and IRQ/halt control, for
   framing state machines and error escalation.
 

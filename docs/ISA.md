@@ -12,14 +12,15 @@
 | 27:23  | COND     | 5     | 32 condition codes |
 | 22:15  | TARGET   | 8     | branch target within the engine's program slice |
 | 14:7   | IMM      | 8     | count / delay multiplier / literal / flag select |
-| 6:0    | SIDE_SET | 7     | pin actions + timer rebase, applied the cycle the instruction issues |
+| 6:0    | SIDE_SET | 7     | pin actions + legacy REBASE bit, applied the cycle the instruction issues |
 
 **Execution model.** One instruction *issues* per cycle in steady state;
 implementation may pipeline fetch→execute (see ARCH_REVIEW #4). A WAIT/SHIFT
-instruction *occupies* its slot until its condition/bit-count completes. The
-absolute-timestamp rule: delays add to the engine's stored target `ts`, never
-to `now`; `REBASE` sets `ts := now`. This is what keeps long frames drift-free
-and makes asynchronous receive re-anchored (`idea_1` §4.1).
+instruction *occupies* its slot until its condition/bit-count completes.
+Timed operations count their delay from issue through the hardware delay
+counter (`dly_cnt`); there is no absolute-timestamp register in the engine.
+Bit 6 (`REBASE`) is retained in the instruction encoding as a legacy no-op
+(the RTL and golden model ignore it).
 
 ## SIDE_SET field
 
@@ -28,7 +29,7 @@ and makes asynchronous receive re-anchored (`idea_1` §4.1).
 | 1:0  | DATA     | 00=Hold, 01=Drive Low, 10=Drive High, 11=Toggle |
 | 3:2  | CLK      | 00=Hold, 01=Drive Low, 10=Drive High, 11=Toggle |
 | 5:4  | AUX      | 00=Hold, 01=Drive Low, 10=Drive High, 11=Release (OE=0) |
-| 6    | REBASE   | 1 = snap `ts := now` on issue |
+| 6    | REBASE   | legacy bit: accepted/ignored (no `ts`/`now` state in the engine) |
 
 Side-set executes **simultaneously** with the opcode's datapath action. "Drive
 High" on an open-drain class pin means *release* (the electrical guard masks
@@ -39,7 +40,7 @@ it); the assembler warns but permits it, the hardware makes it safe.
 | Op  | Mnemonic   | Datapath action | PC behavior |
 |-----|------------|-----------------|-------------|
 | 0x0 | NOP_DLY    | Idle; apply side-set | If COND=TIMER_EXPIRED wait IMM×BIT_PERIOD, else wait IMM cycles; then TARGET if COND else PC+1 |
-| 0x1 | WAIT_COND  | Stall until COND; watchdog `IMM×BIT_PERIOD/2` cycles (half-bit units, so IMM=255 at BP=8 is 1020 cycles); 0 = infinite | COND true → rebase, PC+1; timeout → TARGET (halt w/ TIMEOUT_ERR if TARGET==PC) |
+| 0x1 | WAIT_COND  | Stall until COND; watchdog `IMM×BIT_PERIOD/2` cycles (half-bit units, so IMM=255 at BP=8 is 1020 cycles); 0 = infinite | COND true → PC+1; timeout → TARGET (halt w/ TIMEOUT_ERR if TARGET==PC) |
 | 0x2 | SET_PINS  | Drive DATA/CLK/AUX/SEC from IMM[7:0] (values + oe) | Unconditional TARGET (write TARGET=PC+1 for sequential) |
 | 0x3 | SHIFT_OUT  | Shift CNT=IMM[4:0] (0⇒32) bits, OSR→codec→DATA; auto-pulse CLK if CODEC_CFG enables | First bit lands AT the issue cycle, bit k at issue+k·BIT_PERIOD, completion at issue+CNT·BIT_PERIOD; then TARGET if COND else PC+1 |
 | 0x4 | SHIFT_IN   | Sample CNT bits, DATA→(destuffer/DPLL)→ISR | same (first sample at issue) |
@@ -87,7 +88,7 @@ Week 2; LINE_SPEC was replaced by MATCH in the generalisation pass
 | 0x0F/0x10 | TX_EMPTY / TX_NOT_EMPTY | TX FIFO state |
 | 0x11/0x12 | RX_FULL / RX_NOT_FULL | RX FIFO state |
 | 0x13/0x14 | CRC_OK / STUFF_ERR | hardware flags |
-| 0x15 | TIMER_EXPIRED | `now − ts >= IMM × BIT_PERIOD` |
+| 0x15 | TIMER_EXPIRED | delay counter reached zero (IMM × BIT_PERIOD / 2 cycles) |
 
 ## Per-engine configuration registers
 

@@ -193,6 +193,8 @@ module pe_engine #(
       .b_en(b_en), .b_wen(b_wen), .b_addr(b_addr), .b_din(b_din),
       .b_dout(b_dout));
 
+  wire        cd_chain;      // codec_cfg[9], declared early for port-B mux
+
   // port-B mux: capture write (while armed) > host load > chain
   // successor read > chain lookahead read. A program load is refused while
   // capture is armed, so the host cannot race the ring.
@@ -218,20 +220,18 @@ module pe_engine #(
       b_wen  = 1'b1;
       b_addr = prog_waddr[5:0];
       b_din  = prog_wdata;
-    end else if (state == S_FETCH2) begin
+    end else if (cd_chain && state == S_FETCH2) begin
       b_en   = 1'b1;                  // chain successor = prog[pc+1]
       b_addr = pc[5:0] + 6'd1;
-    end else if (state == S_EXEC) begin
+    end else if (cd_chain && state == S_EXEC) begin
       b_en   = 1'b1;                  // lookahead successor = prog[pc+2]
       b_addr = pc[5:0] + 6'd2;
-    end else if (pf_issue) begin
+    end else if (cd_chain && pf_issue) begin
       b_en   = 1'b1;
       b_addr = pf_addr;
     end
   end
 
-  reg [15:0] now;
-  reg [15:0] ts;
   reg [15:0] dly_cnt;
   reg [15:0] wd_cnt;
   reg        wd_active;
@@ -268,9 +268,9 @@ module pe_engine #(
   // config
   reg [4:0]  din_map, cin_map, ain_map;
   reg [15:0] bit_period;
-  reg [15:0] codec_cfg;
+  reg [13:0] codec_cfg;
   reg [31:0] crc_poly, crc_resid;
-  reg [15:0] crc_ctrl;
+  reg [8:0]  crc_ctrl;
   reg [7:0]  match_pat, match_mask;   // MATCH: masked 8-bit compare
 
   // decoded instruction fields
@@ -292,7 +292,7 @@ module pe_engine #(
   wire        cd_dpll    = codec_cfg[5];
   wire        cd_autock  = |codec_cfg[7:6];
   wire        cd_stretch = codec_cfg[8];
-  wire        cd_chain   = codec_cfg[9];
+  assign      cd_chain   = codec_cfg[9];
   wire [3:0]  cd_stuff_thr = codec_cfg[13:10];  // 0 = mode default
 
   // crc config decode. CRC_CTRL[8] selects the reflected (right-shifting)
@@ -301,13 +301,27 @@ module pe_engine #(
   wire [5:0]  crc_w      = crc_ctrl[5:0];
   wire        crc_en     = crc_ctrl[7];
   wire        crc_reflect = crc_ctrl[8];
-  wire [31:0] crc_mask   = (crc_w >= 6'd32) ? 32'hFFFFFFFF
-                                            : ((32'd1 << crc_w) - 32'd1);
+  // per-bit width mask (comparator form; avoids a 32-bit barrel shifter)
+  wire [31:0] crc_mask;
+  genvar g_crc_i;
+  generate
+    for (g_crc_i = 0; g_crc_i < 32; g_crc_i = g_crc_i + 1) begin : g_crc_mask
+      localparam [5:0] CRC_BIT = g_crc_i[5:0];
+      assign crc_mask[g_crc_i] = (crc_w > CRC_BIT);
+    end
+  endgenerate
   // 1..32 -> 0..31; 5-bit wrap maps width 32 (crc_w[4:0] == 0) to 31
   wire [4:0]  crc_idx    = crc_w[4:0] - 5'd1;
   wire        crc_top    = crc_reflect ? crc[0] : crc[crc_idx];
   wire [31:0] crc_shift  = crc_reflect ? {1'b0, crc[31:1]}
                                        : {crc[30:0], 1'b0};
+  // serial CRC next-state terms shared by the TX and RX feed paths:
+  //   fb0 = next state for input bit 0; fb1 = fb0 ^ poly for input bit 1
+  // (linearity: base ^ (top^b)*poly == (base ^ top*poly) ^ b*poly)
+  wire [31:0] crc_base_m = crc_shift & crc_mask;
+  wire [31:0] crc_poly_m = crc_poly & crc_mask;
+  wire [31:0] crc_fb0    = crc_base_m ^ (crc_top ? crc_poly_m : 32'd0);
+  wire [31:0] crc_fb1    = crc_fb0 ^ crc_poly_m;
 
   // stuffer thresholds: CODEC_CFG[13:10] overrides (1..15) when nonzero;
   // 0 keeps the legacy mode defaults (USB after six 1s, CAN after five equal)
@@ -324,8 +338,6 @@ module pe_engine #(
   // chaining (W3): a shift-like instruction may hand over to the next
   // instruction at its completion tick, with no FETCH/EXEC gap. The next
   // instruction is prefetched from the SRAM store.
-  wire [7:0]  pc_next1   = pc + 8'd1;
-  wire [7:0]  pc_next2   = pc + 8'd2;
   wire [31:0] next_instr  = b_dout;      // prog[pc+1], read in S_FETCH2
   wire [31:0] next2_instr = pf_next;     // prog[pc+2], prefetched
 
@@ -442,7 +454,6 @@ module pe_engine #(
         2'b11: begin drv_aux_oe <= 1'b0; end
         default: ;
       endcase
-      if (ss[6]) ts <= now;
     end
   endtask
 
@@ -468,18 +479,8 @@ module pe_engine #(
   // serial CRC update, 1..32 bits wide. Non-reflected is MSB-first with a
   // left shift; reflected is LSB-first with a right shift and the reflected
   // polynomial (CRC-32/ISO-HDLC). Masked to the configured width so the
-  // register matches the golden model at every width.
-  function [31:0] crc_step;
-    input [31:0] c;
-    input        b;
-    begin
-      if (crc_reflect)
-        crc_step = ((c >> 1) ^ ((c[0] ^ b) ? crc_poly : 32'd0)) & crc_mask;
-      else
-        crc_step = ((c << 1) ^ ((c[crc_idx] ^ b) ? crc_poly : 32'd0))
-                   & crc_mask;
-    end
-  endfunction
+  // register matches the golden model at every width. The shared crc_fb0/
+  // crc_fb1 terms above select by the input bit.
 
   // ---------------------------------------------------------- TX bit path
   // Drive one logical bit through line codec + stuffer bookkeeping.
@@ -505,9 +506,11 @@ module pe_engine #(
       end else begin
         drive = logical;
         consumed_data = 1'b1;
-        // feed the CRC with data bits (never with append bits)
-        if (crc_en && !crc_app)
-          crc <= crc_step(crc, logical);
+        // feed the CRC with data bits (never with append bits); in full-
+        // duplex SHIFT_IO the RX sample is the single feed (RX wins, made
+        // explicit here instead of relying on assignment order)
+        if (crc_en && !crc_app && !sh_rx)
+          crc <= logical ? crc_fb1 : crc_fb0;
         // run-length bookkeeping
         if (cd_stuff == 2'd1) begin               // USB: count 1s
           if (logical) begin
@@ -585,7 +588,7 @@ module pe_engine #(
       end else begin
         rx_funnel(decoded);
         if (crc_en)
-          crc <= crc_step(crc, decoded);
+          crc <= decoded ? crc_fb1 : crc_fb0;
         consumed_data = 1'b1;
         // run-length bookkeeping
         if (cd_stuff == 2'd1) begin               // USB: count 1s
@@ -618,8 +621,6 @@ module pe_engine #(
       instr          <= 32'd0;
       running_q      <= 1'b0;
       running        <= 1'b0;
-      now            <= 16'd0;
-      ts             <= 16'd0;
       dly_cnt        <= 16'd0;
       wd_cnt         <= 16'd0;
       wd_active      <= 1'b0;
@@ -655,9 +656,9 @@ module pe_engine #(
       cin_map        <= 5'd31;
       ain_map        <= 5'd31;
       bit_period     <= 16'd0;
-      codec_cfg      <= 16'd0;
+      codec_cfg      <= 14'd0;
       crc_poly       <= 32'd0;
-      crc_ctrl       <= 16'd0;
+      crc_ctrl       <= 9'd0;
       crc_resid      <= 32'd0;
       match_pat      <= 8'd0;
       match_mask     <= 8'hFF;   // definite compare until configured
@@ -730,7 +731,7 @@ module pe_engine #(
             ain_map <= cfg_wdata[14:10];
           end
           CFG_BIT_PERIOD: bit_period <= cfg_wdata[15:0];
-          CFG_CODEC:      codec_cfg  <= cfg_wdata[15:0];
+          CFG_CODEC:      codec_cfg  <= cfg_wdata[13:0];
           CFG_MATCH: begin
             // {mask[15:8], pattern[7:0]}: an 8-bit masked compare.  A mask bit
             // of 1 means "this bit must match"; 0 means don't care.  Reset
@@ -740,10 +741,10 @@ module pe_engine #(
             match_mask <= cfg_wdata[15:8];
           end
           CFG_CRC_CTRL:    crc_ctrl <= (cfg_wdata[5:0] == 6'd0)
-                                        ? {cfg_wdata[15:6], 6'd1}
+                                        ? {cfg_wdata[8:6], 6'd1}
                                         : ((cfg_wdata[5:0] > 6'd32)
-                                           ? {cfg_wdata[15:6], 6'd32}
-                                           : cfg_wdata[15:0]);
+                                           ? {cfg_wdata[8:6], 6'd32}
+                                           : cfg_wdata[8:0]);
           CFG_CRC_POLY:    crc_poly[15:0]  <= cfg_wdata[15:0];
           CFG_CRC_RESID:   crc_resid[15:0] <= cfg_wdata[15:0];
           CFG_CRC_HI: begin
@@ -792,8 +793,6 @@ module pe_engine #(
 
       // ---------------- engine core
       if (running && running_q) begin
-        now <= now + 16'd1;
-
         // continuous transition tracking (NRZI gap-proof decode)
         if (din_rise || din_fall)
           edge_seen <= 1'b1;
@@ -891,9 +890,13 @@ module pe_engine #(
                   else
                     bit_cnt_next = cnt_now;
                   bit_cnt <= bit_cnt_next;
-                  chain_instr <= next_instr;
-                  chain_valid <= cd_chain && chain_ok(next_instr);
-                  pf_latch    <= 1'b1;   // capture prog[pc+2] next cycle
+                  if (cd_chain) begin
+                    chain_instr <= next_instr;
+                    chain_valid <= chain_ok(next_instr);
+                    pf_latch    <= 1'b1;   // capture prog[pc+2] next cycle
+                  end else begin
+                    chain_valid <= 1'b0;
+                  end
                   if (bit_cnt_next == 6'd0) begin
                     pc    <= cond_true_r ? f_target : (pc + 8'd1);
                     state <= S_FETCH;
@@ -942,9 +945,13 @@ module pe_engine #(
                     bit_cnt_next = 6'd8;
                   end
                   bit_cnt <= bit_cnt_next;
-                  chain_instr <= next_instr;
-                  chain_valid <= cd_chain && chain_ok(next_instr);
-                  pf_latch    <= 1'b1;   // capture prog[pc+2] next cycle
+                  if (cd_chain) begin
+                    chain_instr <= next_instr;
+                    chain_valid <= chain_ok(next_instr);
+                    pf_latch    <= 1'b1;   // capture prog[pc+2] next cycle
+                  end else begin
+                    chain_valid <= 1'b0;
+                  end
                   if (bit_cnt_next == 6'd0) begin
                     pc    <= cond_true_r ? f_target : (pc + 8'd1);
                     state <= S_FETCH;
@@ -971,12 +978,16 @@ module pe_engine #(
                     // in reflected mode via crc_top/crc_shift)
                     crc_app <= 1'b1;
                     imm_active <= 1'b0;
-                    chain_instr <= next_instr;
-                    chain_valid <= cd_chain && chain_ok(next_instr);
-                    pf_latch    <= 1'b1;
+                    if (cd_chain) begin
+                      chain_instr <= next_instr;
+                      chain_valid <= chain_ok(next_instr);
+                      pf_latch    <= 1'b1;
+                    end else begin
+                      chain_valid <= 1'b0;
+                    end
                     tx_drive_bit(crc_top);
                     if (consumed_data)
-                      crc <= crc_shift & crc_mask;
+                      crc <= crc_base_m;
                     bit_cnt_next = consumed_data ? (crc_w - 6'd1)
                                                  : crc_w;
                     bit_cnt <= bit_cnt_next;
@@ -1131,7 +1142,6 @@ module pe_engine #(
 
           S_WAIT_COND: begin
             if (cond_true_r) begin
-              ts    <= now;
               pc    <= pc + 8'd1;
               state <= S_FETCH;
             end else if (wd_active) begin
@@ -1224,7 +1234,7 @@ module pe_engine #(
                     if (crc_app) begin
                       tx_drive_bit(crc_top);
                       if (consumed_data)
-                        crc <= crc_shift & crc_mask;
+                        crc <= crc_base_m;
                     end else if (imm_active) begin
                       tx_drive_bit(cd_msb ? imm_sh[7] : imm_sh[0]);
                       if (consumed_data) begin
@@ -1275,7 +1285,7 @@ module pe_engine #(
                     crc_app    <= 1'b1;
                     tx_drive_bit(crc_top);
                     if (consumed_data) begin
-                      crc <= crc_shift & crc_mask;
+                      crc <= crc_base_m;
                       bit_cnt <= crc_w - 6'd1;
                     end else begin
                       bit_cnt <= crc_w;

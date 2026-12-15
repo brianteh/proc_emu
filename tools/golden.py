@@ -89,8 +89,6 @@ class EngineModel:
         self.crc_resid = crc_resid
 
         self.pc = 0
-        self.now = 0
-        self.ts = 0
         self.state = FETCH
         self.instr = 0
         self.osr = 0
@@ -243,7 +241,7 @@ class EngineModel:
         else:
             self.crc = (self.crc << 1) & self.crc_mask
 
-    def tx_bit_path(self, logical):
+    def tx_bit_path(self, logical, crc_feed=True):
         """Drive one logical bit through codec+stuffer (caller owns the
         source advance and bit_cnt)."""
         if self.tx_stuff_pend:
@@ -258,7 +256,7 @@ class EngineModel:
         else:
             drive = logical
             self.consumed_data = True
-            if self.crc_en and not self.crc_app:
+            if self.crc_en and not self.crc_app and crc_feed:
                 self.crc = self._crc_step(self.crc, logical)
             if self.cd_stuff == STUFF_USB:
                 if logical:
@@ -364,8 +362,6 @@ class EngineModel:
         self.drv["data"] = act("data", SS_DATA)
         self.drv["clk"] = act("clk", SS_CLK)
         self.drv["aux"] = act("aux", SS_AUX)
-        if (ss >> SS_REBASE) & 1:
-            self.ts = self.now
 
     def _eval_cond(self, cond, pins):
         level, rise, fall = pins  # 19-bit masks
@@ -496,7 +492,7 @@ class EngineModel:
         else:
             self.imm_active = False
             self.crc_app = False
-            self.tx_bit_path(self._tx_osr())
+            self.tx_bit_path(self._tx_osr(), crc_feed=(op != OP_SHIFT_IO))
             if self.consumed_data:
                 self._tx_osr_advance()
             if op == OP_SHIFT_IO:
@@ -511,7 +507,6 @@ class EngineModel:
         self._prefetch_chain()
 
     def _core(self, pins):
-        self.now = (self.now + 1) & 0xFFFF
         edge_now = bool(pins[1]) or bool(pins[2])
         self._nrzi_sampled = False
         self._step_state(pins)
@@ -584,7 +579,8 @@ class EngineModel:
                 else:
                     self.imm_active = False
                     if self._sh_tx(op) and not self.crc_app:
-                        self.tx_bit_path(self._tx_osr())
+                        self.tx_bit_path(self._tx_osr(),
+                                         crc_feed=(op != OP_SHIFT_IO))
                         if self.consumed_data:
                             self._tx_osr_advance()
                     if self._sh_rx(op):
@@ -789,7 +785,6 @@ class EngineModel:
 
         if self.state == WAIT_COND:
             if self._eval_cond(cond, pins):
-                self.ts = self.now
                 self.pc = self.pc + 1
                 self.state = FETCH
             elif self.wd_active:
@@ -873,7 +868,8 @@ class EngineModel:
                                                if self.cd_msb
                                                else (self.imm_sh >> 1))
                         else:
-                            self.tx_bit_path(self._tx_osr())
+                            self.tx_bit_path(self._tx_osr(),
+                                             crc_feed=(op != OP_SHIFT_IO))
                             if self.consumed_data:
                                 self._tx_osr_advance()
                     if self._sh_rx(op):

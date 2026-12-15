@@ -114,36 +114,64 @@ alone did not catch until lint and the append test were added:
   and `test_crc32_chained_append_zeroes_state` (`tools/crc32_mutants.sh`
   mutants 4 and 5 killed).
 
-## Results after the fixes (2026-12-14, incl. CRC-32 + stuff_thr primitives)
+## Results after the fixes (2026-12-15, CRC-32 + stuff_thr + capture + area/speed audit)
 
 | Check | Icarus 11.0 (distro) | Verilator 5.055 (OSS) |
 |---|---|---|
-| Engine suite | **34/34 PASS** | **34/34 PASS** |
+| Engine suite | **35/35 PASS** | **35/35 PASS** |
 | Top suite | **30/30 PASS** | **30/30 PASS** |
 | Mutants (w2 + w3) | **8/8 killed** | (killed via Icarus) |
 | CRC-32 mutants (`tools/crc32_mutants.sh`) | **5/5 killed** | — |
 | stuff_thr mutants (`tools/stuff_thr_mutants.sh`) | **5/5 killed** | — |
 | capture mutants (`tools/capture_mutants.sh`) | **5/5 killed** | — |
-| Lint | — | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; host FIFO width warnings 0; no CRC/stuffer/capture width warnings |
+| Lint | — | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; **0 WIDTH warnings** (was 9 WIDTHEXPAND); remaining 22 BLKSEQ, 21 UNUSEDSIGNAL, 1 UNUSEDPARAM |
 
 ### Synthesis probe (PDK installed)
 
 `tools/w1_build.sh --synth`, Yosys 0.71 with the CMOS5L slow liberty
 (`sg13cmos5l_stdcell_slow_1p08V_125C.lib`, CIEL `e73adb40…`), refreshed
-after CRC-32:
+after edge capture and the 2026-12-15 area/speed audit:
 
 | Variant | Chip area | Sequential |
 |---|---|---|
-| Engine + 64×32 program store (behavioural) | **290,266.6 µm²** | 137,854.5 µm² (47.49 %) |
-| Engine core only (store blackboxed) | **109,692.7 µm²** | 37,623.4 µm² (34.30 %) |
-| Engine core, CAPTURE=1 (capture logic) | **114,331.1 µm²** | 40,807.7 µm² (35.69 %) |
+| Engine + 64×32 program store (behavioural), CAPTURE=0 | **283,114.7 µm²** | 137,854.5 µm² (48.69 %) |
+| Engine core only (store blackboxed), CAPTURE=0 | **101,996.7 µm²** | 37,623.4 µm² (36.89 %) |
+| Engine core, CAPTURE=1 (capture logic) | **107,425.2 µm²** | 40,807.7 µm² (37.99 %) |
+| Engine + store, CAPTURE=1 | **299,147.2 µm²** | 144,223.0 µm² (48.21 %) |
 
-(Pre-CRC-32 baseline: 269,462.7 / 89,171.8 µm². CRC-32 costs +19,875.9 µm²
-of core logic; programmable `stuff_thr` adds +360.0 µm²; edge capture on the
-CAPTURE=1 engine adds **+4,638.4 µm²** versus the CAPTURE=0 core, with the
-two non-capture engines pruning it. All three are local to the engine; the
-full-store measurement moves with ABC mapping and is not used for the logic
-delta.)
+(Pre-CRC-32 baseline: 269,462.7 / 89,171.8 µm². The first CRC-32+stuff_thr
+implementation was 290,266.6 / 109,692.7 µm²; the 2026-12-15 audit reduced
+the CAPTURE=0 core by **7,696.0 µm²/engine** (7.0 %) and CAPTURE=1 by
+6,905.9 µm². Edge capture adds **+5,428.5 µm²** versus the final CAPTURE=0
+core, with the two non-capture engines pruning it. Full-store measurements
+move with ABC mapping and are not used for the logic delta.)
+
+### 2026-12-15 area/speed/sync audit
+
+- **CRC-32 combinational datapath** — replaced the 32-bit
+  `(1 << width) - 1` mask barrel shifter with a 32-bit comparator mask
+  (`crc_w > bit_index`) and shared the next-state terms between TX and RX
+  (`crc_fb0 = crc_base_m ^ (crc_top ? crc_poly_m : 0)`, `crc_fb1 = crc_fb0 ^
+  crc_poly_m`). Behaviour is cycle-identical (all CRC tests, incl. the new
+  SHIFT_IO test, pass); core area drops 7,089.4 µm²/engine before the chain
+  gating, and 7,696.0 total.
+- **SHIFT_IO CRC feed made explicit** — `tx_drive_bit` now suppresses its CRC
+  feed when `sh_rx` is active; the RX sample is the single feed in full
+  duplex (previously implicit in assignment order). Golden mirrors it and
+  `test_crc_shift_io_feeds_rx_only` checks the serial CRC-16 result.
+- **Dead timer state removed** — `now`, `ts` and the side-set `REBASE` write
+  are gone from RTL and golden; the timer already used `dly_cnt`. `ISA.md`
+  and `ASSISTIVE_PRIMITIVES.md` now document `REBASE` as a legacy no-op.
+  (Synthesis already pruned these dead flops; the change removes RTL/golden
+  state and simulation noise.)
+- **Config width trim** — `codec_cfg` is 14 bits and `crc_ctrl` 9 bits in the
+  engine (only used fields stored); `pe_top` keeps 16-bit readback shadows.
+- **Pin resolver width** — `om*_x == vp[4:0]` removes all 9 WIDTHEXPAND
+  warnings.
+- **Chain prefetch gated by `cd_chain`** — port-B prog[pc+1]/prog[pc+2]
+  reads and `pf_latch`/`chain_instr/valid` updates only run when chaining is
+  enabled; non-chain programs no longer touch the SRAM port for lookahead.
+- **Dead wires removed** — `pc_next1`/`pc_next2`.
 
 So the store costs ≈ **180,291 µm²** as flops against **52,621 µm²** for the
 `RM_IHPSG13_2P_64x32_c2` macro — a 3.4× ratio that matches the branch's
@@ -153,15 +181,17 @@ decision to move to SRAM (`docs/SRAM_VARIANT.md`).
 
 | Item | Where | Note |
 |---|---|---|
-| `ts` written, never read | `pe_engine.v:196,395,1033` | 16 dead flops + a write port; the timer uses `dly_cnt`, not `ts` |
-| `pc_next1`, `pc_next2` | `pe_engine.v` | declared wires, never used; synthesis prunes them (CRC-32 now uses `crc_top`) |
-| `codec_cfg[15:14]`, `crc_ctrl[15:9]` | `pe_engine.v` | free config bits; `codec_cfg[13:10]` = stuff_thr, [10] was the old pair-mode plan bit; `crc_ctrl[8]` is the CRC reflect bit |
-| `prog_waddr[7:6]` | `pe_engine.v:37` | 64-word store, 8-bit port: two unused address bits |
+| `now`, `ts`, `REBASE` timer state | `pe_engine.v`, `golden.py` | **fixed** — dead (`ts` written never read, `now` only fed `ts`); removed from RTL+golden; ISA documents `REBASE` as legacy no-op |
+| `pc_next1`, `pc_next2` | `pe_engine.v` | **fixed** — removed dead wires |
+| `codec_cfg[15:14]`, `crc_ctrl[15:9]` | `pe_engine.v` | **fixed** — engine regs trimmed to 14/9 bits; `pe_top` shadows remain 16-bit for readback |
+| CRC mask barrel shifter / duplicated step | `pe_engine.v` | **fixed** — comparator mask and shared `crc_fb0/fb1` terms; see audit above |
+| chain prefetch | `pe_engine.v` | **fixed** — gated by `cd_chain`; reduces SRAM port activity for non-chain programs |
+| `prog_waddr[7:6]` | `pe_engine.v` | 64-word store, 8-bit port: two unused address bits |
 | `sh[7]`, `wr_sh[31:24]` | `spi_slave.v:63,64` | partial words unused |
 | `a_din` | `pe_sram_64x32.v:21` | port A is read-only by design |
-| engine sticky wires unconnected | `pe_top.v:144-148` | **known gap**, documented in `docs/DATA_PATH.md:45-48`: timeout/overflow/stuff/CRC flags never reach the host |
+| engine sticky wires unconnected | `pe_top.v` | **known gap**, documented in `docs/DATA_PATH.md:45-48`: timeout/overflow/stuff/CRC flags never reach the host |
 | `project.v` had no `timescale` | `src/project.v` | **fixed** — added `timescale 1ns/1ps`, so Verilator no longer errors with TIMESCALEMOD |
-| `om*_x == vp` comparisons | `pe_top.v:589-599` | 5-bit vs 32-bit loop variable; benign, silence by making the loop variable `[4:0]` |
+| `om*_x == vp` comparisons | `pe_top.v` | **fixed** — compare against `vp[4:0]`; all 9 WIDTHEXPAND warnings gone |
 
 ## What this audit does not prove
 
