@@ -1,7 +1,8 @@
 # cocotb bench for the chip top (tt_um_protoemu -> pe_top + three engines).
 # RTL: make SIM=icarus / SIM=verilator
 # GL : PDK_ROOT=<ciel version dir> make -B GATES=yes SIM=icarus
-#      after copying runs/wokwi/final/nl/tt_um_protoemu.nl.v here.
+#      after copying runs/sram_g38/final/nl/tt_um_protoemu.nl.v here
+#      (the earlier 2-engine flop record used runs/wokwi/final/nl/).
 
 SIM ?= icarus
 FST ?= -fst
@@ -12,12 +13,16 @@ GATES ?= no
 # carry specify blocks, so iverilog needs -gspecify to honour them.
 SDF_ANNOTATE ?= no
 
-SRC_DIR = $(PWD)/../../src
-TB = $(PWD)/tb_top.v
+SRC_DIR = $(CURDIR)/../../src
+TB = $(CURDIR)/tb_top.v
 
 ifeq ($(GATES),yes)
 SIM_BUILD = sim_build/gl
-COMPILE_ARGS += -DGL_TEST
+# Zero-delay gate-level simulation: functional cell models and behavioral
+# SRAM macros (`FUNCTIONAL` selects the direct SRAM model path rather than
+# specify-delay placeholders).  The hardened netlist instantiates the PDK
+# RM_IHPSG13_2P_64x32_c2 macro three times, so include its behavioral core.
+COMPILE_ARGS += -DGL_TEST -DFUNCTIONAL -DSYNTHESIS
 ifeq ($(SDF_ANNOTATE),yes)
 SIM_BUILD = sim_build/pls
 COMPILE_ARGS += -DSDF_ANNOTATE -gspecify
@@ -28,7 +33,9 @@ PDK_LIBS_REF = $(PDK_ROOT)/$(PDK)/libs.ref
 VERILOG_SOURCES = $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_io/verilog/$(PDK_CELL_PREFIX)_io.v
 VERILOG_SOURCES += $(wildcard $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog/$(PDK_CELL_PREFIX)_udp.v)
 VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog/$(PDK_CELL_PREFIX)_stdcell.v
-VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
+VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_sram/verilog/RM_IHPSG13_2P_core_behavioral_ideal.v
+VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_sram/verilog/RM_IHPSG13_2P_64x32_c2.v
+VERILOG_SOURCES += $(CURDIR)/gate_level_netlist.v
 else
 SIM_BUILD = sim_build/rtl
 VERILOG_SOURCES = $(SRC_DIR)/pe_engine.v $(SRC_DIR)/pe_sram_64x32.v \
@@ -42,7 +49,7 @@ VERILOG_SOURCES += $(TB)
 TOPLEVEL = tb_top
 COCOTB_TEST_MODULES = test_top,test_translate,test_cpu_port,test_match,test_capture,test_protocol_bridge
 
-export PYTHONPATH := $(PWD)/../../tools:$(PWD)$(if $(PYTHONPATH),:$(PYTHONPATH))
+export PYTHONPATH := $(CURDIR)/../../tools:$(CURDIR)$(if $(PYTHONPATH),:$(PYTHONPATH))
 
 ifeq ($(SIM),verilator)
 # -DPE_SRAM_BEHAV must be repeated here: this assignment resets COMPILE_ARGS
