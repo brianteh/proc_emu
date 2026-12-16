@@ -1702,9 +1702,73 @@ Clean probe `sram_g36_probe` to `Project.PostGRTRepair`:
 | layer usage | M2 51.22 %, M3 60.74 %, M4 8.25 %, TopMetal1 27.31 % |
 | wirelength | 3,078,201 um |
 
-The full `sram_g36` run is launched from this probe-validated state; its
-main DRT, antenna repair, DRC/XOR, LVS and timing results are recorded below
-once complete (or its failure mode if it does not complete).
+The full `sram_g36` run started from this probe-validated state and ran
+main DRT to **0** at pass 14: 52,901 -> 23,382 -> 21,203 -> 9,409 -> 5,125
+-> 3,264 -> 2,339 -> 1,677 -> 1,119 -> 684 -> 73 -> 6 -> 3 -> 3 -> 0.
+Post-DRT antenna repair converged in 3 iterations:
+- iteration 1: 96 antenna violations, 131 diodes inserted, DRT 0 at pass 13;
+- iteration 2: 16 antenna violations, 16 diodes, DRT 0 at pass 12;
+- iteration 3: 2 antenna violations, 2 diodes, DRT 0 at pass 6;
+final `CheckAntennas` was 0 nets / 0 pins, and `Checker.TrDRC` was clear.
+KLayout XOR was clear.  The first KLayout DRC process died when the
+container disappeared about 2 h after launch (same WSL/container issue as
+g35); resuming the same run dir with `--from KLayout.DRC` completed the
+DRC and reported **KLayout DRC clear** (full IHP-SG13CMOS5L runset).
+`Checker.IllegalOverlap` reported the same 324 baseline Magic illegal
+overlap warnings seen on g33/g34 (Magic DRC remains intentionally disabled),
+and **Netgen LVS / Checker.LVS was clear** - the g35 port-net rename fix is
+validated.
+
+Timing signoff on g36 was clean except for one macro hold endpoint:
+
+| check | g36 result |
+|---|---|
+| setup slow/typ/fast | +3.7864 / +7.4148 / +9.5344 ns, 0 violations |
+| max slew | 0 violations in all corners |
+| max cap | 0 violations in all corners |
+| hold violations | 3 (one endpoint, one in each corner) |
+| hold WNS fast / typ / slow | -0.007647 / -0.017158 / -0.047931 ns |
+| failing path | `_78741_/Q -> _68774_ -> _57426_ -> _57427_ -> u_top.u_e2.b_din[1] -> proj_pg_buf_314432 -> proj_pg_net_314431 -> eco_buf_1654 -> u_top.u_e2.u_store.u_macro/B_DIN[1]` |
+
+The same macro path was marginally positive in g34 (+0.037 fast / +0.047
+typ / +0.046 slow); the 48 post-GRT hold cells and DPL legalization shifted
+its routed delays enough to make it negative in all corners.  All 24
+originally targeted flop endpoints are now far from the worst list; the
+lowest unhandled g36 flop endpoints sit at fast hold slack +0.0516 ns
+(`_78757_`), +0.0529 (`_78716_`), +0.0539 (`_78740_`), +0.0541 (`_78744_`),
+with 30 unhandled endpoints below +0.07 ns and 53 below +0.08 ns.
+
+### 18.26 sram_g37: target the macro hold endpoint and near-critical flops
+
+`sram_g37` keeps the exact g34/g36 synthesis and global-placement path and
+extends the post-GRT hold insertion in
+`src/repair_design_postgrt_opts.tcl` after the low-slew scan:
+
+1. The original 24 endpoints keep two series `dlygate4sd3_1` cells each
+   (`eco_hold_dly_0_*` .. `eco_hold_dly_23_*`).
+2. **30 additional unhandled flop endpoints** with g36 fast hold slack
+   < 0.07 ns get one `dlygate4sd3_1` cell on their D pin
+   (`eco_hold_dly_24_1` .. `eco_hold_dly_53_1`):
+   `_78757_`, `_78716_`, `_78740_`, `_78744_`, `_78032_`, `_78742_`,
+   `_77588_`, `_76320_`, `_78031_`, `_78754_`, `_78025_`, `_78746_`,
+   `_77585_`, `_78748_`, `_78743_`, `_78745_`, `_78756_`, `_77575_`,
+   `_77580_`, `_76251_`, `_78753_`, `_78039_`, `_76318_`, `_77582_`,
+   `_78747_`, `_78741_`, `_78755_`, `_78543_`, `_78030_`, `_78749_`.
+3. **One delay cell** is inserted on the macro `B_DIN[1]` path, on the
+   input (`A`) net of `eco_buf_1654`, the macro-pin-facing buffer that
+   drives `eco_net_1653` -> `u_top.u_e2.u_store.u_macro/B_DIN[1]`.
+   `eco_buf_1654` remains the direct buf_4 driver at the macro pin, so the
+   macro input max_slew/max_cap behavior is preserved.  The cell is found
+   generically from the macro pin net's driver (`get_pins -of_objects
+   $mnet -filter {direction == output}` -> `eco_buf_1654/X` -> `A` pin).
+
+This raises post-GRT hold cells from 48 to 79 and post-GRT cells from
+45,285 to 45,316, with no synthesis or global-placement change.  A
+standalone OpenROAD test on the g36 post-GRT ODB inserted all 30 + 1 cells
+at the target pins, legalized cleanly with DPL, and confirmed
+`eco_buf_1654/X` still drives `eco_net_1653` to the macro pin and
+`eco_buf_1654/A` is driven by the new `eco_hold_mnet_100` cell.  The g37
+probe and full run follow the same flow as g36.
 
 
 

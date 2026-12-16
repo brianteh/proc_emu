@@ -27,10 +27,14 @@
 #      the output BTerms are moved to the new buffer output net so the port
 #      wire is also driven by the buf_4;
 #   4. inserts two sg13cmos5l_dlygate4sd3_1 hold-delay cells in series on the
-#      D pin of each of the 24 g34 hold-critical flop endpoints (after the
-#      low-slew scan so the scan candidate set is identical to g34, while
-#      keeping the g34 global-placement trajectory; inserting these cells at
-#      synthesis in g35 perturbed GPL and made DRT converge much slower);
+#      D pin of each of the 24 g34 hold-critical flop endpoints, one cell on
+#      each of the 30 next-worst unhandled flop endpoints (g36 fast hold
+#      slack < 0.07 ns), and one cell on the macro endpoint path
+#      u_top.u_e2.u_store.u_macro/B_DIN[1] (before its eco_buf_1654/A pin)
+#      (after the low-slew scan so the scan candidate set is identical to
+#      g34, while keeping the g34 global-placement trajectory; inserting
+#      these cells at synthesis in g35 perturbed GPL and made DRT converge
+#      much slower);
 #   5. legalizes with DPL, re-runs GRT and writes the step views.
 source $::env(SCRIPTS_DIR)/openroad/common/io.tcl
 source $::env(SCRIPTS_DIR)/openroad/common/resizer.tcl
@@ -378,6 +382,146 @@ proc project_insert_hold_delays {} {
     puts "\[postgrt\] inserted $inserted hold delay cells on [llength $endpoints] hold-critical flop endpoints"
 }
 
+proc project_insert_extra_hold_delays {} {
+    set block [ord::get_db_block]
+    set tech [ord::get_db_tech]
+    set dbu 1000.0
+    if {![catch {set dbu [expr {double([$tech getDbUnitsPerMicron])}]}]} {
+        set dbu 1000.0
+    }
+    # Next-worst unhandled flop endpoints in g36 routed STA (fast hold slack
+    # < 0.07 ns; none of these are in the original 24 list above).  One
+    # dlygate4sd3 adds ~0.5 ns slow-corner delay, moving them well clear of 0.
+    set endpoints {
+        _78757_ _78716_ _78740_ _78744_ _78032_ _78742_
+        _77588_ _76320_ _78031_ _78754_ _78025_ _78746_
+        _77585_ _78748_ _78743_ _78745_ _78756_ _77575_
+        _77580_ _76251_ _78753_ _78039_ _76318_ _77582_
+        _78747_ _78741_ _78755_ _78543_ _78030_ _78749_
+    }
+    set idx 24
+    set inserted 0
+    foreach ep $endpoints {
+        set inst [$block findInst $ep]
+        if {$inst eq "NULL" || $inst eq ""} {
+            puts "\[postgrt\] WARN: extra hold endpoint $ep instance not found"
+            incr idx
+            continue
+        }
+        set pinname "${ep}/D"
+        if {[catch {set pin [get_pins $pinname]} perr]} {
+            puts "\[postgrt\] WARN: extra hold pin $pinname lookup failed: $perr"
+            incr idx
+            continue
+        }
+        if {[llength $pin] != 1} {
+            puts "\[postgrt\] WARN: extra hold pin $pinname count [llength $pin]"
+            incr idx
+            continue
+        }
+        set it [$block findITerm $pinname]
+        if {$it eq "NULL" || $it eq ""} {
+            puts "\[postgrt\] WARN: extra hold iterm $pinname not found"
+            incr idx
+            continue
+        }
+        set bb [$it getBBox]
+        set x [expr {0.5 * (double([$bb xMin]) + double([$bb xMax]))}]
+        set y [expr {0.5 * (double([$bb yMin]) + double([$bb yMax]))}]
+        set bname "eco_hold_dly_${idx}_1"
+        set nname "eco_hold_net_${idx}_1"
+        if {[catch {set ret [insert_buffer -buffer_cell sg13cmos5l_dlygate4sd3_1 -load_pins $pin -buffer_name $bname -net_name $nname -location [list [expr {$x / $dbu}] [expr {$y / $dbu}]]]} err]} {
+            puts "\[postgrt\] WARN: extra hold delay insert failed for $pinname: $err"
+        } else {
+            incr inserted
+            puts "\[postgrt\] extra hold delay inserted on $pinname at [format %.2f [expr {$x / $dbu}]] [format %.2f [expr {$y / $dbu}]]"
+        }
+        incr idx
+    }
+    puts "\[postgrt\] inserted $inserted extra hold delay cells on [llength $endpoints] near-critical flop endpoints"
+}
+
+proc project_insert_macro_hold_delays {} {
+    set block [ord::get_db_block]
+    set tech [ord::get_db_tech]
+    set dbu 1000.0
+    if {![catch {set dbu [expr {double([$tech getDbUnitsPerMicron])}]}]} {
+        set dbu 1000.0
+    }
+    # Macro input endpoint that became hold-critical in g36 (all three
+    # corners, WNS slow -0.0479 ns) after the 48 post-GRT hold cells.  Insert
+    # one delay cell on the input net of the eco buffer that drives the macro
+    # pin, preserving the buf_4 driver at the macro pin face for slew/cap.
+    set targets {
+        {u_top.u_e2.u_store.u_macro B_DIN[1]}
+    }
+    set idx 100
+    set inserted 0
+    foreach target $targets {
+        set macro [lindex $target 0]
+        set pinbit [lindex $target 1]
+        set fullpin "${macro}/${pinbit}"
+        if {[catch {set mpin [get_pins $fullpin]} perr]} {
+            puts "\[postgrt\] WARN: macro hold pin $fullpin lookup failed: $perr"
+            incr idx
+            continue
+        }
+        if {[llength $mpin] != 1} {
+            puts "\[postgrt\] WARN: macro hold pin $fullpin count [llength $mpin]"
+            incr idx
+            continue
+        }
+        if {[catch {set mnet [get_nets -of_objects $mpin]} nerr]} {
+            puts "\[postgrt\] WARN: macro hold net for $fullpin lookup failed: $nerr"
+            incr idx
+            continue
+        }
+        set drvs [get_pins -of_objects $mnet -filter {direction == output}]
+        if {[llength $drvs] != 1} {
+            puts "\[postgrt\] WARN: macro hold net for $fullpin has [llength $drvs] drivers"
+            incr idx
+            continue
+        }
+        set drvcell [get_cells -of_objects $drvs]
+        if {[llength $drvcell] != 1} {
+            puts "\[postgrt\] WARN: macro hold driver cell for $fullpin count [llength $drvcell]"
+            incr idx
+            continue
+        }
+        set drvname [get_full_name $drvcell]
+        set apinname "${drvname}/A"
+        if {[catch {set apin [get_pins $apinname]} perr]} {
+            puts "\[postgrt\] WARN: macro hold driver input $apinname lookup failed: $perr"
+            incr idx
+            continue
+        }
+        if {[llength $apin] != 1} {
+            puts "\[postgrt\] WARN: macro hold driver input $apinname count [llength $apin]"
+            incr idx
+            continue
+        }
+        set it [$block findITerm $apinname]
+        if {$it eq "NULL" || $it eq ""} {
+            puts "\[postgrt\] WARN: macro hold driver iterm $apinname not found"
+            incr idx
+            continue
+        }
+        set bb [$it getBBox]
+        set x [expr {0.5 * (double([$bb xMin]) + double([$bb xMax]))}]
+        set y [expr {0.5 * (double([$bb yMin]) + double([$bb yMax]))}]
+        set bname "eco_hold_mdly_${idx}"
+        set nname "eco_hold_mnet_${idx}"
+        if {[catch {set ret [insert_buffer -buffer_cell sg13cmos5l_dlygate4sd3_1 -load_pins $apin -buffer_name $bname -net_name $nname -location [list [expr {$x / $dbu}] [expr {$y / $dbu}]]]} err]} {
+            puts "\[postgrt\] WARN: macro hold delay insert failed for $fullpin: $err"
+        } else {
+            incr inserted
+            puts "\[postgrt\] macro hold delay inserted before $apinname for $fullpin at [format %.2f [expr {$x / $dbu}]] [format %.2f [expr {$y / $dbu}]]"
+        }
+        incr idx
+    }
+    puts "\[postgrt\] inserted $inserted macro hold delay cells on [llength $targets] macro input endpoints"
+}
+
 read_current_odb
 
 set_propagated_clock [all_clocks]
@@ -400,6 +544,8 @@ source $::env(SCRIPTS_DIR)/openroad/common/dpl.tcl
 
 project_buffer_high_slew_nets
 project_insert_hold_delays
+project_insert_extra_hold_delays
+project_insert_macro_hold_delays
 
 # Re-DPL and GRT
 source $::env(SCRIPTS_DIR)/openroad/common/dpl.tcl
