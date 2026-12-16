@@ -1,6 +1,8 @@
 # Made-up protocol tests
 
-> 2026-12-13. Three invented protocols, co-simulated cycle-for-cycle against
+> **Status:** current test description (2026-12-13; updated 2026-12-17).
+> Three invented protocol families (S5, A82, E5; four program images),
+> co-simulated cycle-for-cycle against
 > `tools/golden.py` and then used for end-to-end translation through the real
 > bridge. The point is to show the reference model is not tuned to UART / SPI
 > / I2C: it agrees with the RTL for protocols it has never seen.
@@ -10,7 +12,7 @@
 | Name | Class | Shape | Assists exercised |
 |---|---|---|---|
 | **S5** | synchronous | 5-bit frames, MSB first, CS on AUX, engine-generated clock | `CODEC_CFG` auto-clock + MSB, `SHIFT_IO`, AUX side-sets, `TIMER_EXPIRED`, `POP_TX`/`PUSH_RX` |
-| **A82** | asynchronous | 8 data bits LSB first, **two** stop bits, idle high, no clock | `SET_PINS`, `POP_TX`, `SHIFT_OUT`, per-bit side-sets, `REBASE`, `WAIT_COND DATA_FALL`, `TIMER_EXPIRED`, `PUSH_RX` |
+| **A82** | asynchronous | 8 data bits LSB first, **two** stop bits, idle high, no clock | `SET_PINS`, `POP_TX`, `SHIFT_OUT`, per-bit side-sets, `REBASE` (legacy no-op bit), `WAIT_COND DATA_FALL`, `TIMER_EXPIRED`, `PUSH_RX` |
 | **E5** | externally clocked | the far end owns the clock and runs at 6 cycles/bit while the program's `BIT_PERIOD` is 16 | `WAIT_COND CLK_RISE` on `CIN`, `SHIFT_IN ., 1` as a single-bit sample |
 
 Programs: `programs/madeup_sync5.asm`, `programs/madeup_async8n2_tx.asm`,
@@ -51,8 +53,8 @@ Two engines, invented protocols on both sides, host used only as the loader:
 So all four class combinations are exercised: sync→async, async→sync,
 async→async, and sync→sync, each with at least one rate-mismatched variant;
 the last two tests pin sustained matched-vs-unmatched bridge behaviour rather
-than only a short burst. The Rust UVM-like layer mirrors them in
-`verif/uvm_rs/tests/rates.rs` with identical produced/delivered counts.
+than only a short burst. The rustdv UVM-analog testbench mirrors them in
+`verif/rustdv_tb/src/items.rs` with identical produced/delivered counts.
 
 Suite at the time of those translations: 15/15 (`test_top` + `test_translate`);
 the current chip-top suite is **49/49** on both simulators after bridge-matrix,
@@ -90,7 +92,8 @@ Two flow-control mechanisms are implemented, both program-only:
 ## Findings
 
 - **F57 — the reference model generalises.** `golden.py` matches the RTL on
-  all four invented protocols with no model change: the codec, side-set,
+  all four invented protocol images (three families: S5, A82, E5) with no
+  model change: the codec, side-set,
   timed-delay, edge-wait and FIFO paths are exercised in combinations the
   original UART/SPI/I2C suites never produced.
 - **F58 — `ISR` has no clear instruction.** An MSB-first frame shorter than
@@ -136,7 +139,8 @@ Two flow-control mechanisms are implemented, both program-only:
   function-body signals to `@*`). `dst_ok` now takes the counts and
   host-push flags as arguments; logic unchanged. The regression
   `test_bridge_keeps_moving_past_first_fill` delivers 110 frames (old stall
-  point: 12). `pe_top.v` changed, so the harden of record needs a re-run.
+  point: 12). `pe_top.v` changed since those measurements; the current
+3-engine SRAM tree is signed off as `sram_g38` (`docs/SRAM_VARIANT.md`).
 
 
 ## Reproduce

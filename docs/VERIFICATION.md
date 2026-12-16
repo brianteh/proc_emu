@@ -1,10 +1,12 @@
 # Verification architecture
 
-> 2026-12-16. How this design is tested, what each layer actually proves, and
-> what none of them prove. The rule the whole stack rests on: **two independent
-> implementations must agree, and a wire-level peer trusts neither.** Commands
-> and installation: `docs/SETUP.md`; quick map and current counts:
-> `verif/README.md`; a single test's behaviour: `docs/MANUAL_TESTING.md`.
+> **Status:** current (2026-12-16; describes the three-engine SRAM tree,
+> signed off as `sram_g38`). How this design is tested, what each layer
+> actually proves, and what none of them prove. The rule the whole stack rests
+> on: **two independent implementations must agree, and a wire-level peer
+> trusts neither.** Commands and installation: `docs/SETUP.md`; quick map and
+> current counts: `verif/README.md`; a single test's behaviour:
+> `docs/MANUAL_TESTING.md`.
 
 ## 1. The idea
 
@@ -20,10 +22,12 @@ checked several independent ways:
    models agreeing cannot hide a shared mistake in the frame itself.
 3. **Cross-simulator** — the same cocotb tests run on Icarus and Verilator;
    both must agree, which catches simulator-specific behaviour.
-4. **A second verification language/structure (Rust)** — the UVM-like layer in
-   `verif/uvm_rs/` drives the real Verilated `pe_top` through a C++ FFI with
-   transactions, sequencer, driver/monitor/agent, ordered scoreboard, coverage
-   and environment, independently of the Python harnesses.
+4. **A second verification language/structure (Rust)** — the rustdv 0.3
+   UVM-analog testbench in `verif/rustdv_tb/` drives the real `pe_top` through
+   Icarus VPI with rustdv components/phases/objections, ConfigDb, factory,
+   TLM analysis ports, sequencer/sequences, scoreboard and coverage,
+   independently of the Python harnesses. Marlin 0.21.1 adds a direct-Verilator
+   high-volume stress layer in `verif/marlin_stress/`.
 5. **Formal proofs** — SymbiYosys (`sby` + `smtbmc` + z3 k-induction) proves
    invariants that finite simulation cannot exhaust: capture ring bounds,
    FIFO pointer/count consistency, config/CRC clamps, and bridge destination
@@ -51,8 +55,9 @@ checked several independent ways:
    │     3 engines + bridge + pin resolver (harness_top.py host BFM)        │
    │     includes SPI modes 0..3, bridge matrix, rate matched/unmatched     │
    ├────────────────────────────────────────────────────────────────────────┤
-   │ L3  verif/uvm_rs  Rust UVM-like layer over Verilator C++ FFI of pe_top │
-   │     transactions/sequencer/driver/monitor/agent/scoreboard/coverage    │
+   │ L3  verif/rustdv_tb  rustdv 0.3 UVM-analog testbench via Icarus VPI     │
+   │     components/phases/ConfigDb/factory/TLM/sequencer/scoreboard/cov   │
+   │     + verif/marlin_stress  Marlin 0.21.1 direct-Verilator stress      │
    ├────────────────────────────────────────────────────────────────────────┤
    │ L4  verif/formal  SymbiYosys k-induction proofs (capture/fifo/config/  │
    │     bridge) + Verilator lint gate + mutation suites                    │
@@ -66,7 +71,7 @@ checked several independent ways:
 | L0 engine | cocotb + Icarus/Verilator | RTL implements the ISA **exactly**, cycle for cycle, including FIFOs, CRC, sticky flags | that the ISA is the right protocol |
 | L1 wire peers | test-side Python | the wire carries a valid frame for that protocol (including SPI modes 0..3) | timing margins, electrical levels |
 | L2 chip top | cocotb + Icarus/Verilator | host bus, loader, routes, bridge, mode matrix, CPU port, capture work **together** | anything about a real peer or arbitrary input streams |
-| L3 Rust UVM-like + Marlin stress | Rust → Verilator FFI (pe_uvm) and Marlin 0.21.1 direct Verilator (marlin_stress) | same protocols/bridge through an independent testbench architecture and C++ BFM; high-volume randomized host/SPI-mode/bridge stress cases fast enough for thousands of checks | formal correctness over all states |
+| L3 rustdv UVM-analog + Marlin stress | rustdv 0.3 + Icarus VPI (`rustdv_tb`) and Marlin 0.21.1 direct Verilator (`marlin_stress`) | same protocols/bridge through an independent UVM-analog architecture; high-volume randomized host/SPI-mode/bridge stress cases fast enough for thousands of checks | formal correctness over all states |
 | L4 formal/lint/mutants | SymbiYosys/Yosys/Verilator | inductive invariants over all cycles; structural lint classes; tests are non-vacuous | software stack, protocol conformance |
 | L5 external/harden | sigrok/cocotbext + LibreLane/KLayout/GL | standard framing; hardened netlist behaves like RTL under cell delays | manufactured silicon |
 
@@ -145,45 +150,52 @@ accepted frames). The flow-control alternatives are documented in
 `docs/FLOW_CONTROL_STAGES.md`; their status is historical for the recorded ASIC
 configuration and the top suite now exercises the do-nothing rate case too.
 
-## 6. L3 — Rust UVM-like layer
+## 6. L3 — rustdv UVM-analog testbench + Marlin stress
 
-`verif/uvm_rs/` is a Rust crate (`pe_uvm`) that builds the real `pe_top` with
-Verilator at build time, links a small C ABI wrapper (`src/cpp/pe_sim.cpp`),
-and drives it from Rust BFMs. It is UVM-like in structure, not a Python
-wrapper:
+The self-written `pe_uvm` crate was **retired**. `verif/rustdv_tb/` is a
+[rustdv 0.3.0](https://github.com/rustdv/rustdv) UVM-analog testbench for the
+real `pe_top`, compiled as a cdylib and loaded by Icarus Verilog as a VPI
+library (`rustdv::vpi_bootstrap!()`; `sim/run.sh` builds the `.so`/`.vpi`,
+compiles RTL with `-DPE_SRAM_BEHAV`, and runs `vvp -m pe_rustdv_tb`).
 
-- `Transaction` vocabulary (HostReg, SpiMosi/SpiMiso, Uart, I2cRead/Write,
-  BridgeByte, HostRx, Capture) with labels and order-preserving assertions.
-- `Sequencer<T>` queue, `Driver<W>` / `Monitor<W>` traits, `Agent<W,D,M>`
-  bundling driver + monitor + sequencer, ordered `Scoreboard<T>`, named-goal
-  `Coverage`, and `Env` (scoreboard + coverage + summary line).
-- BFM library: host SPI register-bus driver (`HostSpiDriver` / `HostSpiOp`),
-  program loader with on-demand assembler invocation, `SpiPeer` modes 0–3
-  with `SpiPeerWire`, `I2cTarget` open-drain ACK/stretch with `I2cTargetWire`,
-  `WaveWire` for UART RX / external SPI master masks, UART decoder and
-  `UartTxMonitor`.
-- Tests (`tests/`): host/register agent, UART TX/RX, I²C master stretch,
-  SPI master/slave modes 0–3, all 17 bridge cases, and both sustained rate
-  cases (`rates.rs`). **34 tests total**; each prints an Env evidence line.
+rustdv supplies the methodology:
 
-The layer catches the same protocol-level errors through a different harness
-implementation and build path, and makes the bridge/engine coverage available
-to Rust-based flows.
+- `#[derive(Component)]` component tree and phases (`build`/`connect`/`run`),
+  RAII objections (`ctx.raise_objection`), `ConfigDb`, and the sequence factory
+  (`set_seq_override`, `create_seq`).
+- TLM `AnalysisBus`/`PublishPort`/`SubscribePort`, `Sequencer` +
+  `SeqItemPort` rendezvous, and `Sequence` bodies.
+- rustdv coroutines (`falling_edge().await`, `Clock`, typed
+  `LogicHandle::get_u64`/`set_u64`), test runner, colored sim-time logs,
+  timeouts and xUnit result output.
+- `src/env.rs`: driver, command/result monitors, analysis buses, scoreboard
+  with golden predictor, and coverage collector as components; `src/items.rs`
+  holds transaction items + predictor; `src/sequences.rs` holds sequences;
+  `src/bfm.rs` holds only project BFM: pe_top signal handles, host SPI
+  register-bus loader, and spec-level SPI/UART/I2C/S5 peers.
 
-### Marlin stress layer and rustdv tooling review
+Tests (`src/lib.rs`): **4 rustdv test components, 85 scoreboarded
+transactions**:
 
-`verif/marlin_stress/` adds a **Marlin 0.21.1** layer that invokes Verilator
-directly from `cargo test` (no Python/cocotb cycle loop, cached typed `PeTop`
-model). Its release run finishes 5 tests in 2.65 s after build, covering 4864
-random host-register checks, 32 SPI-mode stress cases (256 bytes each direction
-across modes 0–3) and 36 randomized UART↔SPI bridge cases. Marlin is a fast
-typed simulation frontend, not a UVM methodology library; **rustdv 0.3** is
-the closer UVM analog (component tree, phases/objections, config DB, factory,
-TLM channels, sequences, coverage, Icarus/Verilator VPI) and is the recommended
-successor to the self-written `pe_uvm` layer once its Verilator VPI host
-scripts are vendored and the testbench is ported. The current `pe_uvm` layer
-remains in place as the zero-dependency protocol/bridge coverage suite until
-that migration lands.
+| Test | Sequence | Required coverage bins checked |
+|---|---|---|
+| `HostRegisterTest` | 64 random host register write/readback checks | `host_reg` |
+| `SpiModesTest` | SPI master modes 0..3 + SPI slave modes 0..3, random full-duplex bytes | all 4 master + all 4 slave mode bins |
+| `UartI2cTest` | UART TX, UART RX, I²C write/read with target stretch | `uart_tx`, `uart_rx`, `i2c_master`, `i2c_stretch` |
+| `BridgeTest` | UART↔SPI modes 0..3 both directions + sustained S5 rate matched/unmatched | all 8 bridge mode/direction bins + `rate_matched`/`rate_unmatched` |
+
+The scoreboard recomputes expected results from each request item
+(`items::predict`) and compares the monitor stream; each test fails if its
+required coverage bins were not hit and if no transaction was compared. Full
+17-case bridge matrix and exhaustive protocol checks remain in cocotb; Marlin
+adds high-volume stress.
+
+`verif/marlin_stress/` adds **Marlin 0.21.1** (typed Verilator frontend,
+`cargo test --release`, cached `PeTop` model). Its release run finishes 5 tests
+in 2.65 s after build: 4864 host-register checks, 32 SPI-mode stress cases
+(256 bytes each direction across modes 0–3) and 36 randomized UART↔SPI bridge
+cases. Marlin is not a UVM methodology library; it is used only for throughput
+stress, while rustdv is the UVM-analog layer.
 
 ## 7. L4 — Formal verification (SymbiYosys)
 
@@ -267,16 +279,17 @@ illegal routes/pin maps; corrupt-packet tests assert `sticky_crcerr`/halt.
 | RTL matches the ISA | 17-signal co-sim, two simulators | intention behind the ISA |
 | Protocol programs produce valid frames | wire peers + CRC oracle + UART/SPI/I²C BFMs in Python and Rust | electrical conformance |
 | Host, loader, bridge, routes, CPU port, capture work together | top suite (49 tests) | a real host's bus timing |
-| Translation A→B preserves bytes for UART/I²C/SPI modes 0..3 | 17 bridge tests in both Python and Rust | arbitrary new protocols beyond tested matrix |
+| Translation A→B preserves bytes for UART/I²C/SPI modes 0..3 | 17 bridge tests in cocotb (Python); rustdv `BridgeTest` mirrors the UART↔SPI modes 0..3 cases and sustained rates; Marlin adds randomized UART↔SPI bridge stress | arbitrary new protocols beyond tested matrix |
 | Rate matching/drop behaviour | sustained matched vs unmatched S5 bridge tests (Python + Rust) | exact scheduler proof for arbitrary FPGA/ASIC clocks |
 | Structural invariants over all cycles | 4 SymbiYosys k-induction proofs | software stack, protocol conformance |
 | RTL is structurally clean | Verilator lint gate + RTL audit checklist | synthesis/place-route equivalence |
 | Tests are not vacuous | six mutation suites, refusals, corrupt inputs | mutants not thought of |
 | Hardened netlist behaves | GL sim, optional SDF, STA | manufactured silicon |
 
-Not claimed: commercial UVM/SystemVerilog UVM (the Rust layer is UVM-like, not
-an IEEE 1800.2 implementation), formal proof of the full ISA or all protocol
-programs, or electrical/timing conformance beyond the recorded harden.
+Not claimed: commercial UVM/SystemVerilog UVM (rustdv is a UVM-analog
+framework, not an IEEE 1800.2 implementation; Marlin is only a fast typed
+simulation frontend), formal proof of the full ISA or all protocol programs,
+or electrical/timing conformance beyond the recorded harden.
 
 ## 11. Running it
 
@@ -285,7 +298,8 @@ programs, or electrical/timing conformance beyond the recorded harden.
 bash tools/verify/run_all.sh                 # full verification entry point
 bash tools/verify/run_lint.sh                # Verilator lint gate
 bash tools/verify/run_cocotb.sh all both     # engine + top, Icarus + Verilator
-bash tools/verify/run_rust_uvm.sh            # Rust UVM-like cargo test
+bash tools/verify/run_rustdv.sh              # rustdv 4-test UVM-analog VPI testbench (Icarus)
+bash tools/verify/run_marlin_stress.sh       # Marlin 0.21.1 direct-Verilator stress suite
 bash tools/verify/run_formal.sh              # SymbiYosys 4 proofs
 bash tools/verify/run_mutants.sh             # six mutation suites
 bash run_harden.sh && bash run_gl_test.sh    # recorded harden/GL path (hours)
@@ -303,8 +317,10 @@ Logs are under `build/logs/` in the WSL working copy. Waveforms/external decode:
    plus a wire peer/decoder that trusts neither side.
 3. Chip top: use `harness_top.bring_up`/`spi_xfer`/`load_engine`; if a peer must
    stay live during host loader cycles, supply `sim.ext_in_fn`/`on_step`.
-4. Add the case to the Rust UVM-like layer if it is a protocol/bridge path
-   (use `Platform<W>`, a `Wire` model, and `Env` scoreboard/coverage).
+4. Add the case to the rustdv UVM-analog testbench if it is a protocol/bridge
+   path (`verif/rustdv_tb/`: extend `PeCmd`/`predict`, a BFM scenario, and a
+   sequence; scoreboard/coverage components need no per-test code) or to
+   Marlin stress for randomized volume.
 5. Run both cocotb simulators; if a datapath/config invariant was touched, add
    or extend a SymbiYosys assertion and run `run_formal.sh`.
 6. If the change adds a datapath branch, add a mutant the new test must kill.

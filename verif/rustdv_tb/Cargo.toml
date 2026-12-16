@@ -1,0 +1,16 @@
+[package]
+name = "pe_rustdv_tb"
+version = "0.1.0"
+edition = "2024"
+description = "rustdv UVM-analog testbench for the protocol emulator chip top"
+license = "MIT OR Apache-2.0"
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rustdv = "0.3.0"
+
+[dev-dependencies]
+rustdv-vpi-stubs = "0.3.0"

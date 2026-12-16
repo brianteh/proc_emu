@@ -1,6 +1,8 @@
 # Assistive primitives: what generalises, what was dead, what to add
 
-> 2026-12-13. A generalisation review of the engine's helpers, prompted by the
+> **Status:** dated review record (2026-12-13; updated 2026-12-16 block at the
+> end; retains eliminations and the additions that were later implemented).
+> A generalisation review of the engine's helpers, prompted by the
 > question "can these be generalised, or is the CRC just a dead constant?".
 > It answers that with RTL, records one primitive that *was* dead and has been
 > replaced, and ranks the additions worth the next re-harden.
@@ -21,11 +23,16 @@ Three tests, in order. A primitive that fails the first is a liability:
 2. **Is it exercised by a program *and* a test?** `LINE_SPEC` (below) was
    implemented, documented as five symbols, and used for two of them. The
    unexercised half was neither verified nor honestly documented.
-3. **What does it cost the project?** Area is not the constraint — the design
-   is ~604 kµm² at ~50 % utilisation and these are kµm² apiece. **Routing**
-   and the re-harden are: every RTL change invalidates a 4–6 h DRT run plus
-   DRC/LVS/precheck. Batch changes.
+3. **What does it cost the project?** Area is not the constraint — at the time
+   of this review the design estimated ~604 kµm² at ~50 % utilisation, and
+   these are kµm² apiece; the final signed-off `sram_g38` build is
+   705,284 µm² = 58.38 % of core. **Routing** and the re-harden were the
+   expensive parts: every RTL change invalidated the harden (a 4–6 h+ DRT run
+   plus DRC/LVS/precheck). Batch changes. This batch was signed off as
+   `sram_g38` on 2026-12-16 (`docs/SRAM_VARIANT.md`,
+   `docs/DRT_CONVERGENCE.md` §18.28).
 
+   **Dated routing log (2026-12-15; final outcome is `sram_g38`, 2026-12-16).**
    **g12 routing evidence (final, `sram_g12` stopped 2026-12-15 05:08,
    `EXIT=137`):** global routing had overflow (`GRT-0115`), 38,872 nets, NDRs
    disabled for the clock nets, and the DRT did not close. `drt-run-0`
@@ -134,7 +141,7 @@ cell-area density, so the size is tracked against the tile budget.
 | `WAIT_COND` + watchdog | 16 conditions (pin level/edge on all three input slots, FIFO flags, CRC_OK, STUFF_ERR, TIMER_EXPIRED); the watchdog is in half-bits, so a wait can become a timeout that branches — the basis of the `RESYNC` pattern in `spi_slave_io`/`cpu_port` |
 | `BR_BIT` | any ISR/OSR bit vs a level — bit-banging a byte without a codec |
 | `LOAD_CNT`/`DEC_JNZ` | a byte counter for payload lengths and symbol loops |
-| `SET_PINS` + side-sets | 3 pins × (level, output-enable) per instruction, plus `REBASE` to restart the timed origin |
+| `SET_PINS` + side-sets | 3 pins × (level, output-enable) per instruction; the `REBASE` side-set bit is a legacy encoded no-op (delays count from issue) |
 | `PIN_CLASS` (global 0x0C) | per-vpin open-drain vs push-pull, 19 bits — "drive high" on an open-drain pin is a release |
 | `IN_MAP`/`OUT_MAP` | any engine signal on any of the 19 vpins |
 | FIFOs + bridge | 8 bytes in, 8 out, and a 4×4 byte crossbar — the byte path between engines without the host |
@@ -203,11 +210,13 @@ program filter on what it *sent* as easily as on what it received.
 because their cost is local to `pe_engine`/one engine and adds no global mux;
 #4 reuses engine 2's already placed/DRC-clean 64×32 macro rather than adding a
 second RAM or 512 flops (`docs/EDGE_CAPTURE.md` §11). #3 is rejected for this
-revision, and #5's remaining items are rejected/dropped below. The g12 run
-did not close; g13 fixed the macro-guide class but exposed cell-area density
-as the bottleneck under the larger netlist; g14/g15/g16 refine the floorplan.
-The 2026-12-15 area/speed audit recovered ~7.7 kµm² per engine (~23 kµm² over
-three engines) to keep the additions inside the tile budget.
+revision, and #5's remaining items are rejected/dropped below. At this dated
+snapshot the g12 run did not close; g13 fixed the macro-guide class but exposed
+cell-area density as the bottleneck under the larger netlist; g14/g15/g16
+refined the floorplan. The 2026-12-15 area/speed audit recovered ~7.7 kµm² per
+engine (~23 kµm² over three engines) to keep the additions inside the tile
+budget. The additions were ultimately included in the signed-off `sram_g38`
+build (2026-12-16).
 
 **Closure evidence for rejected items (snapshot 2026-12-15):** #3, COBS/SLIP,
 pulse-width and bit-reverse add **no RTL**, so they have no lint or area delta
@@ -217,23 +226,24 @@ area/speed audit: engine suite **36/36** on Icarus and Verilator, top suite
 (22 BLKSEQ, 21 UNUSEDSIGNAL, 1 UNUSEDPARAM), and the final measured core area
 is **CAPTURE=1 107,425.2 µm²; CAPTURE=0 101,996.7 µm²**.
 
-> **2026-12-16 note.** These eliminations/rejections stand unchanged. Later
-> verification additions (SPI modes 0..3, UART/I²C/SPI bridge matrix, Rust
-> UVM-like layer, SymbiYosys proofs + two formal-driven RTL fixes) grew the
-> suites to engine 44/44, chip top 49/49 on both simulators, Rust 34/34, formal
-> 4/4 (see `verif/README.md`). The dated counts above are retained as the
-> closure record for the primitive batch.
+> **2026-12-17 note.** These eliminations/rejections stand unchanged. Later
+> verification additions (SPI modes 0..3, UART/I²C/SPI bridge matrix, the
+> rustdv UVM-analog testbench, the Marlin stress layer, SymbiYosys proofs +
+> two formal-driven RTL fixes) grew the suites to engine 44/44, chip top 49/49
+> on both simulators, rustdv 4/4 test components (85 transactions), Marlin 5/5
+> tests (4,932 cases), formal 4/4 (see `verif/README.md`). The dated counts
+> above are retained as the closure record for the primitive batch.
 
 **Final decisions for the remaining helpers (2026-12-15):**
 
-- **#3 symbol table — rejected for this RTL revision (final).** Two
-  independent blockers: (a) the final `sram_g12` run did not close — run-0
-  floor 842, post-antenna-repair run-1 1,638 violations, run-2 killed
-  `EXIT=137` with no signoff — so a ~600-bit ROM/mux is the last thing to add
-  to an already over-congested route; (b) all 16 opcodes are occupied, so
-  `SYM <idx>` would require removing or overloading a functional opcode — not
-  a redundancy removal. If a future clean route and a freed opcode appear, it
-  would supersede the fixed Manchester-TX codec; until then no RTL.
+- **#3 symbol table — rejected for this RTL revision (final).** Two blockers:
+  (a) all 16 opcodes are occupied, so `SYM <idx>` would require removing or
+  overloading a functional opcode — not a redundancy removal; (b) a ~600-bit
+  ROM/mux adds routing where the design has little margin. The earlier
+  "`sram_g12` did not close" routing blocker is obsolete since `sram_g38`
+  signed off on 2026-12-16, but (a) still decides. If a future revision frees
+  an opcode, the symbol table would supersede the fixed Manchester-TX codec;
+  until then no RTL.
 - **COBS/SLIP — no hardware primitive.** Byte-level escaping is expressible
   with `MATCH`/`BR_BIT` + the FIFO and branch instructions, but it is
   instruction-heavy and there is no free opcode. No RTL was added, so there is
@@ -265,14 +275,15 @@ parallel/nibble ports (the engine is a 1-bit sequencer and the pin budget is
 
 ## 6. Cost model, and why the order matters
 
-Area is cheap here — the five items above together are a few kµm² against a
-~604 kµm² design. What is expensive is the **harden**: DRT alone is 64 passes
-of 4–6 h, and any RTL edit restarts it, followed by fill, DRC, LVS, precheck
-and STA. Two consequences:
+Area is cheap here — the five items above together are a few kµm² against the
+current signed-off 705,284 µm² design. What was expensive is the **harden**:
+the DRT flow and signoff took multiple runs; any RTL edit restarted them,
+followed by fill, DRC, LVS, precheck and STA. Two consequences:
 
-- **Batch the RTL changes.** Add `MATCH` + CRC-32 + the local small helpers
-  in one edit of `pe_engine.v` before the next harden; #3 is rejected and #4
-  reuses an existing macro, so no new global-mux item is queued.
+- **Batch the RTL changes.** `MATCH` + CRC-32 + the local small helpers were
+  batched in `pe_engine.v` and signed off in one harden (`sram_g38`,
+  2026-12-16); #3 is rejected and #4 reuses an existing macro, so no new
+  global-mux item is queued.
 - **Keep the golden model in lockstep.** Every opcode or config field must
   land in `tools/golden.py` in the same commit, or the cycle-exact co-sim
   (the project's strongest evidence) silently stops covering the new silicon.
@@ -284,7 +295,7 @@ and STA. Two consequences:
 | `LINE_SPEC` retired, `MATCH` implemented and tested | **done** (`ISA.md`, `pe_engine.v`, `pe_top.v`, `golden.py`, `test_match.py`) |
 | `docs/ISA.md` no longer claims unimplemented symbols | **done** |
 | CRC-32 / reflect | **done** (`pe_engine.v`, `pe_top.v` +0x0 packed highs/readback + `test_top.py::test_crc_hi_config_roundtrip`, `golden.py`, `asm.py` 32-bit, `test_crc32.py` 5 tests incl. chained append and SHIFT_IO RX-only feed, `crc32_mutants.sh` 5/5 killed; lint clean; area audit −7,696 µm²/engine core, final net +12,825 µm² vs pre-CRC core) |
-| Symbol table | **rejected for this revision (final)** — g12 did not close; g13/g14/g15 with the larger netlist show cell-area density as the bottleneck (g16 running the halo-10 full verdict) and no free opcode (all 0x0..0xF assigned); revisit only if routing closes and an opcode is freed |
+| Symbol table | **rejected for this revision (final)** — no free opcode (all 0x0..0xF assigned) and a ~600-bit ROM/mux is not justified; the earlier g12 routing blocker is obsolete since `sram_g38` signed off 2026-12-16; revisit only if a future revision frees an opcode |
 | Edge capture | **done** — engine 2's existing 64×32 program SRAM is a 64-record ring in `CAPTURE=1` mode; global `0x0F` control/status, engine-2 `+0x0E` read, start guard; `test_capture.py` 5/5 both sims, `capture_mutants.sh` 5/5 killed, latest measured +5,428.5 µm² core (`docs/EDGE_CAPTURE.md` §11) |
 | programmable `stuff_thr` register (`CODEC_CFG[13:10]`) | **done** (`pe_engine.v`, `golden.py`, `test_stuff_thr.py` 5 tests, `stuff_thr_mutants.sh` 5/5 killed; engine 36/36 both sims, top 30/30 both sims, lint clean, +360.0 µm² core) |
 | COBS/SLIP escape, pulse-width, bit-reverse | **bit-reverse dropped** — redundant with `CODEC_CFG[4]`; **COBS/SLIP rejected as hardware** (byte-level, instruction-heavy in software, no free opcode; no RTL/lint/area delta); **pulse-width rejected** (needs an opcode and all 0x0..0xF are occupied; no existing primitive is made redundant) |

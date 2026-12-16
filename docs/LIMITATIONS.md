@@ -1,22 +1,27 @@
-# Limitations — 2-engine flop harden of record, FIFO depth 8
+# Limitations — 2-engine flop record (Week 4), FIFO depth 8
 
-> 2026-12-12. **Historical record of the 2-engine flop harden of record**
-> (commit `a52f9b6` and later): two engine slices, 64 × 32-bit **flop**
-> program stores, 8-byte engine/host FIFOs, 60 MHz, 8×4 tile. Keep this as
-> the honest limitation record for that configuration; it is not a
-> description of the current working tree.
+> **Status:** dated historical record (2026-12-12) for the earlier **2-engine
+> flop** configuration (`712,741 µm² = 58.99 %`, WNS +1.2463 ns, commit
+> `a52f9b6` and later): two engine slices, 64 × 32-bit **flop** program
+> stores, 8-byte engine/host FIFOs, 60 MHz, 8×4 tile.
 >
-> **Configuration note.** The working tree in `src/` builds the **3-engine
-> SRAM** variant (`docs/SRAM_VARIANT.md`, ≈50 % area) and implements edge
-> capture in engine 2's SRAM (`docs/EDGE_CAPTURE.md`). Therefore statements
-> below such as "no third engine" or "Engine 2 has no logic" apply to the
-> recorded 2-engine harden, not to current `src/`. See `docs/INDEX.md`
-> §"Which configuration are you reading about?" before quoting a number.
+> **Superseded as the current configuration.** The current tree (`src/`) is
+> the **3-engine SRAM** configuration, signed off as `sram_g38` on 2026-12-16:
+> three engines with 64×32 SRAM program stores, edge capture on engine 2's
+> SRAM, final routed placed area **705,284 µm² = 58.38 %** of the core, WNS
+> +2.7034 ns (slow setup) / +0.0378 ns (fast hold), all required signoff
+> checks clear. See `docs/SRAM_VARIANT.md` and `docs/DRT_CONVERGENCE.md`
+> §18.27–18.28.
+>
+> Therefore statements below such as "no third engine", "Engine 2 has no
+> logic", or "the store is flops, not SRAM" apply to the recorded 2-engine
+> harden, not to current `src/`. See `docs/INDEX.md` §"Which configuration
+> are you reading about?" before quoting a number.
 
 This document records what the configuration can and cannot do so the
 limitations are not discovered by a future protocol program.
 
-## Current configuration
+## Recorded configuration (2026-12-12; 2-engine flop)
 
 | Item | Value |
 |---|---|
@@ -43,8 +48,9 @@ limitations are not discovered by a future protocol program.
   the bridge route registers at runtime.
 - **One engine-to-engine route per source** (and one producer per
   destination), within the route table.
-- **UART/SPI/I²C/USB-style programs up to 64 words** (largest current
-  program: I²C, 35 words).
+- **UART/SPI/I²C/USB-style programs up to 64 words** (largest program in this
+  record: I²C, 35 words; in the current tree the largest program is
+  `cpu_port.asm` at 54 words, and `spi_slave_io.asm` is 52 words).
 
 ## Not supported / constrained
 
@@ -299,15 +305,18 @@ Constraints and the reverse case:
 
 ### Instruction memory
 
-- **64 words is the flop capacity.** Complex future framing (full USB,
-  CAN, Ethernet, or a long protocol state machine) may exceed 64
-  instructions per engine.
-- The store is **flops, not SRAM**. The three-engine 64-word flop top does
+- **64 words is the capacity of this record's flop store** (and remains the
+  current architecture's program size). Complex framing (full USB, CAN,
+  Ethernet, or a long protocol state machine) may exceed 64 instructions per
+  engine.
+- **This record used flops, not SRAM.** The three-engine 64-word flop top does
   not fit the 8×4 core (1,226,966 µm² vs 1,208,170 µm²); 3-engine flop
-  variants failed placement/post-CTS. The SRAM arm (256 × 32 per engine)
-  and the third engine are the future path (F27/F39 in
-  `docs/W4_PROGRESS.md`); that path needs a synchronous fetch/prefetch and
-  a chain-prefetch redesign.
+  variants failed placement/post-CTS. **Superseded in the current tree:** the
+  implemented design is three engines, each with a **64×32 two-port** SRAM
+  macro (`RM_IHPSG13_2P_64x32_c2`), a `S_FETCH2` fetch pipeline stage and
+  chain prefetch, signed off as `sram_g38` on 2026-12-16
+  (`docs/SRAM_VARIANT.md`, `docs/DRT_CONVERGENCE.md` §18.28). A 256×32 SRAM
+  arm was explored in W1/W3 and was not built.
 
 ### Host interface
 
@@ -328,17 +337,23 @@ Constraints and the reverse case:
 4. **Add a sticky host-TX-overflow flag** (and make direct host pushes
    respect the full condition).
 5. **Full-duplex engine-to-engine translation:** write a combined
-   full-duplex UART program, or use a third engine.
-6. **Third engine + 256-word SRAM** for future capacity: the SRAM arm
-   from `docs/W3_PROGRESS.md` F27, with the fetch/prefetch and chain
-   redesign and the TT SRAM PDN recipe.
+   full-duplex UART program, or use a third engine. (The current tree has a
+   third engine and bidirectional bridge tests; `spi_slave_io.asm` is the
+   duplex SPI slave.)
+6. **Third engine + SRAM** for future capacity (implemented as 3 × 64×32
+   two-port SRAM in the current tree, `sram_g38`); a 256-word store remains
+   unbuilt.
 
-## Verification status
+## Verification status (at the 2026-12-12 record)
 
-- Top suite: **5/5 on Icarus and Verilator** with the 2-engine/64-word/
-  FIFO-8 RTL.
-- Harden of record: the 2-engine 64-word + FIFO-8 configuration is the
-  current candidate; placement/routing/timing/DRC/LVS results are in
-  `docs/W4_PROGRESS.md` as they complete.
-- 3-engine flop variants are recorded there as failed density/CTS/
-  post-CTS experiments; they are not the supported configuration.
+- Top suite in that record: **5/5 on Icarus and Verilator** with the
+  2-engine/64-word/FIFO-8 RTL. Current tree: engine 44/44, top 49/49 on both
+  simulators, rustdv testbench 4/4 components (85 transactions), Marlin stress
+  5/5 tests (4,932 cases), formal 4/4 (`verif/README.md`).
+- Harden: the 2-engine 64-word + FIFO-8 configuration was the Week-4 record
+  (712,741 µm² = 58.99 %, WNS +1.2463 ns; `docs/W4_PROGRESS.md`). The
+  **current signed-off GDS is the 3-engine SRAM `sram_g38` (2026-12-16)**,
+  705,284 µm² = 58.38 %, setup WNS +2.7034 ns slow / hold WNS +0.0378 ns fast,
+  all required checks clear (`docs/SRAM_VARIANT.md`).
+- 3-engine flop variants are recorded in `W4_PROGRESS.md` as failed
+  density/CTS/post-CTS experiments; they are not the supported configuration.

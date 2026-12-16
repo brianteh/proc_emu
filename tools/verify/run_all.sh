@@ -8,7 +8,7 @@
 #   1. Verilator lint gate
 #   2. cocotb engine suite on Icarus + Verilator
 #   3. cocotb chip-top suite (incl. SPI modes 0..3 and bridge) on both sims
-#   4. Rust UVM-like layer (Verilator FFI + cargo test)
+#   4. rustdv UVM-analog testbench (Icarus VPI, crate pe_rustdv_tb)
 #   5. Marlin stress layer (many randomized cases, direct Verilator via Rust)
 #   6. SymbiYosys formal proofs (capture/FIFO/config-CRC/bridge)
 #   7. mutation suites (unless --no-mutants)
@@ -57,9 +57,9 @@ section() {
 section "1/8  VERILATOR LINT" bash "$REPO/tools/verify/run_lint.sh"
 section "2/8  COCOTB SUITES (ICARUS + VERILATOR)" bash "$REPO/tools/verify/run_cocotb.sh" all both
 if [ "$RUN_RUST" -eq 1 ]; then
-  section "3/8  RUST UVM-LIKE LAYER" bash "$REPO/tools/verify/run_rust_uvm.sh"
+  section "3/8  RUSTDV UVM-ANALOG TESTBENCH" bash "$REPO/tools/verify/run_rustdv.sh"
 else
-  echo "(Rust UVM skipped)" | tee -a "$LOG"
+  echo "(rustdv testbench skipped)" | tee -a "$LOG"
 fi
 if [ "$RUN_MARLIN" -eq 1 ]; then
   section "4/8  MARLIN STRESS LAYER" bash "$REPO/tools/verify/run_marlin_stress.sh"
@@ -100,7 +100,7 @@ echo ""
 echo "=================================================================="
 echo " VERIFICATION VERDICT"
 echo "=================================================================="
-grep -E 'VERILATOR_LINT_PASS|COCOTB PASS|RUST_UVM_ALL_PASS|MARLIN_STRESS_ALL_PASS|HOST_STRESS|SPI_MODE_STRESS|BRIDGE_STRESS|FORMAL_ALL_PASS|ALL_MUTATION_SUITES_PASS|SYNTH_PROBE_OK|test result: ok' "$LOG" | tail -35 || true
+grep -E 'VERILATOR_LINT_PASS|COCOTB PASS|RUSTDV_TB_ALL_PASS|REGRESSION: PASS|MARLIN_STRESS_ALL_PASS|HOST_STRESS|SPI_MODE_STRESS|BRIDGE_STRESS|FORMAL_ALL_PASS|ALL_MUTATION_SUITES_PASS|SYNTH_PROBE_OK|test result: ok' "$LOG" | tail -35 || true
 echo " full log: $HOME/asic/protoemu/$LOG"
 if [ "$FAILED" -eq 0 ]; then
   echo " RESULT: ALL GREEN"

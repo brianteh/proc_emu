@@ -38,7 +38,7 @@ rsync -a --delete \
   --exclude 'verif/top/sim_build' \
   --exclude 'verif/top/results.xml' \
   --exclude 'verif/top/tb_top.fst' \
-  --exclude 'verif/uvm_rs/target' \
+  --exclude 'verif/rustdv_tb/target' \
   --exclude 'verif/marlin_stress/target' \
   --exclude 'verif/formal/capture' \
   --exclude 'verif/formal/fifo' \

@@ -1,6 +1,7 @@
-# Manual Test Guide — Week 1–3 + current verification layers
+# Manual Test Guide — current verification layers + history
 
-> Updated 2026-12-16. The scripts below run in the WSL/Linux working copy
+> **Status:** current guide (updated 2026-12-16; current three-engine SRAM
+> tree / `sram_g38`). The scripts below run in the WSL/Linux working copy
 > `~/asic/protoemu` (`sync_wsl.sh` mirrors the canonical Windows checkout into
 > it; on this machine the active WSL distro is **Ubuntu-22.04**). The old
 > `kali-linux` references in dated sections describe the earlier parallel
@@ -34,11 +35,12 @@ checks). The one-command script enforces all of that.
 
 Current expected summary (printed by `tools/verify/run_all.sh` / `verif/README.md`):
 
-| Gate | Expected at 2026-12-16 |
+| Gate | Expected (current tree, 2026-12-16/17) |
 |---|---|
 | Engine cocotb (Icarus + Verilator) | `44/44` each |
 | Chip-top cocotb (Icarus + Verilator) | `49/49` each |
-| Rust UVM-like layer (`cargo test`) | `34/34` |
+| rustdv UVM-analog testbench (Icarus VPI, `run_rustdv.sh`) | `4/4` test components (85 scoreboarded transactions), `REGRESSION: PASS` |
+| Marlin stress layer (`run_marlin_stress.sh`) | `5/5` tests (~4,932 cases), `MARLIN_STRESS_ALL_PASS` |
 | SymbiYosys formal | `4/4` proofs pass |
 | Mutation suites | all six suites killed (`tools/verify/run_mutants.sh`) |
 | Lint | Verilator no WIDTH/LATCH/MULTIDRIVEN/UNOPTFLAT/CASEINCOMPLETE |
@@ -103,10 +105,12 @@ It runs, in order:
 1. Verilator lint gate (`tools/verify/run_lint.sh`);
 2. assembly of all `programs/*.asm` and the engine + chip-top cocotb suites on
    Icarus and Verilator (`tools/verify/run_cocotb.sh`);
-3. the Rust UVM-like layer (`tools/verify/run_rust_uvm.sh`);
-4. the four SymbiYosys formal proofs (`tools/verify/run_formal.sh`);
-5. all six mutation suites (`tools/verify/run_mutants.sh`);
-6. optional synthesis probes (`tools/w1_build.sh --synth` + top synth) unless
+3. the rustdv UVM-analog testbench on Icarus VPI (`tools/verify/run_rustdv.sh`);
+4. the Marlin stress layer, direct Verilator via `cargo test --release`
+   (`tools/verify/run_marlin_stress.sh`);
+5. the four SymbiYosys formal proofs (`tools/verify/run_formal.sh`);
+6. all six mutation suites (`tools/verify/run_mutants.sh`);
+7. optional synthesis probes (`tools/w1_build.sh --synth` + top synth) unless
    `--no-synth` is passed.
 
 Useful options:
@@ -115,13 +119,15 @@ Useful options:
 bash .../tools/verify/run_all.sh --no-mutants --no-synth
 bash .../tools/verify/run_cocotb.sh engine both
 bash .../tools/verify/run_cocotb.sh top icarus
-bash .../tools/verify/run_rust_uvm.sh
+bash .../tools/verify/run_rustdv.sh
+bash .../tools/verify/run_marlin_stress.sh
 bash .../tools/verify/run_formal.sh
 ```
 
 Each runner prints a machine-readable summary line (`COCOTB PASS ...`,
-`RUST_UVM_ALL_PASS`, `FORMAL_ALL_PASS`, `ALL_MUTATION_SUITES_PASS`,
-`VERILATOR_LINT_PASS`) and keeps logs under `build/logs/` in the WSL copy.
+`RUSTDV_TB_ALL_PASS`, `MARLIN_STRESS_ALL_PASS`, `FORMAL_ALL_PASS`,
+`ALL_MUTATION_SUITES_PASS`, `VERILATOR_LINT_PASS`) and keeps logs under
+`build/logs/` in the WSL copy.
 `build/` is excluded from the sync, so logs are not overwritten by
 `sync_wsl.sh`.
 
@@ -426,7 +432,7 @@ COCOTB PASS engine/icarus TESTS=44 PASS=44 FAIL=0 SKIP=0
 COCOTB PASS engine/verilator TESTS=44 PASS=44 FAIL=0 SKIP=0
 COCOTB PASS top/icarus TESTS=49 PASS=49 FAIL=0 SKIP=0
 COCOTB PASS top/verilator TESTS=49 PASS=49 FAIL=0 SKIP=0
-RUST_UVM_ALL_PASS
+RUSTDV_TB_ALL_PASS
 FORMAL_ALL_PASS (4/4 harnesses: capture, fifo, config_crc, bridge)
 ALL_MUTATION_SUITES_PASS
 RESULT: ALL GREEN
@@ -713,10 +719,11 @@ Week-4 record (timing, area, DRC/LVS, GL, precheck) is in
 - [ ] `source env.sh` prints the PDK banner
 - [ ] `bash tools/verify/run_all.sh` → `RESULT: ALL GREEN` (or run layers individually)
 - [ ] Engine cocotb: **44/44** on Icarus and Verilator (same for chip top **49/49**)
-- [ ] SPI modes 0..3 master/slave pass; bridge matrix 17/17 in Python and Rust
+- [ ] SPI modes 0..3 master/slave pass; bridge matrix 17/17 in cocotb; rustdv covers UART↔SPI modes 0–3 + rates; Marlin stress adds randomized cases
 - [ ] UART `uart_tx` decodes `A7 53 00`; `uart_rx` receives `3C C3 5A`
 - [ ] I²C `A0`/`77`/`5A` + stretch; USB TX wire CRC `0x56AC`, RX good `0x3F9D`, corrupt halts
-- [ ] `bash tools/verify/run_rust_uvm.sh` → `RUST_UVM_ALL_PASS` (34/34)
+- [ ] `bash tools/verify/run_rustdv.sh` → `REGRESSION: PASS`, `RUSTDV_TB_ALL_PASS` (4/4 components)
+- [ ] `bash tools/verify/run_marlin_stress.sh` → `MARLIN_STRESS_ALL_PASS` (5/5 tests)
 - [ ] `bash tools/verify/run_formal.sh` → `FORMAL_ALL_PASS` (4/4)
 - [ ] `bash tools/verify/run_mutants.sh` → `ALL_MUTATION_SUITES_PASS`
 - [ ] `python3 tools/sysgen_selftest.py` → `SYSGEN_SELFTEST_OK`

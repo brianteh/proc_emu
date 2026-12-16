@@ -1,10 +1,11 @@
 # Setup — Windows (no Linux or macOS machine)
 
-> 2026-12-13. For Windows 10/11. The flow and the simulators are Linux tools,
-> so they run in **WSL 2**; Windows is used for editing, decoding dumps and
-> Vivado. Everything ends in the same layout as the other platforms — see
-> `docs/SETUP.md` for the shared parts and `docs/SETUP_LINUX.md` if you have a
-> Linux box. Verification architecture: `docs/VERIFICATION.md`.
+> **Status:** current guide (2026-12-13). For Windows 10/11. The flow and the
+> simulators are Linux tools, so they run in **WSL 2**; Windows is used for
+> editing, decoding dumps and Vivado. Everything ends in the same layout as
+> the other platforms — see `docs/SETUP.md` for the shared parts and
+> `docs/SETUP_LINUX.md` if you have a Linux box. Verification architecture:
+> `docs/VERIFICATION.md`.
 
 ## 0. Check the basics
 
@@ -57,7 +58,7 @@ cd /mnt/d/asic_workspace/protocol_emulator_janestreet/ttihp-verilog-template
 pip install -r verif/requirements.txt         # cocotb==2.1.0, pytest
 pip install "cocotbext-spi>=0.6.2" cocotbext-uart cocotbext-i2c   # optional
 
-# Rust UVM-like layer (optional layer, required to run run_rust_uvm.sh):
+# Rust toolchain for the Rust layers (run_rustdv.sh, run_marlin_stress.sh):
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
 # SymbiYosys (`sby`), z3, bitwuzla, yosys come with OSS CAD Suite above.
 ```
@@ -125,7 +126,8 @@ the VCD (`tools/fst_to_vcd.py`).
 ```bash
 cd ~/asic/protoemu
 bash tools/verify/run_all.sh   # all layers; needs OSS CAD Suite + venv (+ Rust for that layer)
-PATH="$HOME/.cargo/bin:$PATH" bash tools/verify/run_rust_uvm.sh
+PATH="$HOME/.cargo/bin:$PATH" bash tools/verify/run_rustdv.sh
+PATH="$HOME/.cargo/bin:$PATH" bash tools/verify/run_marlin_stress.sh
 bash tools/verify/run_cocotb.sh all both
 bash tools/wave.sh uart_tx     # FST + GTKWave
 python3 tools/fst_to_vcd.py build/waves/uart_tx.icarus.fst

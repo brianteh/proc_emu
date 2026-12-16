@@ -1,8 +1,9 @@
 # Setup and toolchain — overview
 
-> 2026-12-13. Pick the guide for your machine, then come back here for the
-> shared facts: the directory layout, what to install, the first run, and the
-> failures people actually hit. Verification architecture:
+> **Status:** current guide (2026-12-13; updated 2026-12-17 for the current
+> three-engine SRAM tree). Pick the guide for your machine, then come back here
+> for the shared facts: the directory layout, what to install, the first run,
+> and the failures people actually hit. Verification architecture:
 > `docs/VERIFICATION.md`. Reading map: `docs/INDEX.md`.
 
 ## 1. Pick your platform
@@ -32,8 +33,9 @@ and do not duplicate the paths elsewhere.
 The CIEL version is pinned (`…/versions/e73adb4045731ddec21634146d536380057f6a26`):
 `CIEL_PDK_ROOT` must point at that exact directory or the synthesis probe and
 the gate-level sim will not find their liberty files. On this workspace the
-PDK (3.1 GB) is installed at that path in both Kali and Ubuntu, so the synth
-probe runs natively; otherwise it is fetched by the TT tool on first use.
+PDK (3.1 GB) is installed at that path in WSL Ubuntu-22.04 (the earlier Kali
+distro also had it — see §9), so the synth probe runs natively; otherwise it is
+fetched by the TT tool on first use.
 
 `sync_wsl.sh` mirrors a Windows checkout into `~/asic/protoemu` with
 `rsync --delete`. On native Linux there is no `/mnt/d`, so it exits 0 and the
@@ -47,14 +49,16 @@ mirror as well.
 | git, Python 3.10+ | repo, assembler, golden model, cocotb | yes |
 | OSS CAD Suite (`iverilog`, `verilator`, `yosys`, `sby`, `z3`, `gtkwave`) | cocotb suites, SymbiYosys formal proofs, lint, waveforms | yes (distro packages work but drift; `sby`/z3 come from OSS CAD Suite) |
 | cocotb 2.1.0 + pytest | the suites | yes — `verif/requirements.txt` |
-| Rust toolchain (`rustc`, `cargo`, in `~/.cargo/bin`) + `g++`/`make` | Rust UVM-like layer (`tools/verify/run_rust_uvm.sh`) | optional for general RTL work, required for that layer |
+| Rust toolchain (`rustc`, `cargo`, in `~/.cargo/bin`) + `g++`/`make` | rustdv 0.3 UVM-analog testbench (`run_rustdv.sh`) and Marlin 0.21.1 stress layer (`run_marlin_stress.sh`) | optional for general RTL work, required for those layers |
 | LibreLane + PDK + Docker/podman | harden, GL sim, precheck | only for `src/` changes |
 | sigrok-cli | external decode of UART/SPI/I²C dumps | recommended |
 | cocotbext-* | third-party VIP peers | optional |
 | Vivado | FPGA bench bitstream | optional |
 
 Not needed: a commercial simulator, an IEEE SystemVerilog UVM library, a board,
-or a chip. The Rust layer is UVM-like (written in Rust), not IEEE 1800.2.
+or a chip. The Rust layers use external frameworks: rustdv 0.3 (UVM-analog
+testbench, Icarus VPI) and Marlin 0.21.1 (fast typed Verilator stress layer);
+neither is IEEE 1800.2 UVM.
 
 ## 4. First run — what "working" looks like
 
@@ -65,7 +69,8 @@ source env.sh                  # prints "env ready: PDK=... librelane=..."
 bash tools/verify/run_all.sh   # all layers (use --no-mutants --no-synth for quick pass)
 bash tools/verify/run_lint.sh
 bash tools/verify/run_cocotb.sh all both   # engine + top, Icarus + Verilator
-bash tools/verify/run_rust_uvm.sh          # 34 Rust UVM-like tests (FFI to Verilated pe_top)
+bash tools/verify/run_rustdv.sh            # rustdv 0.3 UVM-analog testbench on Icarus VPI
+bash tools/verify/run_marlin_stress.sh     # Marlin 0.21.1 direct-Verilator stress (cargo test --release)
 bash tools/verify/run_formal.sh            # 4 SymbiYosys proofs
 bash tools/verify/run_mutants.sh           # 6 mutation suites (26 mutants)
 bash tools/wave.sh uart_tx                 # build/waves/uart_tx.icarus.fst + GTKWave
@@ -74,15 +79,17 @@ python3 tools/fst_to_vcd.py build/waves/uart_tx.icarus.fst
 
 | Command | Pass looks like |
 |---|---|
-| `tools/verify/run_all.sh` | `VERILATOR_LINT_PASS`, `COCOTB PASS ... FAIL=0`, `RUST_UVM_ALL_PASS`, `FORMAL_ALL_PASS`, `ALL_MUTATION_SUITES_PASS`, `RESULT: ALL GREEN` |
+| `tools/verify/run_all.sh` | `VERILATOR_LINT_PASS`, `COCOTB PASS ... FAIL=0`, `RUSTDV_TB_ALL_PASS`, `MARLIN_STRESS_ALL_PASS`, `FORMAL_ALL_PASS`, `ALL_MUTATION_SUITES_PASS`, `RESULT: ALL GREEN` |
 | `tools/verify/run_cocotb.sh all both` | `engine/icarus 44/44`, `engine/verilator 44/44`, `top/icarus 49/49`, `top/verilator 49/49` |
-| `tools/verify/run_rust_uvm.sh` | cargo test `34 passed`, `RUST_UVM_ALL_PASS` |
+| `tools/verify/run_rustdv.sh` | `REGRESSION: PASS` in `build/logs/rustdv_tb.log`, `RUSTDV_TB_ALL_PASS` (4/4 components, 85 transactions) |
+| `tools/verify/run_marlin_stress.sh` | 5 tests pass; `HOST_STRESS cases=4864 checks=4864`, `MARLIN_STRESS_ALL_PASS` |
 | `tools/verify/run_formal.sh` | `FORMAL PASS capture/fifo/config_crc/bridge`, `FORMAL_ALL_PASS` |
 | `tools/verify/run_mutants.sh` | every planted defect prints `MUTANT KILLED`; `ALL_MUTATION_SUITES_PASS` |
 | `fst_to_vcd.py` | `... (dropped 59 parameter decls, 59 ids)` |
 
-Times: cocotb suites are minutes, mutants a few more, Rust build/test under a
-minute after Verilator compiles, formal proofs seconds, the harden hours.
+Times: cocotb suites are minutes, mutants a few more, the rustdv build/run and
+Marlin release tests a few minutes after crates are cached, formal proofs
+seconds, the harden hours.
 Legacy Week-1/2/3 commands (`tools/verify_w1w2.sh`, `tools/w3_build.sh`,
 `run_rtl_test.sh`) remain for old records; they print historical counts.
 

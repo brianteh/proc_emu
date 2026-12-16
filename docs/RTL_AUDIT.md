@@ -1,11 +1,18 @@
 # RTL audit against the "synthesizable RTL" checklist
 
+> **Status:** dated audit record (started 2026-12-13; last update 2026-12-16
+> reflected in the update block below; findings retained, current verification
+> counts in `verif/README.md`).
 > 2026-12-13. Every `src/*.v` file checked against the ten-item summary from
 > Adam Teman's *How to write Synthesizeable RTL* (the "Code Verification
 > Checklist" slide), plus a lint pass. Result: **8 pass, 1 deliberate
 > deviation, 1 qualified deviation**, and **three defects found and fixed**
-> (F65-F67), each with a regression test or a rebuild behind it.
+> (F65–F67) with a regression test or a rebuild behind each; two further
+> findings (F68, F69) were added in later entries, so the findings section
+> covers **F65–F69**.
 > Rules and rationale: `docs/VERILOG_RTL_GUIDELINES.md`.
+> This RTL is included in the current signed-off `sram_g38` build (2026-12-16;
+> `docs/SRAM_VARIANT.md`).
 >
 > **Update 2026-12-16.** The dated audit below (F65–F69) is retained as the
 > rationale record. The current lint gate is `tools/verify/run_lint.sh`
@@ -15,8 +22,9 @@
 > `verif/formal/` also drove two RTL corrections after this audit: same-cycle
 > capture-arm + start gating, and atomic FIFO clear (`fifo_clear`) overriding
 > same-cycle push/pop at the single FIFO update site. Current suite counts:
-> engine 44/44, chip top 49/49 on both simulators, Rust UVM-like 34/34,
-> formal 4/4, mutation suites 26/26 killed.
+> engine 44/44, chip top 49/49 on both simulators, rustdv testbench 4/4
+> components (85 transactions), Marlin stress 5/5 tests, formal 4/4, mutation
+> suites 26/26 killed.
 
 ## How it was checked
 

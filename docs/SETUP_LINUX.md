@@ -1,9 +1,9 @@
 # Setup — Linux only
 
-> 2026-12-13. Native Linux, no Windows and no WSL. Everything runs in one
-> directory: **`~/asic/protoemu`**. Shared facts (tool matrix, first run,
-> troubleshooting): `docs/SETUP.md`. Windows: `docs/SETUP_WINDOWS.md`.
-> Verification architecture: `docs/VERIFICATION.md`.
+> **Status:** current guide (2026-12-13). Native Linux, no Windows and no WSL.
+> Everything runs in one directory: **`~/asic/protoemu`**. Shared facts (tool
+> matrix, first run, troubleshooting): `docs/SETUP.md`. Windows:
+> `docs/SETUP_WINDOWS.md`. Verification architecture: `docs/VERIFICATION.md`.
 
 Tested shape: Ubuntu 22.04/Debian 12, Fedora 38+, Arch. Any modern glibc
 distro should work; the one hard requirement is the clone path below.
@@ -74,7 +74,7 @@ cd ~/asic/protoemu
 pip install -r verif/requirements.txt         # cocotb==2.1.0, pytest
 pip install "cocotbext-spi>=0.6.2" cocotbext-uart cocotbext-i2c   # optional
 
-# Rust UVM-like layer (optional layer, required to run run_rust_uvm.sh):
+# Rust toolchain for the Rust layers (run_rustdv.sh, run_marlin_stress.sh):
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
 # SymbiYosys (`sby`), z3, bitwuzla, yosys come with OSS CAD Suite above.
 ```
@@ -86,7 +86,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 ```bash
 cd ~/asic/protoemu
 source ~/ttsetup/venv/bin/activate
-pip install -r tt/requirements.txt librelane==3.1.0.dev8   # uv works too
+pip install -r verif/requirements.txt librelane==3.1.0.dev8   # uv works too
+# (verif/requirements.txt covers cocotb/pytest; `tt/` itself is fetched by the
+#  Tiny Tapeout actions/runner, not committed in this repository)
 ```
 
 `env.sh` exports `PDK_ROOT=~/ttsetup/pdk`, `PDK=ihp-sg13cmos5l`, and a pinned
@@ -135,7 +137,8 @@ sigrok wiki. Dump decoding needs none of that.
 cd ~/asic/protoemu
 source env.sh                 # prints "env ready: ..."
 bash tools/verify/run_all.sh  # all layers
-PATH="$HOME/.cargo/bin:$PATH" bash tools/verify/run_rust_uvm.sh
+PATH="$HOME/.cargo/bin:$PATH" bash tools/verify/run_rustdv.sh
+PATH="$HOME/.cargo/bin:$PATH" bash tools/verify/run_marlin_stress.sh
 bash tools/verify/run_cocotb.sh all both
 bash tools/wave.sh uart_tx    # FST + GTKWave
 ```

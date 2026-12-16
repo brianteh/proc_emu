@@ -1,19 +1,24 @@
 # Flow-control options for bridged protocols
 
-> 2026-12-13, updated 2026-12-16. Alternatives to absorb rate mismatch between
-> two bridged engines (or an engine and the host), ordered by cost. This was
-> written against the **2-engine flop harden of record** (Stage 0 / depth 8).
-> The **current working tree** already has the SRAM program store and a third
-> engine (`docs/SRAM_VARIANT.md`, `docs/EDGE_CAPTURE.md`), but still has FIFO
-> depth 8 and the same **buffer-then-drop** bridge contract, so program-level
-> flow control / matched rates remain the only drop-free mechanisms there.
+> **Status:** current analysis + flow-control design options (updated
+> 2026-12-17). Alternatives to absorb rate mismatch between two bridged engines
+> (or an engine and the host), ordered by cost.
+>
+> **Configuration note:** originally written (2026-12-13) against the
+> **2-engine flop** Week-4 record (Stage 0 / depth 8). The current tree is the
+> **3-engine SRAM configuration, signed off as `sram_g38` (2026-12-16)**
+> (`docs/SRAM_VARIANT.md`, `docs/EDGE_CAPTURE.md`): the 64×32 SRAM program
+> store, the third engine and edge capture are implemented and signed off,
+> while FIFO depth remains 8 with the same **buffer-then-drop** bridge
+> contract. Program-level flow control / matched rates therefore remain the
+> only drop-free mechanisms.
 >
 > The rate contract is now pinned by explicit top and Rust tests:
 > `test_bridge_rate_matched_sustained` (S5 producer 16 vs sink 10 bp: 45
 > produced, 44 delivered, 0 lost) and
 > `test_bridge_rate_unmatched_sustained_drops` (producer 6 vs sink 24 bp: 102
 > produced, 22 delivered, delivered words intact); Rust mirrors these in
-> `verif/uvm_rs/tests/rates.rs`.
+> `verif/rustdv_tb/src/items.rs`.
 >
 > Context: the bridge is **buffer-then-drop**. There is no ready/valid toward
 > the wire; when a destination TX FIFO is full the bridge stops moving
@@ -31,8 +36,8 @@
 | **0** | Flow control in the **programs**: pace the producer, honour a ready pin, or XON/XOFF | none | program work | peer must cooperate; no silicon change | template `programs/spi_master_paced.asm` assembles; co-sim gate **green** |
 | **1** | Parameterise `FIFO_DEPTH`/`HOST_DEPTH`, add sticky host-TX-overflow flag | small, bench-only for the depth | days | low; ASIC config unchanged | not started |
 | **2** | ASIC FIFO **16** | config/parameter | one re-harden | moderate: ~68 % of core, placer handled 68 % before | not started |
-| **3** | **SRAM** program store per engine (64×32 two-port macro) | large: fetch pipeline + chain-prefetch redesign (W3 F27) | weeks | high: macro PDN, new DRC/LVS/precheck | **implemented in working tree** (`SRAM_VARIANT.md`); not in the 2-engine flop harden of record |
-| **4** | **Third engine** as a flow-control shim | needs Stage 3 | weeks | high | **third engine exists in working tree** (`u_e2`, also capture); not in 2-engine harden of record. A dedicated shim still needs program design |
+| **3** | **SRAM** program store per engine (64×32 two-port macro) | large: fetch pipeline + chain-prefetch redesign (W3 F27) | weeks | high: macro PDN, new DRC/LVS/precheck | **implemented and signed off** in the current tree (`sram_g38`, 2026-12-16; `docs/SRAM_VARIANT.md`, `docs/DRT_CONVERGENCE.md` §18.28) |
+| **4** | **Third engine** as a flow-control shim | needs Stage 3 | weeks | high | **third engine (`u_e2`) exists and is signed off** in the current tree (also capture and bridge tests); a dedicated shim program is still design work |
 | — | **Do nothing**: keep rates matched | none | — | drops on mismatch | current bridge contract (both configurations) |
 
 ## Stage 0 — program-level flow control (no RTL)
@@ -248,10 +253,11 @@ to transmit sits in one of exactly two places:
    `POP_TX`).
 
 The bridge stores nothing: it is one combinational block that asserts
-`b_rx_popN` and calls `do_dst(...)` in the same cycle (`pe_top.v:507-514`,
-`484-495`), and both take effect on the same clock edge. Both FIFOs are 8
-deep in the shipped configuration (`pe_top.v:62` `localparam FIFO_DEPTH = 8`,
-passed to both engines at `:150` and `:167`), so
+`b_rx_popN` and calls `do_dst(...)` in the same cycle (`pe_top.v` `dst_ok`/
+`do_dst` and the crossbar `always @*` at `src/pe_top.v:550-634`), and both
+take effect on the same clock edge. Both FIFOs are 8
+deep in the current configuration (`pe_top.v:82-83` `localparam FIFO_DEPTH = 8`,
+`HOST_DEPTH = 8`, passed to all three engines at `:188`, `:208`, `:232-233`), so
 
 ```
 D = 8 (source RX) + 8 (dest TX) = 16 bytes in flight per route.
@@ -264,7 +270,8 @@ D = 8 (source RX) + 8 (dest TX) = 16 bytes in flight per route.
   popping is the consumption event. A byte already in the OSR no longer
   occupies buffer space and adds no capacity.
 - **Where the loss happens:** the bridge tests `dst_ok(dsel)` *before*
-  popping (`pe_top.v:509`), so with a full destination it simply stops. The
+  popping (the `always @*` crossbar block in `pe_top.v`; `dst_ok` is at
+  `src/pe_top.v:550`), so with a full destination it simply stops. The
   source RX then fills and the loss is the source's own `PUSH_RX` setting
   `sticky_rxovr`. That is why `WAIT_COND ., 0, RX_NOT_FULL` is the correct
   check — it watches the same 8 bytes that overflow.
@@ -376,9 +383,13 @@ pace*, ours is *forward in silicon and let the program pace*.
 
 ## Stage 2 — ASIC depth 16 (one re-harden)
 
-| Depth | Area (est.) | vs core |
+These area estimates date from the **Week-4 two-engine flop** record; the
+depth-8 row is that record, not the current three-engine SRAM configuration
+(which signed off at 705,284 µm² = 58.38 % in `sram_g38`):
+
+| Depth (2-engine flop study) | Area (est.) | vs core |
 |---|---|---|
-| 8 (shipped) | 712,741 µm² (measured) | 58.99 % |
+| 8 (Week-4 record, not current) | 712,741 µm² (measured) | 58.99 % |
 | 16 | ~820,000 µm² | ~68 % |
 | 32 | ~927,000 µm² | ~77 % (the 81 % case already failed placement) |
 
@@ -436,36 +447,43 @@ toward the peer. `sticky_rxovr` latches on an RX overflow but is not yet
 host-visible (Stage 1), so a loss shows up as a missing byte, not a flag.
 
 
-## Stage 3 — SRAM program store (the capacity path)
+## Stage 3 — SRAM program store (the capacity path) — implemented
 
-- 256 × 32 per engine instead of 64 × 32 flops; core-only estimate
-  ~275 k µm² and a three-engine SRAM top ~500 k µm² (~41 % of core).
-- But packet chaining reads `prog[pc+1]` **combinationally**; a synchronous
-  SRAM forces a fetch pipeline and a chain-prefetch redesign (W3 F27).
-- Adds macro integration: TT SRAM PDN recipe (`ExtendPowerStripes`), halo,
-  Metal4 power, new DRC/LVS/precheck, and the golden model/mutation harness
-  must be re-verified.
-- Buys: 256-word programs, a third engine, and area headroom for deep FIFOs.
+- **Implemented as 3 × 64×32** two-port SRAM macros (`RM_IHPSG13_2P_64x32_c2`),
+  one per engine, not the original 256×32 idea. Yosys synthesis estimate
+  (2026-12-13): 604,531 µm² ≈ 50 % of the core; final routed placed area
+  (`sram_g38`): **705,284 µm² = 58.38 %**. The original ~41 % estimate was
+  low because it predates the full three-engine logic, ECO/hold buffering and
+  post-route repair.
+- Packet chaining reads the chain successor through the second SRAM port with
+  a fetch pipeline; `tools/golden.py` models `FETCH2` cycle-exactly (W3 F27).
+- Macro integration is complete: `ExtendPowerStripes` PDN, halo 43/10,
+  TopMetal1, DRC/LVS/precheck all clear in `sram_g38`.
+- Delivered benefits: a third engine, edge capture reusing engine 2's SRAM,
+  and enough area headroom to close at 60 MHz. Programs are 64 words (the ISA
+  PC/addressing is still 6 bits); deeper FIFOs were not added.
 
-## Stage 4 — third engine as a flow-control shim
+## Stage 4 — third engine as a flow-control shim — engine exists, shim program open
 
-- Only meaningful after Stage 3 (area/complexity).
+- The third engine (`u_e2`) is instantiated and signed off in the current
+  tree; `test_protocol_bridge.py` exercises all three engines including
+  SPI↔I²C bridging through engine 2. In the historical **2-engine flop
+  record** (`docs/LIMITATIONS.md`) engine 2 had no logic.
+- A dedicated flow-control shim **program** has not been written.
 - The bridge has no RX→RX or TX→TX path, so a shim engine must either be a
   real endpoint on its own pins or use an external **pin loopback**
   (`E0.RX → E2.TX`, wire, `E2.RX → E0.TX`).
 - Its value is **programmable flow control** (credit counters, XON/XOFF,
   per-protocol turnaround), not buffer capacity: an engine holds only
   8 + 8 bytes of FIFO.
-- Engine 2 in the **2-engine harden of record** has no logic — do not route to
-  destination 2 there; it silently eats source bytes. The current working tree
-  (`src/`) instantiates `u_e2` with SRAM and capture, and `test_protocol_bridge.py`
-  exercises all three engines including SPI↔I²C bridging through engine 2.
 
 ## Decision guide
 
 - **Matched or bursty rates, current hardware** → Stage 0 only (pacing or a
-  ready line). No silicon change.
+  ready line). No silicon change; the current `sram_g38` tree already includes
+  Stage 3 and the third engine.
 - **Host-driven traffic with USB jitter** → Stage 1 on the FPGA bench, and
   consider Stage 2 if it must be an ASIC claim.
 - **Sustained SPI↔UART mismatch** → Stage 0 is the fix; depth does not help.
-- **Need 256-word programs or a third engine** → Stage 3, then Stage 4.
+- **Need a flow-control shim** → write a program for the existing third
+  engine (Stage 4).
