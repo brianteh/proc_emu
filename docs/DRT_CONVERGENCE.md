@@ -1840,8 +1840,65 @@ g38 keeps the g37 synthesis/GPL trajectory and adds only post-GRT changes:
 Standalone test on the g36 post-GRT ODB inserted all 68 new hold cells,
 upsized `_75420_` to `buf_4`, legalized with DPL, and verified all seven
 macro data pin nets still have their `eco_buf_*` driver connected directly
-to the macro pin.  The g38 probe and full run follow the same flow as g36/
-g37.
+to the macro pin.
+
+Clean probe `sram_g38_probe` to `Project.PostGRTRepair`: 40 candidate nets /
+40 low-slew buffers (36 base + 4 forced), 48 + 30 + 31 + 7 = 116 hold delay
+cells, `_75420_` upsized to `sg13cmos5l_buf_4` while still driving
+`_09447_` and its 8 loads, zero `assign` statements, clean `uio_out[3]`
+rename (`_57532_/Y` -> `uio_out[3]__pg_drv`, `proj_pg_buf_244425/X` ->
+`uio_out[3]`), 45,357 total cells, and final GRT 0/0/0 (42.01 % total,
+wirelength 3,080,628 um).
+
+### 18.28 sram_g38 full run and final signoff: all checks clear
+
+The full g38 run launched 05:24 UTC.  Main DRT reached **0** at pass 16:
+53,843 -> 24,145 -> 21,953 -> 9,569 -> 5,175 -> 3,474 -> 2,707 -> 1,991
+-> 1,509 -> 935 -> 148 -> 48 -> 32 -> 32 -> 1 -> 1 -> 0.  Post-DRT antenna
+repair ran four iterations because the extra hold/buffer cells changed the
+antenna set from g37:
+- iteration 1: 101 antenna violations, 134 diodes inserted; DRT 0 at pass 13;
+- iteration 2: 19 antenna violations, 20 diodes; DRT 0 at pass 10;
+- iteration 3: 4 antenna violations, 4 diodes; DRT 0 at pass 7;
+- iteration 4: 2 antenna violations, 2 diodes; DRT 0 at pass 3.
+
+The container again exited during iteration 4 DRT (after the 2 diodes were
+inserted, before the final ODB of that iteration was written).  The run was
+recovered from the completed `drt-run-3/tt_um_protoemu.odb` (0 DRC errors)
+using a standalone `drt_finish_g38.tcl` script that ran `check_antennas`
+(2 violations), `repair_antennas`, DRT iteration 4 (168 -> 118 -> 113 -> 0),
+confirmed final `check_antennas` = 0, and wrote the step-42 ODB/DEF/netlist/
+powered-netlist/SDC views.  `state_out.json` was seeded from the g37 step-42
+record with g38 paths and the final DEF component count (45,584 components
+including antenna cells), and LibreLane resumed from
+`Odb.RemoveRoutingObstructions` through the untouched signoff steps.
+
+Final sram_g38 signoff results:
+
+| check | result |
+|---|---|
+| TritonRoute DRC (`Checker.TrDRC`) | clear (route__drc_errors 0) |
+| CheckAntennas / antenna checks | clear: 0 violating nets, 0 violating pins |
+| KLayout XOR | clear (design__xor_difference__count 0) |
+| KLayout DRC (IHP-SG13CMOS5L full runset) | clear (klayout__drc_error__count 0) |
+| Netgen LVS / Checker.LVS | clear (lvs_error 0, unmatched device/net/pin 0) |
+| Setup slow / typ / fast WNS | +2.7034 / +6.6164 / +8.9377 ns, 0 violations |
+| Hold slow / typ / fast WNS | +0.1592 / +0.1248 / +0.0378 ns, **0 violations** |
+| Max slew | 0 violations in all corners |
+| Max cap | 0 violations in all corners |
+| Final routed wirelength | 2,511,572 um |
+| Antenna diodes | 156 (`antenna_diodes_count`) |
+
+The remaining warnings are the intentional/baseline ones: 324 Magic illegal
+overlap warnings (same as g33/g34/g36/g37; Magic DRC is still disabled),
+Magic DRC not reported, the non-fatal long-wire threshold report, and the
+cell antenna-property note.  All required signoff checks pass.  Final
+artifacts are under `/home/twj/asic/protoemu/runs/sram_g38/final`:
+`gds/tt_um_protoemu.gds`, `klayout_gds/tt_um_protoemu.klayout.gds`,
+`mag_gds/tt_um_protoemu.magic.gds`, `lef/tt_um_protoemu.lef`,
+`def/tt_um_protoemu.def`, and `odb/tt_um_protoemu.odb`.  Commit `0e13b3a`
+contains the g38 changes; the final docs/evidence update is committed with
+this section.
 
 
 
