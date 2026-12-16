@@ -1767,8 +1767,81 @@ This raises post-GRT hold cells from 48 to 79 and post-GRT cells from
 standalone OpenROAD test on the g36 post-GRT ODB inserted all 30 + 1 cells
 at the target pins, legalized cleanly with DPL, and confirmed
 `eco_buf_1654/X` still drives `eco_net_1653` to the macro pin and
-`eco_buf_1654/A` is driven by the new `eco_hold_mnet_100` cell.  The g37
-probe and full run follow the same flow as g36.
+`eco_buf_1654/A` is driven by the new `eco_hold_mnet_100` cell.
+
+The g37 full run reached main DRT **0** at pass 16 after a long floor at 70:
+53,093 -> 23,431 -> 21,555 -> 9,900 -> 5,463 -> 3,576 -> 2,346 -> 1,875
+-> 1,488 -> 954 -> 402 -> 241 -> 151 -> 70 -> 70 -> 70 -> 0.  Post-DRT
+antenna repair converged in 3 iterations:
+- iteration 1: 97 violations, 134 diodes, DRT 0 after 15 passes;
+- iteration 2: 15 violations, 21 diodes, DRT 0 after 9 passes;
+- iteration 3: 1 violation, 1 diode, DRT 0 after 2 passes;
+`Checker.TrDRC` and `CheckAntennas` were clear.  The container again exited
+about 2 h after launch, this time during `Magic.WriteLEF` (step 57); the
+run was resumed from `--from Magic.WriteLEF` and completed cleanly.
+
+g37 final signoff results:
+
+| check | result |
+|---|---|
+| KLayout XOR | clear (0 differences) |
+| KLayout DRC | clear (0 errors) |
+| Netgen LVS / Checker.LVS | clear (LVS Done) |
+| Magic illegal overlap | 324 baseline warnings (same as g33/g34/g36) |
+| Setup slow/typ/fast | +3.5880 / +7.3150 / +9.4272 ns, 0 violations |
+| Hold fast/typ/slow WNS | +0.0349 / +0.1026 / +0.1538 ns, **0 violations** |
+| Max cap | 0 violations all corners |
+| Max slew | **1 violation**, slow corner: `_39710_/B1` limit 2.507400 ns, slew 2.529546 ns, slack -0.022145 ns |
+
+The single max-slew violation is on net `_09447_`, whose driver `_75420_`
+is `sg13cmos5l_buf_2` and whose 8 loads span `_39710_/B1` at (249.6,
+555.66) through loads at x up to 1470 µm.  A routed-SPEF dump of all 134,133
+pins (slow corner) gave the top slow slews: `_09447_` 2.530 ns (only net
+above 2.5074), `u_top.u_e2.b_din[7]` 2.206, `_28134_` 2.097,
+`u_top.u_e2.b_din[6]` 2.023, `u_top.raw[14]` 2.014, then `uio_out[1]`
+1.988 and `u_top.u_e0.b_en` 1.956.  g37's hold is now clean, but the
+lowest fast endpoint slacks remain thin: `_78520_` +0.03494,
+`u_top.u_e2.u_store.u_macro/B_DIN[3]` +0.05417, `_76250_` +0.05474,
+`.../B_ADDR[4]` +0.06056, `_78637_` +0.06443, etc.  In total 37 unique
+endpoint data pins (31 flop D pins and 6 macro data pins) have fast hold
+slack below +0.08 ns.
+
+### 18.27 sram_g38: upsize `_75420_`, force-buffer next four slew nets, add hold margin
+
+g38 keeps the g37 synthesis/GPL trajectory and adds only post-GRT changes:
+
+- **Max-slew fix:** swap `_75420_` (driver of `_09447_`) from
+  `sg13cmos5l_buf_2` to `sg13cmos5l_buf_4` via `swapMaster`.  A standalone
+  test on the g37 post-route ODB + slow SPEF (same parasitics, new master)
+  gives `_39710_/B1` max rise slew 1.914383 ns (was 2.529546), max fall
+  1.831725 ns (was 2.308603), with no max-slew violations in the slow
+  corner report; `buf_8` would give 1.651053 ns but `buf_4` already leaves
+  0.59 ns of margin.  Tested hold slacks on the low endpoints are
+  unchanged by the master swap (buf_8/buf_4 do not touch those paths).
+- **Next near-limit nets:** force-buffer `u_top.u_e2.b_din[7]`, `_28134_`,
+  `u_top.u_e2.b_din[6]` and `u_top.raw[14]` through the existing post-GRT
+  `buf_4` candidate insertion (they were 2.206, 2.097, 2.023 and 2.014 ns
+  in g37 and had GRT slews below the 40 % scan threshold).
+- **Hold margin:** add one `sg13cmos5l_dlygate4sd3_1` cell to the 31
+  remaining g37 flop endpoints with fast slack < 0.08 ns
+  (`_78520_`, `_76250_`, `_78637_`, `_78549_`, `_78040_`, `_78551_`,
+  `_78576_`, `_78038_`, `_76321_`, `_78033_`, `_77397_`, `_78028_`,
+  `_76322_`, `_78027_`, `_77525_`, `_78751_`, `_77184_`, `_78026_`,
+  `_78552_`, `_78037_`, `_77574_`, `_76316_`, `_77577_`, `_78578_`,
+  `_78564_`, `_77586_`, `_77587_`, `_77394_`, `_78035_`, `_77578_`,
+  `_77714_`; names `eco_hold_dly_54_1`..`eco_hold_dly_84_1`) and to the
+  six next macro data pins (`u_e2 B_DIN[3]`, `B_ADDR[4]`, `B_DIN[2]`,
+  `B_DIN[0]`, `u_e1 B_DIN[28]`, `B_REN`; each inserted before the A input
+  of that macro pin's `eco_buf_*` driver, preserving the buf_4 at the pin
+  face).  Together with the original 48 + 30 + 1 cells, post-GRT contains
+  116 hold delay cells and 40 low-slew buffers (36 base + 4 forced), for
+  45,357 cells total.
+
+Standalone test on the g36 post-GRT ODB inserted all 68 new hold cells,
+upsized `_75420_` to `buf_4`, legalized with DPL, and verified all seven
+macro data pin nets still have their `eco_buf_*` driver connected directly
+to the macro pin.  The g38 probe and full run follow the same flow as g36/
+g37.
 
 
 

@@ -196,13 +196,27 @@ proc project_buffer_high_slew_nets {} {
         puts "\[postgrt\] WARN: max-cap report failed: $rerr"
     }
 
+    # g38: post-route slow slews in sram_g37 that were near the 2.5074 ns
+    # stdcell limit (> 2.0 ns) although GRT slew stayed below 40 % threshold.
+    # Force-buffer these four; _09447_ is handled by upsizing its driver below.
+    array set force_nets {}
+    foreach fn {u_top.u_e2.b_din[7] _28134_ u_top.u_e2.b_din[6] u_top.raw[14]} {
+        set force_nets($fn) 1
+        if {![info exists net_max($fn)]} { set net_max($fn) 2.0 }
+        if {$net_max($fn) < 2.0} { set net_max($fn) 2.0 }
+    }
     set candidates {}
     foreach nn [array names net_max] {
         set th 1.00296
         if {[info exists net_macro($nn)]} {
             set th 0.23808
         }
-        set is_cand [expr {$net_max($nn) > $th}]
+        set is_cand 0
+        if {[info exists force_nets($nn)]} {
+            set is_cand 1
+        } elseif {$net_max($nn) > $th} {
+            set is_cand 1
+        }
         if {[info exists capnets($nn)]} { set is_cand 1 }
         if {!$is_cand} { continue }
         if {$nn eq "clk" || [string match "*clk*" $nn] || $nn eq "VPWR" || $nn eq "VGND"} {
@@ -441,6 +455,108 @@ proc project_insert_extra_hold_delays {} {
     puts "\[postgrt\] inserted $inserted extra hold delay cells on [llength $endpoints] near-critical flop endpoints"
 }
 
+proc project_insert_extra_hold_delays2 {} {
+    set block [ord::get_db_block]
+    set tech [ord::get_db_tech]
+    set dbu 1000.0
+    if {![catch {set dbu [expr {double([$tech getDbUnitsPerMicron])}]}]} {
+        set dbu 1000.0
+    }
+    # Remaining g37 routed-ST A endpoints with fast-corner hold slack < 0.08 ns
+    # (the next 31 flop endpoints after the g36 lists).  One dlygate cell on
+    # each D pin gives robust hold margin while adding minimal area.
+    set endpoints {
+        _78520_ _76250_ _78637_ _78549_ _78040_ _78551_
+        _78576_ _78038_ _76321_ _78033_ _77397_ _78028_
+        _76322_ _78027_ _77525_ _78751_ _77184_ _78026_
+        _78552_ _78037_ _77574_ _76316_ _77577_ _78578_
+        _78564_ _77586_ _77587_ _77394_ _78035_ _77578_
+        _77714_
+    }
+    set idx 54
+    set inserted 0
+    foreach ep $endpoints {
+        set inst [$block findInst $ep]
+        if {$inst eq "NULL" || $inst eq ""} {
+            puts "\[postgrt\] WARN: extra2 hold endpoint $ep instance not found"
+            incr idx
+            continue
+        }
+        set pinname "${ep}/D"
+        if {[catch {set pin [get_pins $pinname]} perr]} {
+            puts "\[postgrt\] WARN: extra2 hold pin $pinname lookup failed: $perr"
+            incr idx
+            continue
+        }
+        if {[llength $pin] != 1} {
+            puts "\[postgrt\] WARN: extra2 hold pin $pinname count [llength $pin]"
+            incr idx
+            continue
+        }
+        set it [$block findITerm $pinname]
+        if {$it eq "NULL" || $it eq ""} {
+            puts "\[postgrt\] WARN: extra2 hold iterm $pinname not found"
+            incr idx
+            continue
+        }
+        set bb [$it getBBox]
+        set x [expr {0.5 * (double([$bb xMin]) + double([$bb xMax]))}]
+        set y [expr {0.5 * (double([$bb yMin]) + double([$bb yMax]))}]
+        set bname "eco_hold_dly_${idx}_1"
+        set nname "eco_hold_net_${idx}_1"
+        if {[catch {set ret [insert_buffer -buffer_cell sg13cmos5l_dlygate4sd3_1 -load_pins $pin -buffer_name $bname -net_name $nname -location [list [expr {$x / $dbu}] [expr {$y / $dbu}]]]} err]} {
+            puts "\[postgrt\] WARN: extra2 hold delay insert failed for $pinname: $err"
+        } else {
+            incr inserted
+            puts "\[postgrt\] extra2 hold delay inserted on $pinname at [format %.2f [expr {$x / $dbu}]] [format %.2f [expr {$y / $dbu}]]"
+        }
+        incr idx
+    }
+    puts "\[postgrt\] inserted $inserted extra2 hold delay cells on [llength $endpoints] near-critical flop endpoints"
+}
+
+proc project_upsize_extra_slew_drivers {} {
+    set block [ord::get_db_block]
+    set targets {_75420_}
+    set buf4 ""
+    set upgraded 0
+    foreach ep $targets {
+        set inst [$block findInst $ep]
+        if {$inst eq "NULL" || $inst eq ""} {
+            puts "\[postgrt\] WARN: extra slew driver $ep not found"
+            continue
+        }
+        set curm [$inst getMaster]
+        set curname [$curm getName]
+        if {$curname eq "sg13cmos5l_buf_4"} {
+            puts "\[postgrt\] extra slew driver $ep already sg13cmos5l_buf_4"
+            incr upgraded
+            continue
+        }
+        if {$curname ne "sg13cmos5l_buf_1" && $curname ne "sg13cmos5l_buf_2"} {
+            puts "\[postgrt\] WARN: extra slew driver $ep unexpected master $curname"
+            continue
+        }
+        if {$buf4 eq ""} {
+            foreach i [$block getInsts] {
+                set m [$i getMaster]
+                if {[$m getName] eq "sg13cmos5l_buf_4"} {
+                    set buf4 $m
+                    break
+                }
+            }
+        }
+        if {$buf4 eq ""} {
+            puts "\[postgrt\] WARN: sg13cmos5l_buf_4 master not found for extra slew upsize"
+            continue
+        }
+        $inst swapMaster $buf4
+        puts "\[postgrt\] upsized extra slew driver $ep $curname -> sg13cmos5l_buf_4"
+        incr upgraded
+    }
+    puts "\[postgrt\] upsized $upgraded extra slew drivers"
+}
+
 proc project_insert_macro_hold_delays {} {
     set block [ord::get_db_block]
     set tech [ord::get_db_tech]
@@ -454,6 +570,12 @@ proc project_insert_macro_hold_delays {} {
     # pin, preserving the buf_4 driver at the macro pin face for slew/cap.
     set targets {
         {u_top.u_e2.u_store.u_macro B_DIN[1]}
+        {u_top.u_e2.u_store.u_macro B_DIN[3]}
+        {u_top.u_e2.u_store.u_macro B_ADDR[4]}
+        {u_top.u_e1.u_store.u_macro B_DIN[28]}
+        {u_top.u_e2.u_store.u_macro B_DIN[2]}
+        {u_top.u_e2.u_store.u_macro B_DIN[0]}
+        {u_top.u_e1.u_store.u_macro B_REN}
     }
     set idx 100
     set inserted 0
@@ -545,7 +667,9 @@ source $::env(SCRIPTS_DIR)/openroad/common/dpl.tcl
 project_buffer_high_slew_nets
 project_insert_hold_delays
 project_insert_extra_hold_delays
+project_insert_extra_hold_delays2
 project_insert_macro_hold_delays
+project_upsize_extra_slew_drivers
 
 # Re-DPL and GRT
 source $::env(SCRIPTS_DIR)/openroad/common/dpl.tcl
