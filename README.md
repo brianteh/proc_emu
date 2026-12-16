@@ -43,6 +43,7 @@ Short path:
 | Edge capture on engine 2's 64×32 SRAM | **Implemented** (arm/dump/full/overrun/start guard, UART decode from capture log; not a plan) |
 | CRC-32/reflected, programmable stuff threshold, MATCH, LOAD_CNT/DEC_JNZ/FLAG_SYNC | Implemented, verified by co-sim + mutants, covered by formal/CRC checks |
 | Rust UVM-like verification layer (`verif/uvm_rs/`) | Implemented: Verilator C++ FFI, transactions, sequencer, driver/monitor/agent, scoreboard, coverage, Env; **34 tests** |
+| Marlin stress layer (`verif/marlin_stress/`) | Implemented: Marlin 0.21.1 direct Verilator `cargo test --release`; **5 stress tests / 4932 randomized cases in 2.65 s** after build (host registers, SPI modes 0–3, UART↔SPI bridge) |
 | SymbiYosys formal verification (`verif/formal/`) | Implemented: **4 k-induction proofs** (capture, FIFO, config/CRC, bridge/pin conflict) |
 | USB low-speed | Single-line protocol pieces/reflex in simulation; real D+/D− pair mode proposed only |
 
@@ -61,6 +62,7 @@ Individual layers:
 bash tools/verify/run_lint.sh                # Verilator lint gate
 bash tools/verify/run_cocotb.sh all both     # engine + top, Icarus + Verilator
 bash tools/verify/run_rust_uvm.sh            # Rust UVM-like cargo test (FFI to Verilated pe_top)
+bash tools/verify/run_marlin_stress.sh       # Marlin direct-Verilator high-volume stress suite
 bash tools/verify/run_formal.sh              # SymbiYosys sby proofs
 bash tools/verify/run_mutants.sh             # planted RTL defects -> suites must go red
 ```
@@ -75,6 +77,12 @@ Latest full pass (2026-12-16, WSL Ubuntu-22.04):
   delivered with intact delivered words).
 - Rust UVM-like layer: **34/34** tests pass (`cargo test`: 3 unit + 4
   host/UART/I²C + 8 SPI master/slave modes 0–3 + 17 bridge + 2 rate tests).
+- Marlin stress layer: **5/5** tests pass in 2.65 s after build, covering
+  4864 host register checks, 32 SPI-mode cases (256 bytes each direction),
+  20 UART→SPI and 16 SPI→UART bridge cases.  Tooling assessment: Marlin is
+  the faster typed simulation frontend, while **rustdv 0.3** is the closer
+  UVM-methodology replacement for the self-written layer (Verilator VPI
+  host/vendoring + testbench port is the remaining migration work).
 - SymbiYosys: **4/4** harnesses pass (`capture`, `fifo`, `config_crc`, `bridge`).
 - Verilator lint: no errors and no `WIDTH*` / `LATCH` / `MULTIDRIVEN` /
   `UNOPTFLAT` / `CASEINCOMPLETE` warnings (remaining notices are the

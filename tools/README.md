@@ -14,6 +14,7 @@ grouped under `tools/verify/`.
 | `tools/verify/run_lint.sh` | Verilator lint gate (errors + width/latch/multi-driver/loop/case classes) |
 | `tools/verify/run_cocotb.sh` | Assemble all programs and run engine/top cocotb on Icarus and/or Verilator |
 | `tools/verify/run_rust_uvm.sh` | Build Verilated model + run Rust UVM-like `cargo test` |
+| `tools/verify/run_marlin_stress.sh` | Run the Marlin 0.21.1 direct-Verilator stress suite (`cargo test --release`) |
 | `tools/verify/run_formal.sh` | Run all SymbiYosys formal proofs and collect logs |
 | `tools/verify/run_mutants.sh` | Run all mutation suites and require every planted RTL defect to be killed |
 

@@ -1,5 +1,14 @@
 # Rust UVM-like verification layer (`pe_uvm`)
 
+> **Tooling assessment (2026-12-17):** Marlin 0.21.1 has been added as the
+> high-volume stress layer in `verif/marlin_stress/` (direct Verilator from
+> Rust, much faster than a Python/cocotb loop for many short cases). Marlin is
+> a typed simulation frontend, not a UVM methodology library. **rustdv 0.3** is
+> the recommended successor to this self-written UVM-like crate (phases,
+> factory, config DB, TLM ports, sequences, coverage, Icarus/Verilator VPI);
+> this zero-dependency layer remains until the rustdv testbench port/vendored
+> Verilator host lands.
+
 A Rust testbench library that drives the **real Verilated `pe_top` RTL**
 through a small C ABI bridge, with UVM-style testbench structure rather than a
 Python wrapper.

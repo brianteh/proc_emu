@@ -66,7 +66,7 @@ checked several independent ways:
 | L0 engine | cocotb + Icarus/Verilator | RTL implements the ISA **exactly**, cycle for cycle, including FIFOs, CRC, sticky flags | that the ISA is the right protocol |
 | L1 wire peers | test-side Python | the wire carries a valid frame for that protocol (including SPI modes 0..3) | timing margins, electrical levels |
 | L2 chip top | cocotb + Icarus/Verilator | host bus, loader, routes, bridge, mode matrix, CPU port, capture work **together** | anything about a real peer or arbitrary input streams |
-| L3 Rust UVM-like | Rust → Verilator FFI | same protocols/bridge through an independent testbench architecture and C++ BFM | formal correctness over all states |
+| L3 Rust UVM-like + Marlin stress | Rust → Verilator FFI (pe_uvm) and Marlin 0.21.1 direct Verilator (marlin_stress) | same protocols/bridge through an independent testbench architecture and C++ BFM; high-volume randomized host/SPI-mode/bridge stress cases fast enough for thousands of checks | formal correctness over all states |
 | L4 formal/lint/mutants | SymbiYosys/Yosys/Verilator | inductive invariants over all cycles; structural lint classes; tests are non-vacuous | software stack, protocol conformance |
 | L5 external/harden | sigrok/cocotbext + LibreLane/KLayout/GL | standard framing; hardened netlist behaves like RTL under cell delays | manufactured silicon |
 
@@ -169,6 +169,21 @@ wrapper:
 The layer catches the same protocol-level errors through a different harness
 implementation and build path, and makes the bridge/engine coverage available
 to Rust-based flows.
+
+### Marlin stress layer and rustdv tooling review
+
+`verif/marlin_stress/` adds a **Marlin 0.21.1** layer that invokes Verilator
+directly from `cargo test` (no Python/cocotb cycle loop, cached typed `PeTop`
+model). Its release run finishes 5 tests in 2.65 s after build, covering 4864
+random host-register checks, 32 SPI-mode stress cases (256 bytes each direction
+across modes 0–3) and 36 randomized UART↔SPI bridge cases. Marlin is a fast
+typed simulation frontend, not a UVM methodology library; **rustdv 0.3** is
+the closer UVM analog (component tree, phases/objections, config DB, factory,
+TLM channels, sequences, coverage, Icarus/Verilator VPI) and is the recommended
+successor to the self-written `pe_uvm` layer once its Verilator VPI host
+scripts are vendored and the testbench is ported. The current `pe_uvm` layer
+remains in place as the zero-dependency protocol/bridge coverage suite until
+that migration lands.
 
 ## 7. L4 — Formal verification (SymbiYosys)
 

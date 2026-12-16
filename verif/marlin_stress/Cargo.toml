@@ -1,0 +1,11 @@
+[package]
+name = "pe_marlin_stress"
+version = "0.1.0"
+edition = "2021"
+build = "build.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+marlin = { version = "0.21.1", features = ["verilog"] }

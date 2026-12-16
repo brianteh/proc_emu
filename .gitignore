@@ -26,6 +26,7 @@ fpga/output.txt
 **/results.xml
 **/__pycache__/
 verif/uvm_rs/target/
+verif/marlin_stress/target/
 verif/formal/capture/
 verif/formal/fifo/
 verif/formal/config_crc/
