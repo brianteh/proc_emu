@@ -348,3 +348,153 @@ async def test_usb_rx_corrupt_packet(dut):
     assert model.sticky_crcerr, "corrupt packet must set sticky_crcerr"
     assert not model.running, "corrupt packet must halt the engine"
     assert not model.crc_ok, "CRC_OK condition must be clear"
+
+# ------------------------------------------------------ USB LS pair mode
+@cocotb.test()
+async def test_usb_tx_pair_levels_and_eop(dut):
+    """Pair mode: D- = ~D+ for every shifted/stuffed bit, idle J = (0,1),
+    EOP SE0 = (0,0) for >= 2 bit periods, then J for >= 1 bit period."""
+    dut._log.info("usb_tx_pair co-sim start")
+    BP = 8
+    PID, PAYLOAD = 0x03, 0xFF
+
+    words, cfg, model = await load_and_start(dut, "usb_tx_pair", BP)
+    assert cfg["codec"] == 0x4215, (
+        f"usb_tx_pair codec cfg {cfg['codec']:#06x}, expected 0x4215")
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+    world.pull_ups = 0
+
+    await host_tx_push(dut, model, PAYLOAD)
+    await engine_start(dut, model)
+
+    sim = CoSim(dut, world, model)
+    target = 5 * 11 * BP + 500
+    while sim.cycle < target:
+        await sim.step()
+
+    assert len(sim.tx_pin_log) == len(sim.clk_pin_log) and sim.tx_pin_log
+    dp = [lvl for _, lvl in sim.tx_pin_log]
+    dm = [lvl for _, lvl in sim.clk_pin_log]
+    pair = list(zip(dp, dm))
+
+    # SET_PINS drives idle J (D+=0, D-=1) before the first payload bit.
+    j0 = next((i for i, v in enumerate(pair) if v == (0, 1)), None)
+    assert j0 is not None, "pair never reached idle J (0,1)"
+    start = next((i for i in range(j0, len(pair)) if pair[i] != (0, 1)), None)
+    assert start is not None, "pair never left idle J"
+    assert start - j0 >= BP, (
+        f"idle J held only {start - j0} cycles (< {BP}-cycle bit period)")
+    assert pair[start] == (1, 0), (
+        f"first SYNC 0 should toggle J->K, got {pair[start]}")
+
+    crc = crc16_ccitt([0x01, PID, PAYLOAD])
+    logical = (bits_of(0x01) + bits_of(PID) + bits_of(PAYLOAD) +
+               bits_of(crc >> 8) + bits_of(crc & 0xFF))
+    stuffed = stuff_stream(logical)
+    assert len(stuffed) > 40, "0xFF payload must insert USB stuff bits"
+    n = len(stuffed)
+    pkt_end = start + n * BP
+    assert pkt_end <= len(pair), "simulation ended inside the packet"
+
+    for i in range(start, pkt_end):
+        a, b = pair[i]
+        assert (a, b) in ((0, 1), (1, 0)), (
+            f"packet cycle {i}: pair ({a},{b}) is not J/K")
+        assert b == 1 - a, f"pair not complementary at cycle {i}"
+    bits = nrzi_decode_grid(dp, start, BP, n, start_level=0)
+    if bits != stuffed:
+        dut._log.info(f"dp start={dp[start:start + 24]}")
+        dut._log.info(f"stuffed={''.join(map(str, stuffed[:24]))}")
+        dut._log.info(f"bits   ={''.join(map(str, bits[:24]))}")
+    assert bits == stuffed, "fixed-grid pair decode != stuffed stream"
+    assert destuff_stream(bits) == logical
+
+    for i in range(start, len(pair)):
+        assert pair[i] != (1, 1), f"SE1 is not used at cycle {i}"
+
+    eop_start = next((i for i in range(pkt_end, len(pair))
+                      if pair[i] == (0, 0)), None)
+    assert eop_start is not None, "no EOP SE0 after the packet"
+    eop_end = eop_start
+    while eop_end < len(pair) and pair[eop_end] == (0, 0):
+        eop_end += 1
+    assert eop_end - eop_start >= 2 * BP, (
+        f"EOP SE0 lasted {eop_end - eop_start} cycles, need >= {2 * BP}")
+    assert eop_end < len(pair) and pair[eop_end] == (0, 1), (
+        f"EOP did not return to idle J: {pair[eop_end:eop_end + 4]}")
+    tail = pair[eop_end:]
+    assert len(tail) >= BP, (
+        f"idle J after EOP only {len(tail)} cycles (< {BP})")
+    assert all(v == (0, 1) for v in tail), "line did not remain idle J after EOP"
+    dut._log.info(
+        f"pair ok: {n} wire bits ({n - 40} stuffed), EOP SE0="
+        f"{eop_end - eop_start} cycles, J tail={len(tail)} cycles")
+
+
+@cocotb.test()
+async def test_usb_pair_auto_clock_ignored(dut):
+    """PAIR_EN with auto-clock is ignored: CLK remains the SPI clock and the
+    peer still decodes a normal mode-0 frame."""
+    from test_spi_modes import SpiModePeer
+    dut._log.info("pair + auto-clock ignored test")
+    BP = 16
+    words, cfg, model = await load_and_start(
+        dut, "spi_master_mode0", BP, codec_override=0x4050)
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+    world.pull_ups |= 1 << cfg["map"]["AUX"]
+    din_vp = cfg["map"]["DIN"]
+    peer = SpiModePeer(0, 0, [0xC3])
+
+    await host_tx_push(dut, model, 0xA5)
+    await engine_start(dut, model)
+
+    sim = CoSim(dut, world, model)
+    guard = 80 * 8 * BP + 1200
+    while sim.cycle < guard:
+        raw = world.compute_raw()
+        wire = (
+            (raw >> cfg["map"]["DATA"]) & 1,
+            (raw >> cfg["map"]["CLK"]) & 1,
+            (raw >> cfg["map"]["AUX"]) & 1,
+        )
+        peer.tick(wire)
+        ext = (peer.miso_bit << din_vp) if din_vp < 19 else 0
+        await sim.step(ext=ext)
+        if len(peer.rx) == 1 and len(model.rx_log) == 1:
+            break
+    assert peer.frames == 1 and peer.rx == [0xA5], (
+        f"pair+auto-clock broke SPI mode 0: frames={peer.frames} "
+        f"rx={[hex(b) for b in peer.rx]}")
+    assert model.rx_log == [0xC3]
+
+
+@cocotb.test()
+async def test_usb_pair_manchester_mid_tick(dut):
+    """Manchester TX + pair mode: the mid-bit tick updates both pins, so the
+    pair stays complementary across both halves of every bit."""
+    dut._log.info("pair + Manchester mid-tick test")
+    BP = 8
+    words, cfg, model = await load_and_start(dut, "manchester_pair", BP)
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+    world.pull_ups = 0
+
+    await host_tx_push(dut, model, 0xA5)
+    await engine_start(dut, model)
+    sim = CoSim(dut, world, model)
+    while sim.cycle < 8 * 11 * BP + 80:
+        await sim.step()
+
+    dp = [lvl for _, lvl in sim.tx_pin_log]
+    dm = [lvl for _, lvl in sim.clk_pin_log]
+    pair = list(zip(dp, dm))
+    first = next((i for i, v in enumerate(pair) if v in ((0, 1), (1, 0))), None)
+    assert first is not None, "Manchester pair never left reset (0,0)"
+    for i in range(first, len(pair)):
+        a, b = pair[i]
+        assert b == 1 - a, (
+            f"Manchester pair not complementary at cycle {i}: ({a},{b})")
+    # A mid-bit change is present in DATA at the half-bit tick.
+    assert any(dp[i] != dp[i - 1] for i in range(first + 1, len(dp)))

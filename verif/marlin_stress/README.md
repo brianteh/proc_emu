@@ -27,6 +27,9 @@ configuration DB, TLM analysis ports, sequences, scoreboards) belongs in
     each direction (256 full-duplex bytes per direction);
   - `uart_spi_bridge_stress`: UART→SPI master modes 0..3 and SPI master→UART
     modes 0..3 randomized bridge cases;
+  - `host_overflow_sticky_flags`: full host/engine TX FIFO pushes set the
+    sticky overflow bits (0x05/0x0B bit6, 0x0E bits 4/11), 0x02 clears them
+    without emptying the FIFOs;
   - `smoke_direct_model`: fast ID readback sanity check.
 - `tests/smoke.rs` — minimal Marlin runtime smoke test.
 

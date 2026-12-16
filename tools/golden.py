@@ -203,6 +203,11 @@ class EngineModel:
         return (self.codec >> 9) & 1
 
     @property
+    def cd_pair(self):
+        # CODEC_CFG[14]: D-/CLK drives the complement of D+/DATA (USB LS)
+        return (self.codec >> 14) & 1
+
+    @property
     def cd_reflect(self):
         return (self.crc_ctrl >> 8) & 1
 
@@ -275,21 +280,27 @@ class EngineModel:
                     self.tx_rle = 1
                 self.tx_last = logical
 
-        # line codec
+        # line codec: compute the DATA level first so pair mode can put its
+        # complement on the CLK slot (mirrors pe_engine.v tx_drive_bit)
         codec = self.cd_codec
+        old_lvl, _ = self.drv["data"]
+        lvl = old_lvl
+        drove = False
         if codec == CODEC_NRZ:
-            self.drv["data"] = (drive, 1)
+            lvl = drive
+            drove = True
         elif codec == CODEC_NRZI:
-            if not drive:
-                lvl, _ = self.drv["data"]
-                self.drv["data"] = (lvl ^ 1, 1)
-            else:
-                lvl, _ = self.drv["data"]
-                self.drv["data"] = (lvl, 1)     # hold: line stays driven
+            lvl = old_lvl if drive else (old_lvl ^ 1)
+            drove = True
             self.man_bit = drive
         elif codec == CODEC_MAN:
-            self.drv["data"] = (drive ^ 1, 1)   # first half
+            lvl = drive ^ 1                     # first half
+            drove = True
             self.man_bit = drive                # second half at the mid tick
+        if drove:
+            self.drv["data"] = (lvl, 1)
+        if self.cd_pair:
+            self.drv["clk"] = (lvl ^ 1, 1)
 
     def rx_sample_path(self, level):
         """Decode one sample through codec+destuffer; funnel/feed on data
@@ -847,6 +858,8 @@ class EngineModel:
                 if self.mid_dly == 0:
                     # Manchester second half
                     self.drv["data"] = (self.man_bit, 1)
+                    if self.cd_pair:
+                        self.drv["clk"] = (self.man_bit ^ 1, 1)
                     self.mid_dly = self.half
 
             if self.bit_dly > 0:

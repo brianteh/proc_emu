@@ -15,26 +15,34 @@
  *     0x00 ID (RO) = 0x50450001
  *     0x01 STATUS: [0] irq, [1] htx not empty, [2] hrx not empty,
  *                  [3] bridge active, [6:4] engine running, [7] pin conflict
- *     0x02 IRQ_CLEAR (WO)
+ *     0x02 IRQ_CLEAR / STICKY_CLR (WO, any data): clears the host IRQ
+ *                  sticky, host/engine overflow stickies, and all engine
+ *                  error stickies
  *     0x03 HOST_TX_DATA (WO push)
  *     0x04 HOST_RX_DATA (RO, pops)
- *     0x05 HOST_TX_STATUS: [4:0] count, [5] full
- *     0x06 HOST_RX_STATUS: [4:0] count, [5] full, [15:8] head
+ *     0x05 HOST_TX_STATUS: count[5:1], full[0], [6] host_tx_ovr
+ *     0x06 HOST_RX_STATUS: head[15:8], count[5:1], full[0], [7:6]=0
  *     0x07 BRIDGE_EN (RW, 4 bits)
  *     0x08..0x0B ROUTE0..3 (RW): [2:0] dest, [7] valid
  *     0x0C PIN_CLASS (RW, 19 bits; 1 = open-drain)
  *     0x0D PIN_CONFLICT (RO)
- *     0x0E BRIDGE_EN readback
+ *     0x0E read: BRIDGE_EN[3:0] + sticky flags:
+ *                  [4] HOST_TX_OVR, [10:8] ENG_RX_OVR0..2,
+ *                  [13:11] ENG_TX_OVR0..2, [16:14] ENG_TIMEOUT0..2,
+ *                  [19:17] ENG_CONFIG0..2, [22:20] ENG_STUFF0..2,
+ *                  [25:23] ENG_CRCERR0..2, [31:26] = 0
+ *     0x0F CAP_CTRL write / CAP_STATUS read (engine-2 capture)
  *   per engine e, base 0x10 + 0x10*e
- *     +0x1..+0x8  engine config registers (same offsets as docs/ISA.md)
+ *     +0x0..+0x8  engine config registers (same offsets as docs/ISA.md)
  *     +0x9  TX_DATA (WO push)
  *     +0xA  RX_DATA (RO, pops)
- *     +0xB  TX_STATUS
- *     +0xC  RX_STATUS
+ *     +0xB  TX_STATUS (count[5:1], full[0], [6] tx_ovr)
+ *     +0xC  RX_STATUS (head[15:8], count[5:1], full[0], [7:6]=0,
+ *                      [16] rx_ovr, [17] timeout, [18] config,
+ *                      [19] stuff, [20] crcerr, [31:21]=0)
  *     +0xD  PROG_ADDR (RW)
- *     +0xE  PROG_DATA (WO; writes prog[addr], then addr++)
+ *     +0xE  PROG_DATA (WO; writes prog[addr], then addr++); engine-2 read = CAP_DATA
  *     +0xF  OUT_MAP: [4:0] DATA vpin, [9:5] CLK, [14:10] AUX (31 = none)
- *
  * Bridge sources: 0..2 = engine RX FIFOs, 3 = host TX FIFO.
  * Bridge destinations: 0..2 = engine TX FIFOs, 3 = host RX FIFO.
  * One route per source (the table has one entry per source), so two engines
@@ -47,7 +55,10 @@
 `default_nettype none
 `timescale 1ns / 1ps
 
-module pe_top (
+module pe_top #(
+    parameter FIFO_DEPTH = 8,
+    parameter HOST_DEPTH = 8
+) (
     input  wire [7:0] ui_in,
     output wire [7:0] uo_out,
     input  wire [7:0] uio_in,
@@ -79,8 +90,8 @@ module pe_top (
 );
 
   localparam PROG_DEPTH = 64;
-  localparam FIFO_DEPTH = 8;
-  localparam HOST_DEPTH = 8;
+  localparam [4:0] FIFO_FULL = FIFO_DEPTH[4:0];
+  localparam [4:0] HOST_FULL = HOST_DEPTH[4:0];
   // Host FIFO pointers must wrap at HOST_DEPTH, not at 16 (F65). The arrays
   // below are HOST_DEPTH entries; a wider pointer indexes past the end and
   // makes simulation and synthesis disagree.
@@ -280,6 +291,8 @@ module pe_top (
   reg [18:0] pin_class;
 
   reg [2:0] irq_sticky;
+  reg       host_tx_ovr;          // host push into full HOST_TX FIFO
+  reg       tx_ovr0, tx_ovr1, tx_ovr2;  // direct host push into full engine TX
   reg       pin_conflict;
   reg       pin_conflict_next;
 
@@ -331,6 +344,8 @@ module pe_top (
       br_en <= 4'd0;
       pin_class <= 19'd0;
       irq_sticky <= 3'd0;
+      host_tx_ovr <= 1'b0;
+      tx_ovr0 <= 1'b0; tx_ovr1 <= 1'b0; tx_ovr2 <= 1'b0;
       pin_conflict <= 1'b0;
     end else begin
       cfg_wr0 <= 1'b0; cfg_wr1 <= 1'b0; cfg_wr2 <= 1'b0;
@@ -339,7 +354,14 @@ module pe_top (
       if (h_wr) begin
         if (h_addr[6:4] == 3'd0) begin
           case (h_addr[3:0])
-            4'h2: irq_sticky <= 3'd0;
+            4'h2: begin
+            irq_sticky <= 3'd0;
+            host_tx_ovr <= 1'b0;
+            tx_ovr0 <= 1'b0; tx_ovr1 <= 1'b0; tx_ovr2 <= 1'b0;
+            cfg_wr0 <= 1'b1; cfg_waddr0 <= 4'h9; cfg_wdata0 <= 32'd0;
+            cfg_wr1 <= 1'b1; cfg_waddr1 <= 4'h9; cfg_wdata1 <= 32'd0;
+            cfg_wr2 <= 1'b1; cfg_waddr2 <= 4'h9; cfg_wdata2 <= 32'd0;
+          end
             4'h7: br_en <= h_wdata[3:0];
             4'h8: route0 <= h_wdata[7:0];
             4'h9: route1 <= h_wdata[7:0];
@@ -410,6 +432,14 @@ module pe_top (
       if (irq1) irq_sticky[1] <= 1'b1;
       if (irq2) irq_sticky[2] <= 1'b1;
 
+      // Overflow stickies: host push into a full host TX FIFO, or a direct
+      // host push into a full engine TX FIFO (the bridge checks dst_ok before
+      // pushing, so only direct host writes can be dropped here).
+      if (h_htx_push && (htx_count == HOST_FULL)) host_tx_ovr <= 1'b1;
+      if (h_tx_push0 && tx_full0) tx_ovr0 <= 1'b1;
+      if (h_tx_push1 && tx_full1) tx_ovr1 <= 1'b1;
+      if (h_tx_push2 && tx_full2) tx_ovr2 <= 1'b1;
+
       pin_conflict <= pin_conflict | pin_conflict_next;
     end
   end
@@ -425,10 +455,11 @@ module pe_top (
                          (htx_count != 5'd0), host_irq};
         4'h4: h_rdata = (hrx_count != 5'd0) ? {24'd0, hrx_mem[hrx_rd]}
                                             : 32'd0;
-        4'h5: h_rdata = {26'd0, htx_count, (htx_count == 5'd8)};
+        4'h5: h_rdata = {25'd0, host_tx_ovr, htx_count,
+                         (htx_count == HOST_FULL)};
         4'h6: h_rdata = {16'd0,
                          (hrx_count != 5'd0) ? hrx_mem[hrx_rd] : 8'd0,
-                         2'd0, hrx_count, (hrx_count == 5'd8)};
+                         2'd0, hrx_count, (hrx_count == HOST_FULL)};
         4'h7: h_rdata = {28'd0, br_en};
         4'h8: h_rdata = {24'd0, route0};
         4'h9: h_rdata = {24'd0, route1};
@@ -436,7 +467,14 @@ module pe_top (
         4'hB: h_rdata = {24'd0, route3};
         4'hC: h_rdata = {13'd0, pin_class};
         4'hD: h_rdata = {31'd0, pin_conflict};
-        4'hE: h_rdata = {28'd0, br_en};
+        4'hE: h_rdata = {6'd0,
+                         st_ce2, st_ce1, st_ce0,
+                         st_st2, st_st1, st_st0,
+                         st_cf2, st_cf1, st_cf0,
+                         st_to2, st_to1, st_to0,
+                         tx_ovr2, tx_ovr1, tx_ovr0,
+                         st_ro2, st_ro1, st_ro0,
+                         3'd0, host_tx_ovr, br_en};
         4'hF: h_rdata = {22'd0, cap_armed2, cap_overrun2, cap_full2,
                          cap_count2};
         default: ;
@@ -455,8 +493,9 @@ module pe_top (
             4'h7: h_rdata = {16'd0, sh0_7};
             4'h8: h_rdata = {16'd0, sh0_8};
             4'hA: h_rdata = (rx_count0 != 5'd0) ? {24'd0, rx_head0} : 32'd0;
-            4'hB: h_rdata = {26'd0, tx_count0, tx_full0};
-            4'hC: h_rdata = {16'd0,
+            4'hB: h_rdata = {25'd0, tx_ovr0, tx_count0, tx_full0};
+            4'hC: h_rdata = {11'd0, st_ce0, st_st0, st_cf0,
+                             st_to0, st_ro0,
                              (rx_count0 != 5'd0) ? rx_head0 : 8'd0,
                              2'd0, rx_count0, rx_full0};
             4'hD: h_rdata = {24'd0, pa0};
@@ -476,8 +515,9 @@ module pe_top (
             4'h7: h_rdata = {16'd0, sh1_7};
             4'h8: h_rdata = {16'd0, sh1_8};
             4'hA: h_rdata = (rx_count1 != 5'd0) ? {24'd0, rx_head1} : 32'd0;
-            4'hB: h_rdata = {26'd0, tx_count1, tx_full1};
-            4'hC: h_rdata = {16'd0,
+            4'hB: h_rdata = {25'd0, tx_ovr1, tx_count1, tx_full1};
+            4'hC: h_rdata = {11'd0, st_ce1, st_st1, st_cf1,
+                             st_to1, st_ro1,
                              (rx_count1 != 5'd0) ? rx_head1 : 8'd0,
                              2'd0, rx_count1, rx_full1};
             4'hD: h_rdata = {24'd0, pa1};
@@ -497,8 +537,9 @@ module pe_top (
             4'h7: h_rdata = {16'd0, sh2_7};
             4'h8: h_rdata = {16'd0, sh2_8};
             4'hA: h_rdata = (rx_count2 != 5'd0) ? {24'd0, rx_head2} : 32'd0;
-            4'hB: h_rdata = {26'd0, tx_count2, tx_full2};
-            4'hC: h_rdata = {16'd0,
+            4'hB: h_rdata = {25'd0, tx_ovr2, tx_count2, tx_full2};
+            4'hC: h_rdata = {11'd0, st_ce2, st_st2, st_cf2,
+                             st_to2, st_ro2,
                              (rx_count2 != 5'd0) ? rx_head2 : 8'd0,
                              2'd0, rx_count2, rx_full2};
             4'hD: h_rdata = {24'd0, pa2};
@@ -518,25 +559,25 @@ module pe_top (
       htx_wr <= {HPTRW{1'b0}}; htx_rd <= {HPTRW{1'b0}}; htx_count <= 5'd0;
       hrx_wr <= {HPTRW{1'b0}}; hrx_rd <= {HPTRW{1'b0}}; hrx_count <= 5'd0;
     end else begin
-      if (h_htx_push && (htx_count != 5'd8)) begin
+      if (h_htx_push && (htx_count != HOST_FULL)) begin
         htx_mem[htx_wr] <= h_wdata[7:0];
         htx_wr <= htx_wr + 1'b1;
       end
       if (b_htx_pop && (htx_count != 5'd0))
         htx_rd <= htx_rd + 1'b1;
       htx_count <= htx_count
-                   + ((h_htx_push && (htx_count != 5'd8)) ? 5'd1 : 5'd0)
-                   - ((b_htx_pop && (htx_count != 5'd0))   ? 5'd1 : 5'd0);
+                   + ((h_htx_push && (htx_count != HOST_FULL)) ? 5'd1 : 5'd0)
+                   - ((b_htx_pop && (htx_count != 5'd0))       ? 5'd1 : 5'd0);
 
-      if (b_hrx_push && (hrx_count != 5'd8)) begin
+      if (b_hrx_push && (hrx_count != HOST_FULL)) begin
         hrx_mem[hrx_wr] <= b_hrx_byte;
         hrx_wr <= hrx_wr + 1'b1;
       end
       if (h_hrx_pop && (hrx_count != 5'd0))
         hrx_rd <= hrx_rd + 1'b1;
       hrx_count <= hrx_count
-                   + ((b_hrx_push && (hrx_count != 5'd8)) ? 5'd1 : 5'd0)
-                   - ((h_hrx_pop && (hrx_count != 5'd0))   ? 5'd1 : 5'd0);
+                   + ((b_hrx_push && (hrx_count != HOST_FULL)) ? 5'd1 : 5'd0)
+                   - ((h_hrx_pop && (hrx_count != 5'd0))       ? 5'd1 : 5'd0);
     end
   end
 
@@ -558,10 +599,10 @@ module pe_top (
     input       hp2;
     begin
       case (d)
-        3'd0: dst_ok = (t0 != 5'd8) && !hp0;
-        3'd1: dst_ok = (t1 != 5'd8) && !hp1;
-        3'd2: dst_ok = (t2 != 5'd8) && !hp2;
-        default: dst_ok = (hc != 5'd8);
+        3'd0: dst_ok = (t0 != FIFO_FULL) && !hp0;
+        3'd1: dst_ok = (t1 != FIFO_FULL) && !hp1;
+        3'd2: dst_ok = (t2 != FIFO_FULL) && !hp2;
+        default: dst_ok = (hc != HOST_FULL);
       endcase
     end
   endfunction

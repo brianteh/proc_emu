@@ -3,6 +3,8 @@
  *
  * Adds over 2a:
  *   - CODEC_CFG line codes: NRZ (0), NRZI (1), Manchester TX (2, RX in 2c)
+ *   - CODEC_CFG[14] PAIR_EN: CLK slot drives the complement of DATA (USB LS
+ *     D+/D- pair); auto-clock ignores it and SET_PINS owns the static pair
  *   - bit stuffer / destuffer: USB (insert 0 after six 1s) and CAN
  *     (insert complement after five equal bits), TX and RX, run-length
  *     persists across instructions of the same stream (data into CRC)
@@ -168,6 +170,7 @@ module pe_engine #(
   localparam CFG_CRC_RESID  = 4'h8;   // resid[15:0]
   localparam CFG_CRC_HI     = 4'h0;   // [15:0] poly[31:16], [31:16] resid[31:16]
   localparam CFG_MATCH      = 4'h2;   // [15:8] mask, [7:0] pattern
+  localparam CFG_STICKY_CLR = 4'h9;   // write-only: clear sticky flags
 
 
   reg [31:0] instr;
@@ -285,7 +288,7 @@ module pe_engine #(
   // config
   reg [4:0]  din_map, cin_map, ain_map;
   reg [15:0] bit_period;
-  reg [13:0] codec_cfg;
+  reg [14:0] codec_cfg;      // [14] PAIR_EN (D+ DATA, D- ~DATA)
   reg [31:0] crc_poly, crc_resid;
   reg [8:0]  crc_ctrl;
   reg [7:0]  match_pat, match_mask;   // MATCH: masked 8-bit compare
@@ -311,6 +314,7 @@ module pe_engine #(
   wire        cd_stretch = codec_cfg[8];
   assign      cd_chain   = codec_cfg[9];
   wire [3:0]  cd_stuff_thr = codec_cfg[13:10];  // 0 = mode default
+  wire        cd_pair    = codec_cfg[14];       // D- = complement(D+)
 
   // crc config decode. CRC_CTRL[8] selects the reflected (right-shifting)
   // LFSR used by CRC-32/ISO-HDLC; the program supplies the reflected
@@ -513,6 +517,8 @@ module pe_engine #(
   task tx_drive_bit;
     input logical;
     reg drive;
+    reg lvl;
+    reg drive_data;
     begin
       if (tx_stuff_pend) begin
         // owed stuff bit: USB inserts 0; CAN inserts complement
@@ -553,26 +559,35 @@ module pe_engine #(
         end
       end
 
-      // line codec
+      // line codec: compute the D+ level first so pair mode can drive its
+      // complement on the CLK slot without reading a same-edge assignment
+      lvl = drv_data_lvl;
+      drive_data = 1'b0;
       case (cd_codec)
         2'd0: begin  // NRZ
-          drv_data_lvl <= drive;
-          drv_data_oe  <= 1'b1;
+          lvl = drive;
+          drive_data = 1'b1;
         end
         2'd1: begin  // NRZI: 0 = transition, 1 = hold (line stays driven)
-          if (!drive) begin
-            drv_data_lvl <= ~drv_data_lvl;
-          end
-          drv_data_oe <= 1'b1;
+          lvl = drive ? drv_data_lvl : ~drv_data_lvl;
+          drive_data = 1'b1;
           man_bit <= drive;
         end
         2'd2: begin  // Manchester (G.E.T): 0 = high->low, 1 = low->high
-          drv_data_lvl <= ~drive;   // first half
-          drv_data_oe  <= 1'b1;
+          lvl = ~drive;             // first half
+          drive_data = 1'b1;
           man_bit      <= drive;    // second half at the mid tick
         end
         default: ;
       endcase
+      if (drive_data) begin
+        drv_data_lvl <= lvl;
+        drv_data_oe  <= 1'b1;
+      end
+      if (cd_pair) begin
+        drv_clk_lvl <= ~lvl;
+        drv_clk_oe  <= 1'b1;
+      end
     end
   endtask
 
@@ -678,7 +693,7 @@ module pe_engine #(
       cin_map        <= 5'd31;
       ain_map        <= 5'd31;
       bit_period     <= 16'd0;
-      codec_cfg      <= 14'd0;
+      codec_cfg      <= 15'd0;
       crc_poly       <= 32'd0;
       crc_ctrl       <= 9'd0;
       crc_resid      <= 32'd0;
@@ -753,7 +768,15 @@ module pe_engine #(
             ain_map <= cfg_wdata[14:10];
           end
           CFG_BIT_PERIOD: bit_period <= cfg_wdata[15:0];
-          CFG_CODEC:      codec_cfg  <= cfg_wdata[13:0];
+          CFG_CODEC:      codec_cfg  <= cfg_wdata[14:0];
+          CFG_STICKY_CLR: begin
+            // write-only clear for sticky_timeout/rxovr/config/stuff/crcerr
+            sticky_timeout <= 1'b0;
+            sticky_rxovr   <= 1'b0;
+            sticky_config  <= 1'b0;
+            sticky_stuff   <= 1'b0;
+            sticky_crcerr  <= 1'b0;
+          end
           CFG_MATCH: begin
             // {mask[15:8], pattern[7:0]}: an 8-bit masked compare.  A mask bit
             // of 1 means "this bit must match"; 0 means don't care.  Reset
@@ -1243,6 +1266,10 @@ module pe_engine #(
                   // Manchester second half (no sample in Manchester TX)
                   drv_data_lvl <= man_bit;
                   drv_data_oe  <= 1'b1;
+                  if (cd_pair) begin
+                    drv_clk_lvl <= ~man_bit;
+                    drv_clk_oe  <= 1'b1;
+                  end
                   mid_dly      <= half_per;
                 end
               end

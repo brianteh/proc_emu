@@ -177,8 +177,9 @@ async def cfg_write(dut, waddr, wdata):
     dut.cfg_wr.value = 0
 
 
-async def load_and_start(dut, stem, model_bp):
+async def load_and_start(dut, stem, model_bp, codec_override=None):
     words, cfg = load_program(stem)
+    codec_val = cfg.get("codec", 0) if codec_override is None else codec_override
 
     # reset
     await FallingEdge(dut.clk)
@@ -206,7 +207,7 @@ async def load_and_start(dut, stem, model_bp):
     await cfg_write(dut, 0x1, in_map)
     poly = cfg.get("crc_poly", 0) & 0xFFFFFFFF
     resid = cfg.get("crc_resid", 0) & 0xFFFFFFFF
-    await cfg_write(dut, 0x4, cfg.get("codec", 0))
+    await cfg_write(dut, 0x4, codec_val)
     await cfg_write(dut, 0x5, poly & 0xFFFF)
     await cfg_write(dut, 0x6, cfg.get("crc_ctrl", 0))
     await cfg_write(dut, 0x8, resid & 0xFFFF)
@@ -219,7 +220,7 @@ async def load_and_start(dut, stem, model_bp):
         in_map={"DIN": cfg["map"]["DIN"], "CIN": cfg["map"]["CIN"],
                 "AIN": cfg["map"]["AIN"]},
         prog_depth=len(words),
-        codec=cfg.get("codec", 0),
+        codec=codec_val,
         crc_poly=poly,
         crc_ctrl=cfg.get("crc_ctrl", 0),
         crc_resid=resid,
@@ -254,6 +255,7 @@ class CoSim:
         self.model = model
         self.cycle = 0
         self.tx_pin_log = []      # (cycle, level) on the DATA vpin
+        self.clk_pin_log = []     # (cycle, level) on the CLK vpin (pair mode)
         self._aligned = False
 
     async def step(self, ext=0, tx_push=False, tx_byte=0, rx_pop=False):
@@ -317,6 +319,9 @@ class CoSim:
         vp = w.maps["DATA"]
         if vp < 19:
             self.tx_pin_log.append((self.cycle, rtl["data"][0]))
+        vp_c = w.maps["CLK"]
+        if vp_c < 19:
+            self.clk_pin_log.append((self.cycle, rtl["clk"][0]))
 
         w.advance_history(raw)
         self.cycle += 1

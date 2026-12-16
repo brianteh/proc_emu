@@ -271,3 +271,61 @@ fn smoke_direct_model() -> Result<(), Box<dyn std::error::Error>> {
     println!("MARLIN_SMOKE_OK elapsed_ms={ms:.1}");
     Ok(())
 }
+
+#[test]
+fn host_overflow_sticky_flags() -> Result<(), Box<dyn std::error::Error>> {
+    let runtime = make_runtime(manifest())?;
+    let start = Instant::now();
+    let mut plat = Platform::new(
+        runtime.create_model_simple::<PeTop>()?,
+        IdleWire::new(0, 0),
+    );
+    let mut checks = 0u32;
+
+    // Host TX FIFO overflow: 8 accepted, 9th dropped and sticky.
+    for i in 0..8u32 {
+        plat.spi_write(0x03, 0x40 + i);
+    }
+    let st = plat.spi_read(0x05);
+    assert_eq!((st >> 1) & 0x1F, 8);
+    assert_eq!(st & 1, 1);
+    assert_eq!((st >> 6) & 1, 0);
+    checks += 3;
+    plat.spi_write(0x03, 0xEE);
+    let st = plat.spi_read(0x05);
+    assert_eq!((st >> 1) & 0x1F, 8);
+    assert_eq!((st >> 6) & 1, 1);
+    let fl = plat.spi_read(0x0E);
+    assert_eq!(fl & 0xF, 0);
+    assert_eq!((fl >> 4) & 1, 1);
+    checks += 4;
+    plat.spi_write(0x02, 0);
+    assert_eq!((plat.spi_read(0x05) >> 6) & 1, 0);
+    assert_eq!((plat.spi_read(0x05) >> 1) & 0x1F, 8);
+    assert_eq!((plat.spi_read(0x0E) >> 4) & 1, 0);
+    checks += 3;
+
+    // Per-engine TX overflow: direct host push into full engine 0 TX FIFO.
+    for i in 0..8u32 {
+        plat.spi_write(0x19, 0x10 + i);
+    }
+    let st = plat.spi_read(0x1B);
+    assert_eq!(((st >> 1) & 0x1F, st & 1, (st >> 6) & 1), (8, 1, 0));
+    checks += 3;
+    plat.spi_write(0x19, 0xEE);
+    let st = plat.spi_read(0x1B);
+    assert_eq!((st >> 6) & 1, 1);
+    assert_eq!((plat.spi_read(0x0E) >> 11) & 1, 1);
+    assert_eq!((plat.spi_read(0x0E) >> 12) & 1, 0);
+    checks += 3;
+    plat.spi_write(0x02, 0);
+    assert_eq!((plat.spi_read(0x1B) >> 6) & 1, 0);
+    assert_eq!((plat.spi_read(0x1B) >> 1) & 0x1F, 8);
+    assert_eq!((plat.spi_read(0x0E) >> 11) & 1, 0);
+    checks += 3;
+
+    let ms = start.elapsed().as_secs_f64() * 1000.0;
+    println!("HOST_STICKY_FLAGS checks={checks} elapsed_ms={ms:.1}");
+    assert!(checks >= 19);
+    Ok(())
+}
