@@ -26,7 +26,12 @@
 #      and the buf_4 drives the original wire/loads; for top-output port nets
 #      the output BTerms are moved to the new buffer output net so the port
 #      wire is also driven by the buf_4;
-#   4. legalizes with DPL, re-runs GRT and writes the step views.
+#   4. inserts two sg13cmos5l_dlygate4sd3_1 hold-delay cells in series on the
+#      D pin of each of the 24 g34 hold-critical flop endpoints (after the
+#      low-slew scan so the scan candidate set is identical to g34, while
+#      keeping the g34 global-placement trajectory; inserting these cells at
+#      synthesis in g35 perturbed GPL and made DRT converge much slower);
+#   5. legalizes with DPL, re-runs GRT and writes the step views.
 source $::env(SCRIPTS_DIR)/openroad/common/io.tcl
 source $::env(SCRIPTS_DIR)/openroad/common/resizer.tcl
 
@@ -312,6 +317,67 @@ proc project_buffer_high_slew_nets {} {
     puts "\[postgrt\] inserted $inserted low-slew buffers"
 }
 
+proc project_insert_hold_delays {} {
+    set block [ord::get_db_block]
+    set tech [ord::get_db_tech]
+    set dbu 1000.0
+    if {![catch {set dbu [expr {double([$tech getDbUnitsPerMicron])}]}]} {
+        set dbu 1000.0
+    }
+    set endpoints {
+        _78830_ _78386_ _78382_ _78343_ _78541_ _78389_
+        _78208_ _78384_ _78581_ _78556_ _78129_ _76257_
+        _78752_ _78750_ _76247_ _76253_ _78321_ _78545_
+        _78485_ _78324_ _77589_ _78719_ _78573_ _78034_
+    }
+    set idx 0
+    set inserted 0
+    foreach ep $endpoints {
+        set inst [$block findInst $ep]
+        if {$inst eq "NULL" || $inst eq ""} {
+            puts "\[postgrt\] WARN: hold endpoint $ep instance not found"
+            incr idx
+            continue
+        }
+        set pinname "${ep}/D"
+        if {[catch {set pin [get_pins $pinname]} perr]} {
+            puts "\[postgrt\] WARN: hold endpoint pin $pinname lookup failed: $perr"
+            incr idx
+            continue
+        }
+        if {[llength $pin] != 1} {
+            puts "\[postgrt\] WARN: hold endpoint pin $pinname count [llength $pin]"
+            incr idx
+            continue
+        }
+        set it [$block findITerm $pinname]
+        if {$it eq "NULL" || $it eq ""} {
+            puts "\[postgrt\] WARN: hold endpoint iterm $pinname not found"
+            incr idx
+            continue
+        }
+        set bb [$it getBBox]
+        set x [expr {0.5 * (double([$bb xMin]) + double([$bb xMax]))}]
+        set y [expr {0.5 * (double([$bb yMin]) + double([$bb yMax]))}]
+        set ok 1
+        for {set stage 1} {$stage <= 2} {incr stage} {
+            set bname "eco_hold_dly_${idx}_${stage}"
+            set nname "eco_hold_net_${idx}_${stage}"
+            if {[catch {set ret [insert_buffer -buffer_cell sg13cmos5l_dlygate4sd3_1 -load_pins $pin -buffer_name $bname -net_name $nname -location [list [expr {$x / $dbu}] [expr {$y / $dbu}]]]} err]} {
+                puts "\[postgrt\] WARN: hold delay insert failed for $pinname stage $stage: $err"
+                set ok 0
+                break
+            }
+            incr inserted
+        }
+        if {$ok} {
+            puts "\[postgrt\] hold delay inserted on $pinname at [format %.2f [expr {$x / $dbu}]] [format %.2f [expr {$y / $dbu}]]"
+        }
+        incr idx
+    }
+    puts "\[postgrt\] inserted $inserted hold delay cells on [llength $endpoints] hold-critical flop endpoints"
+}
+
 read_current_odb
 
 set_propagated_clock [all_clocks]
@@ -333,6 +399,7 @@ estimate_parasitics -global_routing
 source $::env(SCRIPTS_DIR)/openroad/common/dpl.tcl
 
 project_buffer_high_slew_nets
+project_insert_hold_delays
 
 # Re-DPL and GRT
 source $::env(SCRIPTS_DIR)/openroad/common/dpl.tcl

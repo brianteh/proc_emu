@@ -1645,8 +1645,66 @@ cleanly); final GRT congestion 0/0/0, total demand 334,188 of 783,531
 resource (42.65 %; Metal2 50.84 %, Metal3 62.22 %, Metal4 8.57 %,
 TopMetal1 28.91 %), wirelength 3,127,708 um, 45,283 placed cells.
 
-The full `sram_g35` run (launched after the probe) is recorded below once
-complete.
+`sram_g35` ran to main DRT with the 48 hold cells inserted at synthesis and
+the LVS port-net rename fix active.  Synthesis ECO reported 876 new cells
+(`hold_delay_cells: 48`, `buffers: 828`), `Project.RepairDesign` placed 438
+macro-side buffers, post-GRT repair inserted 44 low-slew buffers and
+renamed/moved `uio_out[3]` cleanly (no `assign`), and GRT was 0/0/0.  Main
+DRT started at 56,411 violations, then: 26,312 -> 24,329 -> 14,193 ->
+10,352 -> 8,251 -> 6,908 -> 6,070 -> 5,793 -> 5,215 -> 3,127 -> 2,142 ->
+1,664 -> 1,563 -> 1,410 -> 1,078 -> 907 -> 1,715.  The container exited
+unexpectedly during pass 18 (70 % of the iteration, ~07:52 UTC); only the
+per-pass `tt_um_protoemu.drc-{1..17}.rpt` reports were preserved in
+`runs/sram_g35/42-project-detailedrouting/drt-run-0` (no main-DRT ODB, so a
+resume would restart from step 41).  More importantly, the g35 pass curve
+was much slower than g34 (92 violations at g34 pass 17 vs 1,715 at g35
+pass 17), with persistent hotspots at (700,150-250) M2/M3 and (100,500) M2.
+
+Comparing g34 and g35 post-GRT DEFs identified the cause: inserting the 48
+hold delay cells in `post_synth_eco.py` changes synthesis netlist
+numbering and GPL's solution globally.  Of 45,237 g34 cells, only 41,931
+names were shared (3,306 tie/no-name cells and 3,352 shifted names); common
+cells had median displacement 37.7 um and p90 displacement much larger,
+with cells moved by up to 1.6 mm.  The g35 layout therefore had a
+different congestion pattern from g34's known-good placement.
+
+### 18.25 sram_g36: keep g34 placement, insert hold delays post-GRT
+
+`sram_g36` keeps g34's exact synthesis netlist and routing configuration,
+plus the g35 LVS port-net rename fix:
+
+- **`src/post_synth_eco.py`** is restored to the g34 version: no hold cells
+  at synthesis.  The probe's `02-project-synthesis/tt_um_protoemu.nl.v`
+  has 43,531 cells and is 4,650,281 bytes, matching g34.
+- **`src/repair_design_postgrt_opts.tcl`** adds
+  `project_insert_hold_delays` after `project_buffer_high_slew_nets`:
+  on each of the 24 g34 hold-critical flop D pins it inserts two
+  `sg13cmos5l_dlygate4sd3_1` cells in series using `insert_buffer`
+  (tested standalone on the g34 post-GRT ODB: `buf1.A` = original net,
+  `buf1.X` = `net1`, `buf2.A` = `net1`, `buf2.X` = `net2`, flop `D` =
+  `net2`).  Both cells get the flop D pin coordinates as initial location;
+  the existing final DPL legalization places them legally.  The low-slew
+  scan runs first, so its 36 candidates match g34 exactly.
+
+Clean probe `sram_g36_probe` to `Project.PostGRTRepair`:
+
+| item | result |
+|---|---|
+| synthesis 02 netlist | 43,531 cells, 4,650,281 bytes (matches g34) |
+| macro-side buffers placed | 438 |
+| low-slew candidate nets / buffers | 36 / 36 (matches g34) |
+| hold delay cells inserted | 48 (24 endpoints x 2) |
+| total post-GRT cells | 45,285 = 45,237 g34 cells + 48 delay cells |
+| common-cell placement displacement | median 0.0 um, max 15.24 um, only 40 > 1 um |
+| `uio_out[3]` rename | clean, 0 `assign` lines; `_57532_/Y` -> `uio_out[3]__pg_drv`, `proj_pg_buf_204421/X` -> `uio_out[3]` |
+| final GRT congestion | 0 / 0 / 0 |
+| final GRT demand (total / usage) | 328,959 / 783,531 (41.98 %) |
+| layer usage | M2 51.22 %, M3 60.74 %, M4 8.25 %, TopMetal1 27.31 % |
+| wirelength | 3,078,201 um |
+
+The full `sram_g36` run is launched from this probe-validated state; its
+main DRT, antenna repair, DRC/XOR, LVS and timing results are recorded below
+once complete (or its failure mode if it does not complete).
 
 
 
