@@ -25,7 +25,7 @@ SIM_BUILD = sim_build/gl
 COMPILE_ARGS += -DGL_TEST -DFUNCTIONAL -DSYNTHESIS
 ifeq ($(SDF_ANNOTATE),yes)
 SIM_BUILD = sim_build/pls
-COMPILE_ARGS += -DSDF_ANNOTATE -gspecify
+COMPILE_ARGS += -DSDF_ANNOTATE -gspecify -ginterconnect
 endif
 PDK ?= ihp-sg13cmos5l
 PDK_CELL_PREFIX = $(patsubst ihp-%,%,$(PDK))

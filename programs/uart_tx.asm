@@ -2,7 +2,9 @@
 ; Engine 0. BIT_PERIOD = 521 @ 60 MHz -> 115200 baud.
 ;
 ; Frame: start (low) + 8 data bits + stop (high), each one bit period.
-; Timed delays are issue-to-issue in half-bit units: IMM=2 -> one full bit.
+; Timed delays are issue-to-issue in half-bit units: IMM=2 -> one full bit
+; (with the SRAM fetch stage between sequential instructions, each timed
+; instruction adds one pipeline cycle, so the frame is slightly over 10 bits).
 
 .eng 0
 .bit_period 521

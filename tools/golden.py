@@ -4,9 +4,11 @@ pe_golden — cycle-accurate golden model of the protocol engine
 (docs/ISA.md, week-2 increments 2a+2b).
 
 Mirrors src/pe_engine.v exactly:
-  - FETCH -> EXEC (>=1) -> ...; side-set at the EXEC posedge
+  - SRAM pipeline: FETCH -> FETCH2 -> EXEC (3-cycle sequential instruction
+    spacing); side-set at the EXEC posedge
   - timed delays are ISSUE-TO-ISSUE, D = (IMM*BIT_PERIOD)>>1, wait counts
-    D-2; delays are quantized in half-bit units
+    D-2; delays are quantized in half-bit units; effective EXEC-to-EXEC
+    spacing is D+1 cycles including the fetch pipeline
   - SHIFT (auto-clock off): first bit AT issue; bit k at issue+k*BP;
     completion at issue+CNT*BP; an owed stuff bit is drained before
     completion; Manchester TX drives its second half at the mid tick

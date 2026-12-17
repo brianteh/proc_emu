@@ -5,7 +5,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -14,9 +14,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y iverilog make python3 python3-pip
 
       - name: Setup python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: verif/requirements.txt
 
       - name: Install Python packages
         shell: bash
@@ -32,8 +34,38 @@ jobs:
 
       - name: Engine cocotb suite (Icarus)
         shell: bash
-        run: make -C verif/engine -B SIM=icarus
+        run: |
+          make -C verif/engine -B SIM=icarus
+          python3 - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse("verif/engine/results.xml").getroot()
+          tests = list(root.iter("testcase"))
+          failed = sum(
+              1
+              for test in tests
+              if test.find("failure") is not None or test.find("error") is not None
+          )
+          print(f"ENGINE_XML tests={len(tests)} failed={failed}")
+          sys.exit(1 if failed or not tests else 0)
+          PY
 
       - name: Chip-top cocotb suite (Icarus)
         shell: bash
-        run: make -C verif/top -B SIM=icarus
+        run: |
+          make -C verif/top -B SIM=icarus
+          python3 - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse("verif/top/results.xml").getroot()
+          tests = list(root.iter("testcase"))
+          failed = sum(
+              1
+              for test in tests
+              if test.find("failure") is not None or test.find("error") is not None
+          )
+          print(f"TOP_XML tests={len(tests)} failed={failed}")
+          sys.exit(1 if failed or not tests else 0)
+          PY

@@ -52,9 +52,12 @@ module tb_top ();
   // Scalar probes of the resolved USB-LS pair pins for waveform decoders
   // whose VCD importer accepts only 1-bit channels (sigrok-cli):
   // vpin 8 = D+ (push-pull), vpin 9 = D- (open-drain with external pull-up).
-  // Used by tools/verify/run_sigrok_usb.sh; no effect on test behaviour.
+  // RTL-only: the hardened netlist does not retain the `raw` bus name, so
+  // guard these probes out of gate-level/SDF builds.
+`ifndef GL_TEST
   wire usb_dp = dut.u_top.raw[8];
   wire usb_dm = dut.u_top.raw[9];
+`endif
 
 endmodule
 

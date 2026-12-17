@@ -322,8 +322,9 @@ def encode(p: Program, idx: int, text: str, lineno: int):
         raise AsmError(f"line {lineno}: shift count out of range 0..32 (0=>32)")
 
     # timing-admission control: a TIMED delay is ISSUE-TO-ISSUE and the
-    # engine's natural dispatch spacing is 2 cycles, so a timed delay
-    # must be at least 2 (and expressible): (IMM * BIT_PERIOD) >> 1 >= 2.
+    # SRAM fetch pipeline takes 3 cycles per sequential instruction
+    # (S_FETCH -> S_FETCH2 -> S_EXEC), so a timed delay must be at least 2
+    # (and expressible): (IMM * BIT_PERIOD) >> 1 >= 2.
     if cond_name == "TIMER_EXPIRED" and p.cfg["bit_period"] > 0:
         d = (imm * p.cfg["bit_period"]) >> 1
         if d < 2:
