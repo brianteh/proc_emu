@@ -223,6 +223,27 @@ to `build/hw_bench_results.json`, and hardware capture dumps used by
 | `capture_infer_uart_variants_and_multi` | hardware snapshots for two 8N1 frames (0xA5,0x3C), one 8E1 frame (0xA5, parity even), and two-capture consensus with third 8N1 0x0F |
 | `capture_infer_spi_modes_and_bytes` | two-byte (0x9B,0x5A) captures for SPI modes 0..3; `infer_spi` recovers role pins, CPOL/CPHA/mode, half=8, bytes in order |
 
+### External sigrok USB-LS decode of the hardware capture
+
+`fpga/usb_sigrok_hw.py` captures the same USB-LS pair packet on the board,
+exports scalar `usb_dp`/`usb_dm` VCD (vpin 8/9, 50 MHz cycles rescaled 25/6
+to USB low-speed 1.5 Mbit/s), runs `sigrok-cli` with
+`usb_signalling:signalling=low-speed`, and checks the annotation stream
+with `tools/sigrok_usb_pair.py check`:
+
+```powershell
+python fpga/usb_sigrok_hw.py
+# sigrok usb_signalling PASS: SOP + 41 wire bits (40 data + 1 stuff bit) + EOP;
+# SYNC=00000001 PID=0x03 DATA=0xff CRC16=0xb00f (crc_hqx match); 45 J/K/SE0 symbols
+# HARDWARE_SIGROK_USB_LS_PASS
+```
+
+On this machine `sigrok-cli 0.7.2`/`libsigrok 0.5.2` lives in the Ubuntu
+WSL `~/sigrok-local`; the script invokes it through WSL if not on PATH.
+The RTL simulation external check (`bash tools/verify/run_sigrok_usb.sh`)
+also passes with the same 41-bit / SYNC=0x01 / PID=0x03 / DATA=0xFF /
+CRC16=0xB00F result.
+
 ---
 
 ## 5. Scope and caveats
@@ -268,6 +289,7 @@ to `build/hw_bench_results.json`, and hardware capture dumps used by
 | `fpga/bench_bram_1w1r.v` | Simple dual-port BRAM wrapper (maps to RAMB36) |
 | `fpga/bench_hw.py` | Persistent xsdb/AXI driver: host SPI, pattern, recorder, capture dump, DUT reset |
 | `fpga/hw_bench_tests.py` | 29 hardware tests (decode, translation, edge capture, host/flow, USB pair) |
+| `fpga/usb_sigrok_hw.py` | Capture USB-LS pair from the board, write a rescaled VCD and verify with sigrok `usb_signalling` |
 | `fpga/z7010_tb_bench.v` | Icarus simulation bench for `bench_core` (no Vivado IP) |
 
 ## 7. Suggested next steps
@@ -275,8 +297,5 @@ to `build/hw_bench_results.json`, and hardware capture dumps used by
 - Add reactive peer blocks to `bench_core` for SPI slave/I2C target/S5
   responder to port the remaining `test_protocol_bridge.py` / `translate`
   peer-driven tests onto hardware.
-- Optionally export the recorded USB pairs to VCD and run the external
-  `sigrok-cli usb_signalling` decoder on the hardware capture (the RTL
-  simulation external check is already `tools/verify/run_sigrok_usb.sh`).
 - For external pin probing, wire the 19 vpins to JP1 and add an optional
   output header map; the current bench intentionally needs only USB-JTAG.
