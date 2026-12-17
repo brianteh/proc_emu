@@ -1,10 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """
-test_cpu_port.py — the CPU's own byte port (programs/cpu_port.asm).
+test_cpu_port.py — "CPU port" as a bridge-assisted byte path (programs/cpu_port.asm).
 
-The host register bus is a control path: 5 bytes of wire per payload byte, so
-~94 kB/s once the CPU polls.  cpu_port.asm gives the CPU a mode-0 SPI slave on
-engine pins -- 8 wire bits per byte, clocked by the CPU, full duplex, with a
+"CPU port" is just a descriptive name used here for one way to pass data
+through the bridge; it is not a dedicated CPU hardware port or peripheral.
+The setup is an engine loaded with cpu_port.asm acting as a mode-0 SPI slave
+on its pins, with the 4x4 bridge routing bytes between that engine's FIFOs
+and other engines (or host FIFOs).  An external SPI master can clock bytes
+in/out; the host register bus is used only to load the program, configure
+routes, and bootstrap data.  The CPU_* names below are just labels for the
+external-master side of this arrangement.
+
+The host register bus itself is a control path: 5 bytes of wire per payload
+byte, so ~94 kB/s once a polling master drives it.  cpu_port.asm gives the
+engine pins a mode-0 SPI slave -- 8 wire bits per byte, full duplex, with a
 READY output driven from the engine's RX FIFO.
 
   CPU_CLK  vpin 0 (ui_in[3])      CPU_MOSI vpin 1 (ui_in[4])
@@ -13,9 +22,10 @@ READY output driven from the engine's RX FIFO.
 
 Two claims are measured here, not inferred:
 
-  1. both directions in the same frame -- MISO carries what was queued for the
-     CPU while the byte the CPU clocked in lands on another engine
-     (uart_tx, through the bridge), so the port is a real data path;
+  1. both directions in the same frame -- MISO carries what was queued for
+     the external SPI master while the byte it clocked in lands on another
+     engine (uart_tx, through the bridge), so the arrangement is a real data
+     path through the bridge;
   2. READY follows the RX FIFO, as a per-frame signal: it goes low when the
      FIFO fills and comes back high after the FIFO is drained and one more
      frame completes.  It does NOT track host-side pops on its own, which is
@@ -71,9 +81,10 @@ async def cpu_frame(sim, mosi, half=CPU_HALF):
 
 @cocotb.test()
 async def test_cpu_port_full_duplex(dut):
-    """Both directions from one frame: MISO carries queued bytes while the
-    clocked-in byte is transmitted by another engine through the bridge."""
-    dut._log.info("CPU port: full duplex")
+    """Both directions from one frame of the CPU-port arrangement: MISO
+    carries queued bytes while the clocked-in byte is transmitted by another
+    engine through the bridge."""
+    dut._log.info("CPU port (bridge byte path): full duplex")
     sim = await bring_up(dut)
 
     await load_engine(sim, 0, "cpu_port", ext_in=CPU_IDLE)
@@ -81,8 +92,8 @@ async def test_cpu_port_full_duplex(dut):
     await spi_xfer(sim, 0x08, 0x80 | 1, ext_in=CPU_IDLE)   # ROUTE0: E0 -> E1
     await spi_xfer(sim, 0x07, 0x01, ext_in=CPU_IDLE)       # source 0 on
 
-    # Bytes the CPU will read back on MISO, queued through the host bus (the
-    # bootstrap path) before the frames start.
+    # Bytes the external SPI master will read back on MISO, queued through
+    # the host bus (the bootstrap path) before the frames start.
     for b in (0xC3, 0x3C):
         await spi_xfer(sim, 0x19, b, ext_in=CPU_IDLE)
 
@@ -108,17 +119,17 @@ async def test_cpu_port_full_duplex(dut):
         f"the clocked-in bytes reached the UART as "
         f"{[hex(f) for f in uart[:4]]}")
     assert per_frame < 200, (
-        f"a frame took {per_frame:.0f} cycles; the port should stay near "
-        f"8 x 2 x half = 128 + overhead")
+        f"a frame took {per_frame:.0f} cycles; the bridge byte path should "
+        f"stay near 8 x 2 x half = 128 + overhead")
 
 
 @cocotb.test()
 async def test_cpu_port_ready_follows_the_rx_fifo(dut):
-    """READY is the pacing signal the CPU needs: low when the engine's RX
-    FIFO is full, high again once it has room.  Per-frame semantics: the
-    level is computed at the end of a frame, so recovery is measured after
-    the drain plus one more frame."""
-    dut._log.info("CPU port: READY follows RX_FULL")
+    """READY is the pacing signal an external SPI master can poll: low when
+    the engine's RX FIFO is full, high again once it has room.  Per-frame
+    semantics: the level is computed at the end of a frame, so recovery is
+    measured after the drain plus one more frame."""
+    dut._log.info("CPU-port setup: READY follows RX_FULL")
     sim = await bring_up(dut)
 
     await load_engine(sim, 0, "cpu_port", ext_in=CPU_IDLE)
@@ -251,22 +262,23 @@ async def test_link_ack_byte(dut):
 
 
 # ---------------------------------------------------------------------------
-# The ASYNCHRONOUS CPU port: two engines instead of one.
+# The ASYNCHRONOUS "CPU port" arrangement: two engines instead of one.
 #
-# No shared clock, so each direction owns its timing: a program cannot be
-# blocked in SHIFT_OUT for 8 bit periods and in WAIT_COND for a start edge at
-# the same time.  So the port costs two engines and the link gets the third --
-# exactly three, no spare:
+# Again, "CPU port" is only a name for this bridge data-passing setup, not a
+# hardware CPU port.  With no shared clock, each direction owns its timing: a
+# program cannot be blocked in SHIFT_OUT for 8 bit periods and in WAIT_COND
+# for a start edge at the same time.  So the arrangement costs two engines and
+# the link gets the third -- exactly three, no spare:
 #
-#   eng0 uart_rx      CPU -> chip   (asynchronous, 8N1, no clock wire)
-#   eng1 uart_tx      chip -> CPU   (asynchronous)
+#   eng0 uart_rx      external master -> chip  (asynchronous, 8N1, no clock wire)
+#   eng1 uart_tx      chip -> external master  (asynchronous)
 #   eng2 spi_slave_io the wire end  (clocked by the far end)
 #
-# No new program: the async port is a configuration of two programs that
-# already exist.  What the test measures is the whole chain in both
+# No new program: the async arrangement is a configuration of two programs
+# that already exist.  What the test measures is the whole chain in both
 # directions at once.
 
-ASYNC_IN = 3          # CPU's asynchronous TX -> eng0 DIN (ui_in[6])
+ASYNC_IN = 3          # external master's async TX -> eng0 DIN (ui_in[6])
 ASYNC_OUT = 8         # eng1 DATA -> uio[3], the harness's uart_log
 AL_MOSI, AL_CLK, AL_CS, AL_MISO = 1, 2, 4, 5
 AL_IDLE = (1 << ASYNC_IN) | (1 << AL_CS)
@@ -296,11 +308,12 @@ async def async_link_frame(sim, mosi, half=AL_HALF):
 
 @cocotb.test()
 async def test_async_cpu_link_uses_three_engines(dut):
-    """Bidirectional and asynchronous: no clock wire to the CPU, two engines
-    for the port, the third for the wire.  A UART byte from the CPU must come
-    out of the link, and the byte clocked in from the wire must come out of
-    the UART transmitter -- in the same exchange."""
-    dut._log.info("async CPU port: two engines + one link engine")
+    """Bidirectional and asynchronous: no clock wire on the external side,
+    two engines for the byte path, the third for the wire.  A UART byte from
+    the external master must come out of the link, and the byte clocked in
+    from the wire must come out of the UART transmitter -- in the same
+    exchange."""
+    dut._log.info("async CPU-port arrangement: two engines + one link engine")
     sim = await bring_up(dut)
 
     await load_engine(sim, 0, "uart_rx", bp=64, ext_in=AL_IDLE,
@@ -318,7 +331,7 @@ async def test_async_cpu_link_uses_three_engines(dut):
     for eng in (0, 1, 2):
         await start_engine(sim, eng, ext_in=AL_IDLE)
 
-    # CPU -> chip, asynchronously: one 8N1 frame at 64 cycles/bit.
+    # external master -> chip, asynchronously: one 8N1 frame at 64 cycles/bit.
     for lvl in [1] * 128 + uart_wave(0xA5, 64) + [1] * 128:
         await sim.step(ext_in=(AL_IDLE & ~(1 << ASYNC_IN)) | (lvl << ASYNC_IN))
 
@@ -338,8 +351,8 @@ async def test_async_cpu_link_uses_three_engines(dut):
     uart = decode_uart(sim.uart_log, UART_BP)
     dut._log.info("MISO %#04x  UART %s", miso, [hex(f) for f in uart[:4]])
     assert miso == 0xA5, (
-        f"MISO carried {miso:#04x}; the asynchronous CPU byte did not reach "
+        f"MISO carried {miso:#04x}; the asynchronous master byte did not reach "
         f"the wire")
     assert uart[:1] == [0x5A], (
         f"the UART sent {[hex(f) for f in uart[:4]]}; the byte clocked in "
-        f"from the wire did not reach the CPU")
+        f"from the wire did not reach the external master")
