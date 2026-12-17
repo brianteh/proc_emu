@@ -49,6 +49,13 @@ module tb_top ();
 `include "sdf_annotate.vh"
 `endif
 
+  // Scalar probes of the resolved USB-LS pair pins for waveform decoders
+  // whose VCD importer accepts only 1-bit channels (sigrok-cli):
+  // vpin 8 = D+ (push-pull), vpin 9 = D- (open-drain with external pull-up).
+  // Used by tools/verify/run_sigrok_usb.sh; no effect on test behaviour.
+  wire usb_dp = dut.u_top.raw[8];
+  wire usb_dm = dut.u_top.raw[9];
+
 endmodule
 
 `default_nettype wire
