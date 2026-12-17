@@ -82,10 +82,10 @@
         },
         "u_top.u_e2.u_store.u_macro": {
           "location": [
-            20.16,
-            300.0
+            1000.32,
+            600.0
           ],
-          "orientation": "FS"
+          "orientation": "N"
         }
       }
     }

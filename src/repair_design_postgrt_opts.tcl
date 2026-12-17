@@ -196,25 +196,18 @@ proc project_buffer_high_slew_nets {} {
         puts "\[postgrt\] WARN: max-cap report failed: $rerr"
     }
 
-    # g38: post-route slow slews in sram_g37 that were near the 2.5074 ns
-    # stdcell limit (> 2.0 ns) although GRT slew stayed below 40 % threshold.
-    # Force-buffer these four; _09447_ is handled by upsizing its driver below.
-    array set force_nets {}
-    foreach fn {u_top.u_e2.b_din[7] _28134_ u_top.u_e2.b_din[6] u_top.raw[14]} {
-        set force_nets($fn) 1
-        if {![info exists net_max($fn)]} { set net_max($fn) 2.0 }
-        if {$net_max($fn) < 2.0} { set net_max($fn) 2.0 }
-    }
     set candidates {}
     foreach nn [array names net_max] {
-        set th 1.00296
+        # g39 (new RTL netlist): lower the proactive threshold from 40 % to
+        # 30 % of the slow-corner limit so near-limit long nets whose GRT
+        # estimate underestimates routed slew (g37/g38 forced-net lesson)
+        # are buffered in the first full run.
+        set th 0.75
         if {[info exists net_macro($nn)]} {
-            set th 0.23808
+            set th 0.18
         }
         set is_cand 0
-        if {[info exists force_nets($nn)]} {
-            set is_cand 1
-        } elseif {$net_max($nn) > $th} {
+        if {$net_max($nn) > $th} {
             set is_cand 1
         }
         if {[info exists capnets($nn)]} { set is_cand 1 }
@@ -644,6 +637,111 @@ proc project_insert_macro_hold_delays {} {
     puts "\[postgrt\] inserted $inserted macro hold delay cells on [llength $targets] macro input endpoints"
 }
 
+
+proc project_insert_hold_delays_generic {} {
+    set block [ord::get_db_block]
+    set tech [ord::get_db_tech]
+    set dbu 1000.0
+    if {![catch {set dbu [expr {double([$tech getDbUnitsPerMicron])}]}]} {
+        set dbu 1000.0
+    }
+    set fast_corner ""
+    if {[info exists ::env(STA_CORNERS)]} {
+        foreach cname $::env(STA_CORNERS) {
+            if {[string match "*fast*" $cname]} {
+                set fast_corner $cname
+                if {[catch {sta::set_scene $cname} err]} {
+                    puts "\[postgrt\] WARN: fast scene $cname failed: $err"
+                } else {
+                    puts "\[postgrt\] fast scene for generic hold scan: $cname"
+                }
+                break
+            }
+        }
+    }
+    if {$fast_corner eq ""} {
+        puts "\[postgrt\] WARN: no fast corner found for generic hold scan"
+        return
+    }
+    if {[catch {estimate_parasitics -global_routing} perr]} {
+        puts "\[postgrt\] WARN: estimate_parasitics before hold scan failed: $perr"
+    }
+    catch {sta::update_timing}
+    set paths {}
+    if {[catch {set paths [find_timing_paths -unique_paths_to_endpoint -path_delay min -sort_by_slack -group_path_count 100000 -slack_max 0.08]} ferr]} {
+        puts "\[postgrt\] WARN: generic hold find_timing_paths failed: $ferr"
+        return
+    }
+    puts "\[postgrt\] generic hold scan: [llength $paths] endpoints with fast slack < 0.08 ns"
+    set idx 200
+    set inserted 0
+    set skipped 0
+    set epcount 0
+    foreach path $paths {
+        if {[catch {set slack [get_property $path slack]} e1]} { continue }
+        if {[catch {set ep [get_property $path endpoint]} e2]} { continue }
+        if {[catch {set epname [get_property $ep full_name]} e3]} { continue }
+        if {$slack >= 0.08} { continue }
+        set it [$block findITerm $epname]
+        if {$it eq "NULL" || $it eq ""} {
+            incr skipped
+            continue
+        }
+        set break_pinname $epname
+        if {[string match "*u_store.u_macro/*" $epname]} {
+            if {![catch {set epobj [get_pins $epname]} pe] && [llength $epobj] == 1} {
+                if {![catch {set mnet [get_nets -of_objects [lindex $epobj 0]]} ne] && [llength $mnet] == 1} {
+                    if {![catch {set drvs [get_pins -of_objects [lindex $mnet 0] -filter {direction == output}]} de] && [llength $drvs] == 1} {
+                        if {![catch {set drvcell [get_cells -of_objects [lindex $drvs 0]]} ce] && [llength $drvcell] == 1} {
+                            set drvname [get_full_name [lindex $drvcell 0]]
+                            if {![catch {set ap [get_pins "${drvname}/A"]} ae] && [llength $ap] == 1} {
+                                set break_pinname "${drvname}/A"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        set bit [$block findITerm $break_pinname]
+        if {$bit eq "NULL" || $bit eq ""} {
+            incr skipped
+            continue
+        }
+        set bb [$bit getBBox]
+        set x [expr {0.5 * (double([$bb xMin]) + double([$bb xMax]))}]
+        set y [expr {0.5 * (double([$bb yMin]) + double([$bb yMax]))}]
+        if {$slack < -0.05} {
+            set nstage 3
+        } elseif {$slack < 0.04} {
+            set nstage 2
+        } else {
+            set nstage 1
+        }
+        set ok 1
+        for {set stage 1} {$stage <= $nstage} {incr stage} {
+            if {[catch {set pin [get_pins $break_pinname]} pe2] || [llength $pin] != 1} {
+                puts "\[postgrt\] WARN: generic hold pin $break_pinname lookup failed at stage $stage"
+                set ok 0
+                break
+            }
+            set bname "eco_hold_gen_${idx}_${stage}"
+            set nname "eco_hold_gennet_${idx}_${stage}"
+            if {[catch {set ret [insert_buffer -buffer_cell sg13cmos5l_dlygate4sd3_1 -load_pins $pin -buffer_name $bname -net_name $nname -location [list [expr {$x / $dbu}] [expr {$y / $dbu}]]]} ierr]} {
+                puts "\[postgrt\] WARN: generic hold insert failed for $break_pinname stage $stage: $ierr"
+                set ok 0
+                break
+            }
+            incr inserted
+        }
+        if {$ok} {
+            incr epcount
+            puts "\[postgrt\] generic hold: $nstage cell(s) on $break_pinname (fast slack [format %.4f $slack] ns)"
+        }
+        incr idx
+    }
+    puts "\[postgrt\] generic hold inserted $inserted delay cells on $epcount endpoints (skipped $skipped)"
+}
+
 read_current_odb
 
 set_propagated_clock [all_clocks]
@@ -665,11 +763,7 @@ estimate_parasitics -global_routing
 source $::env(SCRIPTS_DIR)/openroad/common/dpl.tcl
 
 project_buffer_high_slew_nets
-project_insert_hold_delays
-project_insert_extra_hold_delays
-project_insert_extra_hold_delays2
-project_insert_macro_hold_delays
-project_upsize_extra_slew_drivers
+project_insert_hold_delays_generic
 
 # Re-DPL and GRT
 source $::env(SCRIPTS_DIR)/openroad/common/dpl.tcl
