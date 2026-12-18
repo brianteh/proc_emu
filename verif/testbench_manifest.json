@@ -1,0 +1,18 @@
+{
+  "//": "Expected testbench counts, checked by tools/verify/verify_testbenches.py. Update only when tests are intentionally added/removed (and update docs/VERIFICATION.md + README counts).",
+  "cocotb_engine_tests": 47,
+  "cocotb_top_tests": 58,
+  "rustdv_components": 4,
+  "marlin_tests": 7,
+  "formal_harnesses": 4,
+  "mutation_scripts": 7,
+  "mutation_mutants": {
+    "w2_mutants.sh": 4,
+    "w3_mutants.sh": 4,
+    "crc32_mutants.sh": 5,
+    "stuff_thr_mutants.sh": 5,
+    "misc_mutants.sh": 3,
+    "capture_mutants.sh": 5,
+    "pair_sticky_mutants.sh": 9
+  }
+}

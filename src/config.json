@@ -22,7 +22,7 @@
   "FP_SIZING": "absolute",
   "GRT_ALLOW_CONGESTION": 1,
   "GRT_ADJUSTMENT": 0.0,
-  "RT_MAX_LAYER": "TopMetal1",
+  "RT_MAX_LAYER": "Metal4",
   "SYNTH_STRATEGY": "AREA 3",
   "GRT_OVERFLOW_ITERS": 100,
   "GRT_LAYER_ADJUSTMENTS": [0, 0.1, 0.1, 0, 0],

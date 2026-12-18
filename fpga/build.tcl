@@ -1,13 +1,18 @@
-# fpga/build.tcl — Vivado 2024.1 batch build for the A7-Lite (XC7Z010-CLG400).
+# fpga/build.tcl — Vivado 2024.1 batch build for the Z7-Lite (XC7Z010-CLG400).
 #
 #   vivado -mode batch -source fpga/build.tcl                  # self-test build
 #   vivado -mode batch -source fpga/build.tcl -tclargs full     # header build
 #
-# self-test (default) needs only J19/M18/N18 and drives the host SPI on-chip;
-# a steady LED2 means the hardened netlist works in the bitstream.
+# self-test (default) needs only N18/P15/U12 and drives the host SPI on-chip;
+# a steady LED2 means the self-test in the bitstream passed.
 #
-# full needs fpga/z7010_pins.csv filled in from the board's own 7010 schematic
-# (the vendor table in fpga_board/7010 is the 7020-CLG484 map).
+# full uses the 24-pin JP1 map in fpga/z7010_header.xdc.
+#
+# The committed fpga/build/ reports and bitstreams were produced from the
+# earlier 2-engine flop RTL. A rebuild against the current three-engine SRAM
+# RTL must define PE_SRAM_BEHAV (behavioural two-port SRAM, e.g. with
+# `set_property verilog_define {PE_SRAM_BEHAV} [current_fileset]`) or supply
+# the PDK macro model; it has not been re-run here.
 #
 # Both runs write utilisation, timing and DRC reports into fpga/build/.
 
@@ -37,6 +42,10 @@ if {$mode eq "selftest"} {
 }
 
 puts "== reading sources"
+# Current RTL has three behavioural 64x32 two-port SRAM stores
+# (src/pe_sram_64x32.v with PE_SRAM_BEHAV); without this define Vivado would
+# try to resolve the PDK macro RM_IHPSG13_2P_64x32_c2.
+set_property verilog_define {PE_SRAM_BEHAV} [current_fileset]
 read_verilog $srcs
 read_xdc $xdc
 

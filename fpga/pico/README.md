@@ -26,16 +26,20 @@ the board from its own USB and share only GND. Optional: wire `uio[3]`
 ## Flash the bridge
 
 1. Flash MicroPython for the Pico 2 W (RP2350) if it is not already there.
-2. Copy `pico_spi_bridge.py` to the device as `main.py` (Thonny: File → Save
-   as → `main.py`, or `mpremote cp pico_spi_bridge.py :main.py`).
+2. Copy `fpga/pico/pico_spi_bridge.py` to the device as `main.py` (Thonny:
+   File → Save as → `main.py`; or from the repository root run
+   `mpremote cp fpga/pico/pico_spi_bridge.py :main.py`).
 3. The Pico prints `PICO_SPI_BRIDGE v1` on boot.
 
 Framing (handled for you by `host_spi.py`):
 
 ```
 PC -> Pico : AA  cmd  d0 d1 d2 d3        one 5-byte host-SPI frame
-Pico -> PC : 55  d0 d1 d2 d3             MISO bytes 1..4
+Pico -> PC : 55  d0 d1 d2 d3             MISO bytes 1..4 (4 data bytes)
 ```
+
+The response is 5 bytes (`55` + the four data bytes); the MISO byte sampled
+during the command byte is discarded by the Pico firmware.
 
 SCLK is 1 MHz: the chip resynchronises SCLK with three flops at 50 MHz, so
 the practical ceiling is ~6 MHz. CS is driven as a GPIO, low for one frame,
@@ -65,9 +69,14 @@ convention to the board clock (`bp_fpga = round(bp_60 * clk_hz / 60e6)`), so
 
 ## First light
 
-1. Program the FPGA with `fpga/build/z7010_selftest.bit` first — LED1 blinks
-   at 1 Hz and LED2 is steady if the design's own self-test passed.
-2. Then program `fpga/build/z7010_header.bit` (the 24-pin build) and use the
+1. Assemble the programs first (or run a verification script once):
+   `python3 tools/asm.py programs/uart_tx.asm -o build/uart_tx` so
+   `build/uart_tx.bin` / `.cfg.json` exist under `~/asic/protoemu/build/`.
+2. Program the FPGA with `fpga/build/z7010_selftest.bit` first — LED1 blinks
+   at 1 Hz and LED2 is steady if the bitstream's own self-test passed (this
+   committed bitstream was built from the earlier 2-engine flop RTL; see
+   `fpga/README.md`).
+3. Then program `fpga/build/z7010_header.bit` (the 24-pin build) and use the
    Pico: `id`, `load 0 uart_tx`, `start 0`, and watch `uio[3]`.
 
 The self-test path needs no wiring at all, which makes it the right first

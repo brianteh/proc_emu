@@ -1,9 +1,9 @@
 # Tiny Tapeout project information
 project:
-  title:        "Protocol Emulator — 2 microcoded engines + bridge"
+  title:        "Protocol Emulator — 3 microcoded SRAM engines + bridge"
   author:       "brianteh"
   discord:      ""
-  description:  "Two programmable UART/SPI/I2C/USB-style engines with host SPI, FIFOs and a byte bridge; 64-word programs"
+  description:  "Three programmable microcoded engines with 64-word SRAM stores, host SPI and 4x4 byte bridge for UART/SPI/I2C/USB-style protocols"
   language:     "Verilog"
   clock_hz:     60000000
 

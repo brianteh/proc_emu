@@ -10,18 +10,21 @@ This page is the single source of truth for: the current configuration and its
 numbers, which document is current vs. historical vs. proposed, and how to find
 what you need.
 
-## Current state at a glance (2026-12-16)
+## Current state at a glance (signed off 2026-12-17, `sram_g39` / `sram_vD` Metal4)
 
 | Item | Current value | Evidence |
 |---|---|---|
-| Configuration | **Three engines**, each with a 64×32 IHP two-port SRAM program store (`RM_IHPSG13_2P_64x32_c2`), 8-byte engine/host FIFOs, host SPI register bus, 4×4 bridge, edge capture on engine 2's SRAM | `src/config.json`, `src/pe_top.v`, `docs/SRAM_VARIANT.md` |
-| Signed-off harden | **`sram_g38`**, 2026-12-16 — all required signoff checks clear | `docs/SRAM_VARIANT.md`, `docs/DRT_CONVERGENCE.md` §18.27–18.28 |
-| Area (final routed, logic + macros) | **705,284 µm² = 58.38 %** of the 1,208,170 µm² core (547,421 µm² stdcell + 157,863 µm² macros); synthesis-stage estimate before ECO/buffers: 604,531 µm² ≈ 50 % | `runs/sram_g38/final/metrics.json` (WSL working copy) |
-| Timing (60 MHz, `sram_g38`) | Setup WNS **+2.7034 ns** slow (typ +6.6164, fast +8.9377); hold WNS **+0.0378 ns** fast (typ +0.1248, slow +0.1592); 0 setup/hold/slew/cap violations | same |
-| Physical signoff | TritonRoute DRC 0; KLayout DRC 0; KLayout XOR 0; Netgen LVS clear; antenna 0 nets / 0 pins | same |
-| RTL verification | Engine cocotb **44/44** on Icarus and Verilator; chip-top cocotb **49/49** on both; rustdv UVM-analog testbench **4/4 components / 85 transactions**; Marlin stress **5/5 tests (4,932 cases)**; SymbiYosys **4/4**; mutation **26/26**; Verilator lint gate passes | `verif/README.md`, `docs/VERIFICATION.md` |
-| USB low-speed | Single-line packet reflex implemented/tested; real D+/D− pair mode is **proposed only** | `docs/USB_LS_PAIR_MODE.md` |
-| Latest build | Current tree as of 2026-12-16/17; `info.yaml` and `docs/info.md` describe the 3-engine SRAM build | `info.yaml`, `docs/info.md` |
+| Configuration | **Three engines**, each with a 64×32 IHP two-port SRAM program store (`RM_IHPSG13_2P_64x32_c2`), 8-byte engine/host FIFOs, host SPI register bus, 4×4 bridge, edge capture on engine 2's SRAM; top-right macro e2 floorplan; **Metal4 top routing layer** | `src/config.json`, `src/pe_top.v`, `docs/SRAM_VARIANT.md` |
+| Signed-off harden | **`sram_g39` / run `sram_vD`**, 2026-12-17 — all required signoff checks clear, official Tiny Tapeout precheck passing, no TopMetal1 layers | `docs/G39_HARDEN_SIGNOFF.md`, `docs/SRAM_VARIANT.md`, `docs/DRT_CONVERGENCE.md` |
+| Area (final routed, logic + macros) | **713,144 µm² = 59.02 %** of the 1,208,170 µm² core (555,281 µm² stdcell + 157,863 µm² macros); synthesis estimate 490,279 µm² | `runs/sram_vD/final/metrics.json` (WSL working copy) |
+| Timing (60 MHz, `sram_g39` / `sram_vD`) | Setup WNS **+3.6863 ns** slow (typ +7.2474, fast +9.2197); hold WNS **+0.0803 ns** fast (typ +0.1676, slow +0.3213); 0 setup/hold/slew/cap violations | `docs/G39_HARDEN_SIGNOFF.md`, `runs/sram_vD/final/metrics.json` |
+| Physical signoff | TritonRoute DRC 0; KLayout DRC 0; KLayout XOR 0; Netgen LVS clear; antenna 0 nets / 0 pins; 0 forbidden TopMetal1 layers | `docs/G39_HARDEN_SIGNOFF.md` |
+| Gate-level verification | Zero-delay functional GLS **58/58 PASS** on final netlist | `docs/GLS_G39.md` |
+| RTL verification | Engine cocotb **47/47** on Icarus and Verilator; chip-top cocotb **58/58** on both; rustdv UVM-analog testbench **4/4 components / 85 transactions**; Marlin stress **7/7 tests (4,932 randomized cases + 19 sticky checks + 2 smoke)**; SymbiYosys **4/4**; mutation **35/35 across 7 scripts**; Verilator lint gate passes; testbench qualification audit + selftests pass; host capture inference selftest + 5 real-capture inference tests | `verif/README.md`, `docs/VERIFICATION.md`, `docs/TESTBENCH_QUALIFICATION.md`, `docs/PROTOCOL_INFERENCE.md` |
+| Host protocol inference | Host-side `tools/capture_infer.py`: infers UART/SPI/line-code parameters from edge-capture dumps, validates by re-encoding, emits ISA hints + VCD; sigrok UART/SPI and Linecraft USB-NRZI cross-checks pass | `docs/PROTOCOL_INFERENCE.md`, `tools/capture_infer.py` |
+| USB low-speed | Single-line packet reflex + **D+/D− pair mode implemented/tested** (`CODEC_CFG[14]`, `usb_tx_pair.asm`, engine + top tests); hardened in `sram_g39` (`sram_vD`) | `docs/USB_LS_PAIR_MODE.md`, `docs/G39_HARDEN_SIGNOFF.md` |
+| Host interface | Sticky overflow/error flags host-visible (`0x05`/`0x0B`/`0x0C`/`0x0E`), `0x02` clears without emptying FIFOs; `FIFO_DEPTH`/`HOST_DEPTH` parameters (default 8); hardened in `sram_g39` (`sram_vD`) | `docs/HOST_INTERFACE.md`, `docs/FLOW_CONTROL_STAGES.md` |
+| Latest build | Current tree as of 2026-12-17; `info.yaml` and `docs/info.md` describe the final hardened 3-engine SRAM build (`sram_g39` / `sram_vD`, Metal4) | `info.yaml`, `docs/info.md`, `docs/G39_HARDEN_SIGNOFF.md` |
 
 ## Which configuration are you reading about?
 
@@ -31,21 +34,27 @@ single biggest source of confusion for a new reader.
 
 | Configuration | Engines | Program store | Area | Timing | Where it is described |
 |---|---|---|---|---|---|
-| **Current signed-off build (`sram_g38`, 2026-12-16)** | 3 | 64×32 **SRAM** macros (`RM_IHPSG13_2P_64x32_c2`) | **705,284 µm² = 58.38 %** (final routed logic + macro; synthesis estimate 604,531 µm² ≈ 50 %) | Setup WNS +2.7034 ns slow; hold WNS +0.0378 ns fast; 0 violations | `docs/SRAM_VARIANT.md`, `docs/DRT_CONVERGENCE.md` §18.27–18.28, `README.md`, `docs/info.md` |
+| **Current signed-off build (`sram_g39` / `sram_vD` Metal4, 2026-12-17)** | 3 | 64×32 **SRAM** macros (`RM_IHPSG13_2P_64x32_c2`) | **713,144 µm² = 59.02 %** (final routed logic + macro; synthesis estimate 490,279 µm²) | Setup WNS +3.6863 ns slow (+7.2474 typ, +9.2197 fast); hold WNS +0.0803 ns fast (+0.1676 typ, +0.3213 slow); 0 violations; GLS 58/58; TT precheck PASS | `docs/G39_HARDEN_SIGNOFF.md`, `docs/GLS_G39.md`, `docs/SRAM_VARIANT.md`, `README.md`, `docs/info.md` |
+| `sram_vC` (TopMetal1, 2026-12-17) | 3 | 64×32 SRAM macros | 712,130 µm² = 58.94 % | Setup WNS +5.1474 ns slow; hold +0.0370 ns fast | superseded: TopMetal1 rejected by TT precheck; `docs/GLS_VC.md`, `docs/STA_VC.md`, `docs/SDF_VC.md` |
+| **Previous signed-off build (`sram_g38`, 2026-12-16)** | 3 | 64×32 **SRAM** macros | 705,284 µm² = 58.38 % | Setup WNS +2.7034 ns slow; hold WNS +0.0378 ns fast; 0 violations; GLS 49/49 | `docs/GLS_G38.md`, `docs/SDF_G38.md`, `docs/SRAM_VARIANT.md`, `docs/DRT_CONVERGENCE.md` §18.27–18.28 |
 | **Earlier Week-4 record** (`wokwi`, 2026-12-12) | 2 | 64×32 **flops** | 712,741 µm² = 58.99 % | Setup WNS +1.2463 ns; hold WNS +0.0494 ns | `docs/W4_PROGRESS.md`, `docs/W4_MILESTONES.md`, `docs/LIMITATIONS.md` |
 | Intermediate SRAM runs (`sram_g8`…`g37`) | 3 | SRAM | varying; did not close | incomplete | `docs/DRT_CONVERGENCE.md` (dated log) |
 | 4 engines, SRAM (study, not built) | 4 | SRAM | ~750–800 kµm² (estimate, 62–66 %) | not built | `docs/SRAM_VARIANT.md` §"Could a fourth engine fit?" |
 
 So: `LIMITATIONS.md` and `W4_*.md` describe the **two-engine flop** record
-("no third engine", "store is flops"), while `src/` and `sram_g38` are the
-**three-engine SRAM** configuration. Both are true of their own configuration.
+("no third engine", "store is flops"), while `src/` and `sram_g39` (`sram_vD`,
+Metal4) are the current **three-engine SRAM** configuration; `sram_vC` and
+`sram_g38` are previous signed-off records. Each is true of its own
+configuration.
 When you quote a result, say which one.
 
 Test-suite totals also move (`25/25`, `15/15`, `17/17` in dated records) — the
-suites grew between records. The current counts (engine **44/44**, chip-top
-**49/49** on both Icarus and Verilator, rustdv UVM-analog **4/4 components /
-85 scoreboarded transactions**, Marlin stress **5/5 tests / 4,932 cases**,
-SymbiYosys **4/4**, mutation **26/26**) are printed by the commands in
+suites grew between records. The current counts (engine **47/47**, chip-top
+**58/58** on both Icarus and Verilator, rustdv UVM-analog **4/4 components /
+85 scoreboarded transactions**, Marlin stress **7/7 tests / 4,932 cases + 19
+sticky checks**, SymbiYosys **4/4**, mutation **35/35 across 7 scripts**,
+testbench audit `TESTBENCH_AUDIT_PASS` + `TESTBENCH_AUDIT_SELFTEST_OK`) are
+printed by the commands in
 `verif/README.md` and are the authoritative current figures; numbers inside
 week records and dated audits are snapshots of their own configurations.
 
@@ -113,7 +122,8 @@ superseded planning.
 | `DATA_PATH.md` | current | End-to-end byte movement with cycle counts and RTL line references |
 | `HOST_INTERFACE.md` | current | The SPI slave, 7-bit register map, what it can load/configure and what it cannot touch |
 | `CPU_PORT.md` | current | A byte path on engine pins (`cpu_port.asm`), ~4× the host register bus |
-| `EDGE_CAPTURE.md` | implemented | Edge capture in engine 2's 64×32 SRAM: ring format, host control/readout, tests, formal invariants; kept design history |
+| `EDGE_CAPTURE.md` | implemented | Edge capture in engine 2's 64×32 SRAM: buffer format, host control/readout, tests, formal invariants; kept design history |
+| `PROTOCOL_INFERENCE.md` | current method + evidence | Host-side protocol inference from edge-capture dumps: implemented `tools/capture_infer.py`, UART/SPI/line-code inference + re-encode validation, ISA mapping, external-tool feasibility (sigrok, Linecraft, protopath, URH) and 2026-12-17 results |
 | `SRAM_VARIANT.md` | current | Current 3-engine SRAM configuration, synthesis/final area, final `sram_g38` signoff, floorplan/routing lessons, fourth-engine estimate |
 | `SRAM_PLACEMENT_TIPS.md` | current | Implementation notes for the 3-macro floorplan and PDN in this design |
 | `FLOW_CONTROL_STAGES.md` | current analysis | Options for rate mismatch, with costs; the 16-byte route budget and loss conditions; Stage 3/engine 2 implemented status |
@@ -131,9 +141,19 @@ superseded planning.
 | `SETUP_WINDOWS.md` | current | Windows 10/11 with no Linux/macOS machine: WSL 2, OSS CAD Suite, Docker Desktop/podman, Windows-side decoding, host traps |
 | `SETUP_LINUX.md` | current | Native Linux: packages per distro, the one clone path, simulators, container runtime, sigrok/GTKWave, distro traps |
 | `VERIFICATION.md` | current | Verification architecture: cycle-exact co-sim, wire peers, chip-top bridge/mode/rate suites, rustdv UVM-analog testbench, SymbiYosys formal proofs, GL/SDF, outside decoders, mutants, and what none of it proves |
+| `GLS_G38.md` | record | Zero-delay functional gate-level simulation of the signed-off `sram_g38` netlist: 49/49 tests, netlist hash, log/XML provenance |
+| `G39_HARDEN_SIGNOFF.md` | record (2026-12-17, final `sram_g39` / `sram_vD` Metal4) | Full g39 Metal4 hardening/signoff record: floorplan/config, GRT/DRT/antenna repair, resume flow, final setup/hold/slew/cap, DRC/XOR/LVS, artifact hashes, precheck |
+| `GLS_G39.md` | record (2026-12-17, `sram_g39` / `sram_vD`) | Zero-delay functional GLS of final `sram_g39` Metal4 netlist: 58/58 PASS, netlist hash `feac9718…`, log/XML evidence |
+| `GLS_VC.md` | historical record (`sram_vC`, TopMetal1) | Zero-delay functional GLS of superseded TopMetal1 `sram_vC` run: 58/58 tests PASS, netlist hash `5356e2dc…` |
+| `STA_VC.md` | historical record (`sram_vC`, TopMetal1) | Standalone routed-SPEF OpenSTA on superseded `sram_vC`: setup WNS +5.147/+8.092/+9.838 ns, hold +0.172/+0.100/+0.037 ns |
+| `SDF_G38.md` | current report | Post-layout SDF for `sram_g38`: OSS CVC full-SDF smoke PASS at slow/typ/fast (local CVC-compatible PDK models; SRAM macro paths/checks and `dfrbpq_1` recovery/removal unannotated; reset-window timing warnings slow/typ), Icarus full-SDF annotation stall and reduced cell-delay smoke PASS, scope/limits/reproduce commands |
+| `SDF_VC.md` | historical record (`sram_vC`, TopMetal1) | CVC full-SDF smoke for superseded `sram_vC`: slow/typ/fast PASS with documented annotation gaps and limits |
+| `GPU_G39_EXPERIMENT.md` | record (2026-12-17) | GPU DREAMPlace detailed-placement trial: legal/GRT-clean local improvement on F1 placement (HPWL −3.66 %, wirelength −2.50 %, demand −2.72 %); not adopted in final sram_g39 netlist; full GPU metrics and decision |
+| `TESTBENCH_QUALIFICATION.md` | current method + audit | Formal way to trust the testbenches themselves: static audit + manifest + negative controls, baseline validation, mutation qualification (35 mutants / 7 scripts), shell-runner false-positive controls (0 shell testcases under `verif/`), independent oracles, formal invariants, GL scope binding; fixes and results from the 2026-12-17 audit |
 | `MANUAL_TESTING.md` | current | Step-by-step runs, expected outputs, GTKWave layouts, per-signal checks |
 | `VIEWING_LAYOUT.md` | current guide (dated examples) | OpenROAD web viewer, headless screenshots, what layout artefacts exist when; examples captured from `sram_g8` |
 | `EXTERNAL_CROSSCHECK.md` | current | Breaking the self-consistency circle: sigrok on existing dumps, third-party cocotb VIP, real hardware; three clock domains |
+| `DRC_FORMULA_SHEET.md` | current reference | Distilled PnR/signoff formulas and triage rules from `sram_g12`…`sram_g38` (floorplan, GRT, DRT, antenna, hold/slew/cap, LVS, KLayout, GL rules); measured numbers are calibration points |
 
 ### Dated records (chronological, historical — kept intentionally)
 
@@ -160,12 +180,12 @@ dated, the current figures are in `verif/README.md`, `README.md` and
 | `DRT_CONVERGENCE.md` | record (chronological log) | Detailed-routing convergence history `sram_g8`→`sram_g38`; **final results in §18.27–18.28** |
 | `IHP_SRAM_INTEGRATION.md` | record (analysis) | Geometry analysis of the IHP SRAM macro and the floorplan guidance that led to the 2 + 1 layout |
 
-### Proposals (not implemented)
+### Proposals and design records (status per row)
 
 | Document | Status | Contents |
 |---|---|---|
 | `ARCHITECTURE_PROPOSAL.md` | draft (superseded) | The original v0 proposal and fixed-function UART smoke design; kept for history |
-| `USB_LS_PAIR_MODE.md` | proposed | Next RTL increment: drive a real USB low-speed D+/D− pair (J/K/SE0) |
+| `USB_LS_PAIR_MODE.md` | **implemented 2026-12-17** (post-`sram_g38` RTL) | USB low-speed D+/D− pair mode: `CODEC_CFG[14]`, pair complement, `usb_tx_pair.asm`, engine/top tests |
 | `SHARED_STORE_PROPOSAL.md` | proposed (not adopted) | Structural alternative of one shared program memory for three engines; not implemented, current `sram_g38` works with three macros |
 
 ### Verification and tool READMEs (outside `docs/`)
@@ -198,8 +218,9 @@ dated, the current figures are in `verif/README.md`, `README.md` and
 | How do I install the toolchain / why won't a suite run? | `SETUP.md`, then `SETUP_WINDOWS.md` or `SETUP_LINUX.md` |
 | How do I run all verification in one command? | `verif/README.md`, `tools/verify/run_all.sh` |
 | What does a test prove, and how do I add one? | `VERIFICATION.md` §10–12 |
-| How do I know a test is not vacuous? | `VERIFICATION.md` §9 (mutants and refusals) |
-| Why does USB stop at one line? | `USB_LS_PAIR_MODE.md`; `EXTERNAL_CROSSCHECK.md` Tier 1 (sigrok / USB signalling) |
+| How do I know a test is not vacuous / trust the testbenches? | `TESTBENCH_QUALIFICATION.md`; `VERIFICATION.md` §9 (mutants and refusals); `tools/verify/verify_testbenches.py` |
+| Can the chip infer an unknown protocol from edge capture? | Host-side yes: `PROTOCOL_INFERENCE.md`, `EDGE_CAPTURE.md` §6; on-chip no (capture records, host infers) |
+| Does USB drive a real D+/D− pair? | `USB_LS_PAIR_MODE.md` (implemented 2026-12-17); `EXTERNAL_CROSSCHECK.md` Tier 1 (sigrok / USB signalling) |
 | Where is the test for X? | `MANUAL_TESTING.md` and the `Makefile` in `verif/engine/`, `verif/top/` |
 | How do I look at a layout? | `VIEWING_LAYOUT.md` |
 
@@ -243,16 +264,17 @@ Rules the documents follow, and you should too:
 src/            RTL: pe_engine (core), pe_top (chip top), pe_sram_64x32,
                 pe_sync, spi_slave, project.v (TT wrapper), config.json (flow),
                 post_synth_eco.py, synthesize_opts.py, tcl repair/PDN options
-programs/       microcode: UART, I2C, SPI modes 0..3 master/slave, USB-LS reflex,
-                CPU port, made-up protocols (40 .asm files; largest cpu_port 54 words)
+programs/       microcode: UART, I2C, SPI modes 0..3 master/slave, USB-LS reflex
+                + D+/D- pair + Manchester pair, CPU port, made-up protocols
+                (42 .asm files; largest cpu_port 54 words)
 verif/engine/   one engine + synchroniser, co-sim against tools/golden.py
-verif/top/      whole chip: host SPI, register file, 3 engines, bridge, capture
+verif/top/      whole chip: host SPI, register file, 3 engines, bridge, capture, capture inference
 verif/rustdv_tb/  rustdv 0.3.0 UVM-analog testbench (Icarus VPI: components, scoreboard, coverage)
-verif/marlin_stress/ Marlin 0.21.1 direct-Verilator stress layer (5 tests, 4,932 cases)
+verif/marlin_stress/ Marlin 0.21.1 direct-Verilator stress layer (7 tests, 4,932 cases + 19 sticky checks)
 verif/formal/   SymbiYosys harnesses/proofs (capture, FIFO, config/CRC, bridge)
 verif/README.md map of verification layers, suites, commands and counts
 test/           pointer README only (stale template smoke bench removed)
-tools/          asm.py, golden.py, sysgen.py (core toolbench)
+tools/          asm.py, golden.py, sysgen.py, capture_infer.py (core toolbench + host protocol inference)
 tools/verify/   canonical runners: run_all.sh, run_lint.sh, run_cocotb.sh,
                 run_rustdv.sh, run_marlin_stress.sh, run_formal.sh, run_mutants.sh
 tools/README.md map of tools and legacy entry points

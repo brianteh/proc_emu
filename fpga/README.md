@@ -1,5 +1,17 @@
 # FPGA bench — MicroPhase Z7-Lite (XC7Z010-1CLG400C)
 
+> **Status:** bench port / dated measurements. The committed bitstreams and
+> fit numbers in `fpga/build/` (2026-12-13) were generated from the **earlier
+> 2-engine flop RTL** (Week-4 record, two 64×32 distributed-RAM stores), before
+> the current three-engine SRAM configuration (`sram_g38`, 2026-12-16) landed.
+> They prove the host SPI, register file, clock/reset and self-test path on
+> that bitstream; they are **not** a signoff or timing claim for the current
+> `sram_g38` netlist. A rebuild against the current RTL must define
+> `PE_SRAM_BEHAV` for the behavioural two-port store (see the note in
+> `fpga/build.tcl`; re-run Vivado to refresh the numbers). ASIC signoff
+> evidence is in `docs/SRAM_VARIANT.md` /
+> `docs/DRT_CONVERGENCE.md` §18.28.
+
 The ASIC entry is unchanged; this directory is a **bench vehicle**. Two builds:
 
 | Build | Pins | What it proves |
@@ -26,8 +38,9 @@ fpga/
 **Reference:** [Z7-Lite Reference Manual](https://fpga-docs.microphase.cn/projects/documentation-of-microphase-fpga-board/en/latest/DEV_BOARD/Z7-LITE/Z7-Lite_Reference_Manual.html)
 — the authority for every pin below. Schematic:
 [Z7-Lite R11 PDF](https://github.com/MicroPhase/fpga-docs/blob/master/schematic/Z7-LITE_R11.pdf).
-The `fpga_board/7010/` folder in this repository is **A7-Lite** material and
-does not describe this board (see the correction below).
+The earlier **A7-Lite/7020** pin material (`A7_lite.xdc`,
+`A7_LITE_GPIO.xlsx`) is **not part of this repository** and does not describe
+this board (see the correction below).
 
 | Item | Value |
 |---|---|
@@ -40,8 +53,9 @@ does not describe this board (see the correction below).
 
 ### Correction to the earlier attempt
 
-`fpga_board/7010/` contains **A7-Lite** material (`A7_lite.xdc`,
-`A7_LITE_GPIO.xlsx`), whose GPIO1 sits on banks 15/16 and uses `AA1`/`W21`.
+The earlier attempt used **A7-Lite** material (`A7_lite.xdc`,
+`A7_LITE_GPIO.xlsx`; not present in this tree), whose GPIO1 sits on banks
+15/16 and uses `AA1`/`W21`.
 A 7010-CLG400 has only banks 34/35, so Vivado rejected that map and placement
 failed (`'AA1' is not a valid site or package pin name`, `Place 30-574`).
 Every pin below was checked with `get_package_pins` on `xc7z010clg400-1`
@@ -99,14 +113,15 @@ Reports and the bitstream land in `fpga/build/`.
 Reproduce without hardware:
 
 ```bash
-iverilog -g2012 -o /tmp/st.vvp src/project.v src/pe_top.v src/pe_engine.v \
-    src/pe_sync.v src/spi_slave.v fpga/selftest_spi.v \
-    fpga/z7010_selftest_top.v fpga/z7010_tb_selftest.v
+iverilog -g2012 -DPE_SRAM_BEHAV -o /tmp/st.vvp src/project.v src/pe_top.v \
+    src/pe_engine.v src/pe_sram_64x32.v src/pe_sync.v src/spi_slave.v \
+    fpga/selftest_spi.v fpga/z7010_selftest_top.v fpga/z7010_tb_selftest.v
 vvp /tmp/st.vvp          # SELFTEST PASS
 ```
 
 This is a real design check: the host SPI, register file, engine write/read
-path, clock and reset all have to work.
+path, clock and reset all have to work (the three SRAM macros are elaborated
+behaviourally with `PE_SRAM_BEHAV`).
 
 ## Host SPI over the header
 
@@ -138,7 +153,11 @@ supported, and `--transport dry` prints the transactions without hardware.
 the board clock: `bp_fpga = round(bp_60 * clk_hz / 60e6)`, so 521 → 434 at
 50 MHz. Keep host SCLK ≤ ~6 MHz (three-flop SCLK synchroniser inside).
 
-## Fit (measured on xc7z010clg400-1)
+## Fit (2-engine flop bitstream, 2026-12-13; measured on xc7z010clg400-1)
+
+These numbers are from the committed bitstreams, built from the **earlier
+2-engine flop RTL** (not the current three-engine SRAM tree); re-run Vivado
+after defining `PE_SRAM_BEHAV` to refresh them.
 
 | Resource | Self-test build | Header build | Available |
 |---|---|---|---|
@@ -152,10 +171,12 @@ the board clock: `bp_fpga = round(bp_60 * clk_hz / 60e6)`, so 521 → 434 at
 
 Bitstreams: `fpga/build/z7010_selftest.bit`, `fpga/build/z7010_header.bit`.
 
-The register count confirms the important inference: the two 64×32 program
-stores became distributed RAM, so the 5,931 ASIC flops collapse to ~1.6 k on
-the FPGA. The 7010 is not tight at all — the earlier 11–15 k LUT estimate was
-far too pessimistic about LUT6 packing.
+The register count confirms the important inference for that **2-engine flop
+bitstream**: the two 64×32 program stores became distributed RAM, so the
+5,931 ASIC flops of the Week-4 flop build collapse to ~1.6 k on the FPGA. The
+7010 is not tight at all — the earlier 11–15 k LUT estimate was far too
+pessimistic about LUT6 packing. (The current three-engine SRAM build uses
+behavioural SRAM for FPGA elaboration; its fit has not been re-measured here.)
 
 ### Why the header build finishes at +1.276 ns and not +9
 
@@ -176,11 +197,36 @@ numbers are: **inputs false-pathed** (they are resynchronised by 3-flop /
 2-flop synchronisers inside), **outputs 2 ns** (trace + far-end setup). That
 gives +1.276 ns and leaves the internal logic its full 20 ns period.
 
-Bitstream: `fpga/build/z7010_selftest.bit`.
+Bitstream: `fpga/build/z7010_header.bit`.
 
 ## What this is not
 
-Not extra sign-off. The ASIC evidence chain remains RTL 5/5 on Icarus and
-Verilator, the harden with routing and three-corner STA clean, LVS, gate-level
-sim 5/5 and precheck 10/10. This board supplies the bench witnesses that were
-deferred while no hardware existed.
+Not extra sign-off. The ASIC evidence chain for the current three-engine SRAM
+configuration is the signed-off `sram_g38` build: RTL verification (engine
+44/44, top 49/49 on Icarus and Verilator, rustdv 4/4 components, Marlin 5/5
+tests, formal 4/4), routing /
+DRC / XOR / LVS / antenna clear, setup and hold clean in all corners, and
+precheck clean (`docs/SRAM_VARIANT.md`). This board supplies the bench
+witnesses for the earlier 2-engine flop bitstream that were deferred while no
+hardware existed. Rebuilding the bench bitstream from the current RTL with
+`fpga/build.tcl` is the next step for SRAM-variant bench evidence.
+
+## Tiny Tapeout ICE40UP5K breakout fit
+
+The official Tiny Tapeout FPGA workflow (`tt_fpga.py harden`) is **not usable
+for the current three-engine SRAM design** as-is:
+
+- `tt_fpga.py harden` runs `synth_ice40` without `-DPE_SRAM_BEHAV`, so
+  `pe_sram_64x32` instantiates the missing ASIC macro
+  `RM_IHPSG13_2P_64x32_c2` and Yosys fails during hierarchy.
+- With `-DPE_SRAM_BEHAV` added, Yosys maps the design to **15,069
+  ICESTORM_LC** (5,280 available on iCE40UP5K = **285 %**), **12/30**
+  ICESTORM_RAM blocks (40 %) and **26/39** SB_IOs (66 %). nextpnr-ice40 fails
+  with `no BELs remaining to implement cell type 'ICESTORM_LC'`.
+
+`.github/workflows/fpga.yaml` therefore runs the hardware-free Icarus
+simulations of the FPGA bench cores (self-test and JTAG/AXI bench core)
+instead. The Z7-Lite Vivado bitstreams, Pico host bridge and sigrok capture
+scripts remain local hardware tests; they are not run on GitHub-hosted
+runners.
+

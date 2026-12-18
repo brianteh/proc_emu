@@ -1,10 +1,14 @@
 # SRAM three-engine configuration — current build and signoff
 
 > **Status:** current configuration (implemented in `src/config.json`).
-> **Signed off:** `sram_g38`, 2026-12-16 — all required signoff checks clear.
-> **Earlier record:** the Week-4 two-engine flop harden
-> (`docs/W4_PROGRESS.md`, 712,741 µm² = 58.99 %, WNS +1.2463 ns) describes a
-> different configuration and is kept as history. Documentation map and
+> **Signed off:** `sram_g39` / run `sram_vD` (Metal4), 2026-12-17 — all required
+> signoff checks clear and official Tiny Tapeout precheck passing (see
+> `docs/G39_HARDEN_SIGNOFF.md`, `docs/GLS_G39.md`).
+> **Earlier records:** `sram_vC` (TopMetal1, superseded because TT precheck
+> rejects TopMetal1; `docs/GLS_VC.md`, `docs/STA_VC.md`, `docs/SDF_VC.md`),
+> `sram_g38` (2026-12-16, three-engine SRAM, GLS 49/49),
+> and the Week-4 two-engine flop harden (`docs/W4_PROGRESS.md`, 712,741 µm² =
+> 58.99 %, WNS +1.2463 ns), kept as history. Documentation map and
 > configuration table: `docs/INDEX.md`.
 
 ## What the configuration is
@@ -23,7 +27,7 @@
 - **Bridge:** 4 sources (3 engine RX FIFOs + host TX) × 4 destinations
   (3 engine TX FIFOs + host RX); one route per source, one destination per
   route (`ROUTE0..3`, `BRIDGE_EN`).
-- **Edge capture:** engine 2's SRAM is reused as the 64-entry capture ring
+- **Edge capture:** engine 2's SRAM is reused as the 64-record stop-on-full capture buffer
   while that engine is halted (`docs/EDGE_CAPTURE.md`).
 - **USB packet chaining:** `prog[pc+1]` is read in `S_FETCH2` and
   `prog[pc+2]` is prefetched into `pf_next`, so the chained bit grid does not
@@ -35,15 +39,16 @@
 |---|---|---|---|---|---|
 | 3 engines, flop store (measured earlier) | 3 | 1,226,966 µm² | — | 1,226,966 µm² | 101.56 % (does not fit) |
 | 3 engines, SRAM — Yosys synthesis estimate (2026-12-13) | 3 | 446,668 µm² | 157,863 µm² (3 × 52,621) | **604,531 µm²** | ≈50.0 % |
-| **3 engines, SRAM — final routed placement (`sram_g38`)** | 3 | **547,421 µm²** stdcell | **157,863 µm²** (3 macros) | **705,284 µm²** | **58.38 %** |
+| 3 engines, SRAM — Yosys synthesis estimate (`sram_g39`, 2026-12-17) | 3 | 490,279 µm² | 157,863 µm² (3 × 52,621) | **490,279 µm²** | ≈40.6 % |
+| **3 engines, SRAM — final routed placement (`sram_g39` / `sram_vD`, Metal4)** | 3 | **555,281 µm²** stdcell | **157,863 µm²** (3 macros) | **713,144 µm²** | **59.02 %** |
+| 3 engines, SRAM — previous final routed placement (`sram_g38`) | 3 | 547,421 µm² stdcell | 157,863 µm² (3 macros) | 705,284 µm² | 58.38 % |
 
-The 604,531 µm² figure is the synthesis-stage estimate before the post-synthesis
-ECO, hold-delay cells, buffers and antenna cells. The placed area reported by
-the signoff run (`runs/sram_g38/final/metrics.json`) is **705,284 µm² =
-58.376 %** (`design__instance__utilization = 0.58376`). With 343,573 µm² of
-fill cells and 48,704 fill instances included, total instance area is
-1,048,860 µm² and total instance count is 94,288 (45,581 standard cells,
-3 macros, 48,704 fill cells).
+The `sram_g39`/`sram_vD` placed area reported by the signoff run
+(`runs/sram_vD/final/metrics.json`) is **713,144 µm² = 59.02 %** of the
+1,208,170 µm² core (555,281 µm² stdcell + 157,863 µm² macros; 46,358 stdcell
+instances including 326 antenna cells, 3 macros; 48,823 fill cells). The earlier `sram_g38` synthesis estimate was
+604,531 µm² before its post-synthesis ECO, hold-delay cells, buffers and
+antenna cells; its placed area was 705,284 µm² = 58.38 %.
 
 Each 64-word store is 2,048 flops replaced by one macro; the SRAM variant fits
 where the three-engine flop variant did not.
@@ -54,12 +59,12 @@ Current counts (re-run from the verified tree; commands in `verif/README.md`):
 
 | Suite | Result |
 |---|---|
-| `verif/engine` (cocotb, cycle-exact vs `tools/golden.py`) | **44/44** on Icarus, **44/44** on Verilator |
-| `verif/top` (chip top, bridge matrix, capture, rate tests) | **49/49** on Icarus, **49/49** on Verilator |
+| `verif/engine` (cocotb, cycle-exact vs `tools/golden.py`) | **47/47** on Icarus, **47/47** on Verilator |
+| `verif/top` (chip top, bridge matrix, capture, inference, rate/pair/sticky tests) | **58/58** on Icarus, **58/58** on Verilator |
 | `verif/rustdv_tb` (rustdv 0.3 UVM-analog testbench, Icarus VPI) | **4/4** test components, **85 scoreboarded transactions** |
-| `verif/marlin_stress` (Marlin 0.21.1 direct-Verilator stress) | **5/5** tests, **4,932** randomized cases |
+| `verif/marlin_stress` (Marlin 0.21.1 direct-Verilator stress) | **7/7** tests, **4,932** randomized cases + 19 sticky checks + 2 smoke |
 | `verif/formal` (SymbiYosys k-induction) | **4/4** (`capture`, `fifo`, `config_crc`, `bridge`) |
-| Verilator lint + mutation | lint gate passes; **26/26** mutants killed across 6 suites |
+| Verilator lint + mutation | lint gate passes; **35/35** mutants killed across 7 scripts |
 
 The extra fetch cycle is absolute, so the bit-banged receivers tuned at a
 heavily scaled `BP = 16` in early tests now run at `BP = 64`; the real bit
@@ -67,45 +72,65 @@ period is 521, where 4 cycles is <1 %. Snapshot counts in dated week records
 and earlier sections of `docs/DRT_CONVERGENCE.md` (e.g. 25/25, 15/15) are
 historical.
 
-## Final harden — `sram_g38` (2026-12-16)
+## Final harden — `sram_g39` / `sram_vD` Metal4 (2026-12-17)
 
 Flow: LibreLane `3.1.0.dev8`, Tiny Tapeout IHP CMOS5L, 8×4 tiles, target
-60 MHz (`CLOCK_PERIOD 16.667`). Final artifacts:
-`~/asic/protoemu/runs/sram_g38/final/{gds,lef,def,odb,metrics.json}` (WSL
-working copy).
+60 MHz (`CLOCK_PERIOD 16.667`), `RT_MAX_LAYER = "Metal4"`. Final artifacts:
+`~/asic/protoemu_g39/runs/sram_vD/final/{gds,lef,def,odb,metrics.json}` (WSL
+working copy). Full evidence is in `docs/G39_HARDEN_SIGNOFF.md`.
 
 | Check | Result |
 |---|---|
 | Die / core | 1,724.16 × 710.64 µm (1,225,260 µm²) / 1,208,170 µm² |
-| TritonRoute DRC (`route__drc_errors`) | **0** (main DRT reached 0 at pass 16) |
+| Top routing layer | **Metal4 only** — no TopMetal1 `(125,0)`/`(126,0)` layers in final GDS |
+| TritonRoute DRC (`route__drc_errors`) | **0** |
 | KLayout XOR (`design__xor_difference__count`) | **0** |
 | KLayout DRC (`klayout__drc_error__count`, full IHP-SG13CMOS5L runset) | **0** |
 | Netgen LVS (`Checker.LVS` / `design__lvs_*`) | **clear**: 0 unmatched devices, nets, pins; 0 errors |
-| Antenna (`CheckAntennas`) | **0 violating nets / 0 violating pins** (156 diodes; 4 repair iterations) |
-| Setup WNS, slow / typ / fast | **+2.7034 / +6.6164 / +8.9377 ns**, 0 violations |
-| Hold WNS, slow / typ / fast | **+0.1592 / +0.1248 / +0.0378 ns**, 0 violations |
+| Antenna (`CheckAntennas`) | **0 violating nets / 0 violating pins** (107/110 → 9 → 2 → 0/0; 128 diodes inserted across repair iterations) |
+| Setup WNS, slow / typ / fast | **+3.6863 / +7.2474 / +9.2197 ns**, 0 violations |
+| Hold WNS, slow / typ / fast | **+0.3213 / +0.1676 / +0.0803 ns**, 0 violations |
 | Max slew / max cap | **0 violations** in all corners |
-| Routed wirelength / vias | 2,511,572 µm / 325,678 vias |
-| Power (metrics) | 20.59 mW total (17.39 mW internal, 3.18 mW switching) |
-| Baseline warnings (non-gating) | 324 Magic illegal overlaps (Magic DRC disabled), 57 max-fanout warnings, 321 non-critical disconnected pins (0 critical), 342 PSM power-grid checks (baseline PSM-0038/0039) |
+| Gate-level verification | Zero-delay GLS **58/58** |
+| Official Tiny Tapeout precheck | **PASS** (all checks; Metal4 GDS, no forbidden layers) |
+| Baseline warnings (non-gating) | 324 Magic illegal overlaps (same baseline; Magic DRC disabled), 60 max-fanout warnings, 257 non-critical disconnected pins (0 critical), 1 input pin without antenna gate info |
 
-All required signoff checks pass. The complete experiment log (g8 through g38)
-is in `docs/DRT_CONVERGENCE.md`; the final run is §18.27–18.28.
+All required signoff checks pass. The `sram_g39` flow log history is in
+`docs/G39_HARDEN_SIGNOFF.md`; the earlier g8–g38 convergence history remains
+in `docs/DRT_CONVERGENCE.md`.  The prior `sram_vC` TopMetal1 run remains as a
+historical record (`docs/GLS_VC.md`, `docs/STA_VC.md`, `docs/SDF_VC.md`) and
+is not the submission artifact.
+
+## Previous harden — `sram_g38` (2026-12-16)
+
+Flow and artifacts: `~/asic/protoemu/runs/sram_g38/final/{gds,lef,def,odb,metrics.json}`.
+Final routed area 705,284 µm² = 58.38 % (547,421 µm² stdcell + 157,863 µm²
+macros); setup WNS **+2.7034 / +6.6164 / +8.9377 ns** slow/typ/fast; hold WNS
+**+0.1592 / +0.1248 / +0.0378 ns**; 0 violations; KLayout DRC/XOR 0; Netgen
+LVS clear; antenna 0/0; zero-delay GLS 49/49 (`docs/GLS_G38.md`); SDF smoke
+`docs/SDF_G38.md`; 324 Magic illegal overlaps, 321 non-critical disconnected
+pins, 342 PSM baseline checks.
 
 ## Floorplan and routing history (summary)
 
-- **Final floorplan (adopted in `sram_g12`, unchanged through `g38`):** macro
-  layout **2 + 1**, all pin faces looking into open cell area, all `FS`:
-  `e0 (20.16, 20.16)`, `e1 (1000.32, 20.16)`, `e2 (20.16, 300.00)` on the
-  0.48 µm grid. `FP_MACRO_VERTICAL_HALO = 43`, `FP_MACRO_HORIZONTAL_HALO = 10`,
-  `ROUTING_OBSTRUCTIONS = null`, `RT_MAX_LAYER = TopMetal1`,
-  `GRT_ADJUSTMENT = 0.0`, `GRT_OVERFLOW_ITERS = 100`,
-  `GRT_LAYER_ADJUSTMENTS = [0, 0.1, 0.1, 0, 0]`, `SYNTH_STRATEGY = "AREA 3"`,
+- **Current floorplan for `sram_g39`/`sram_vD` (Metal4):** e0 `(20.16, 20.16)` `FS`
+  and e1 `(1000.32, 20.16)` `FS` stay at the bottom corners; e2 moved to
+  top-right **`(1000.32, 600.0)` orientation `N`** (pins face down into open
+  rows). `FP_MACRO_VERTICAL_HALO = 43`, `FP_MACRO_HORIZONTAL_HALO = 10`,
+  stock `OpenROAD.GlobalPlacement` with RUDY routability, `GRT_LAYER_ADJUSTMENTS
+  = [0, 0.1, 0.1, 0, 0]`, `GRT_ADJUSTMENT = 0.0`, `GRT_OVERFLOW_ITERS = 100`,
+  `RT_MAX_LAYER = Metal4`, `SYNTH_STRATEGY = "AREA 3"`,
   `CLOCK_UNCERTAINTY_CONSTRAINT = 0.1`, hold margins 0,
-  `DRT_SAVE_DRC_REPORT_ITERS = 1`, `DRT_OPT_ITERS = 64`,
-  `DRT_ANTENNA_REPAIR_ITERS = 10`,
+  `DRT_OPT_ITERS = 64`, `DRT_ANTENNA_REPAIR_ITERS = 10`,
   `DRT_EXTRA_ARGS = "-min_access_points 1 -clean_patches"`.
-  `src/config.json` comments carry the exact rationale for every knob.
+  `src/config.json` comments carry the exact rationale for every knob. The
+  g39 top-right e2 placement removes the mid-left macro split that caused
+  macro-crossing GRT congestion in earlier g39 probes.
+- **Previous `sram_g38` floorplan (adopted in `sram_g12`):** macro layout
+  **2 + 1**, all pin faces looking into open cell area, all `FS`:
+  `e0 (20.16, 20.16)`, `e1 (1000.32, 20.16)`, `e2 (20.16, 300.00)`, with
+  halo 43/10 and the same GRT/DRT settings. Kept as the previous signoff
+  record.
 - **Earlier tight-stack experiments (2026-12-13, superseded):** placing the
   three macros directly adjacent (15.37 µm gaps) had lower pass-0 DRT counts
   only before the larger RTL; after CRC-32, programmable stuff threshold and

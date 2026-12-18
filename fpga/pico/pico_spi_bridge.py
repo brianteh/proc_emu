@@ -84,7 +84,7 @@ def main():
             continue
 
         rx = transfer(bytes(buf[1:6]))
-        out = bytes([START_RSP]) + bytes(rx)
+        out = bytes([START_RSP]) + bytes(rx[1:5])
         sys.stdout.write(out)
         try:
             sys.stdout.flush()

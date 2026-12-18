@@ -1,15 +1,14 @@
 /*
  * selftest_spi.v — on-chip host-SPI master + checker for the FPGA bring-up.
  *
- * The 7010 board's GPIO header map in fpga_board/7010 is the 7020-CLG484
- * table, so the 24 TT pins cannot be constrained yet. This build instead
- * drives the design's host SPI from inside the FPGA: read the ID register,
+ * Drives the design's host SPI from inside the FPGA: read the ID register,
  * write two engine registers and read them back, then raise `pass`
  * (steady LED2) or `fail` (fast blink).
  *
- * It exercises the real design through its real host interface, so a passing
- * LED proves the hardened netlist works in the actual bitstream — which is
- * exactly what the bench witnesses were for.
+ * It exercises the design through its real host interface, so a passing LED
+ * shows the bitstream's host interface and register readback work. The
+ * committed bitstream was built from the Week-4 2-engine flop RTL (see
+ * fpga/README.md).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

@@ -1,17 +1,17 @@
 /*
  * z7010_selftest_top.v — 3-pin FPGA build for the MicroPhase Z7-Lite (7010).
  *
- * Use this while the GPIO header map is unresolved: it needs only the 50 MHz
- * oscillator and the two LEDs. The design's host SPI is driven on-chip, so a
- * steady LED2 proves the hardened netlist runs in the real bitstream.
+ * The design's host SPI is driven on-chip, so no header wiring is needed: a
+ * steady LED2 proves the bitstream's host interface and register readback
+ * work (see fpga/selftest_spi.v).
  *
- *   LED1 (M18): 1 Hz heartbeat  -> clock + configuration alive
- *   LED2 (N18): steady on       -> self-test passed
+ *   LED1 (P15): 1 Hz heartbeat  -> clock + configuration alive
+ *   LED2 (U12): steady on       -> self-test passed
  *               1 Hz blink      -> self-test failed (see fpga/selftest_spi.v)
  *
- * Why this exists: fpga_board/7010 carries the 7020-CLG484 pin table (GPIO1
- * on banks 15/16), which an XC7Z010-CLG400 does not have. Only J19 (clock),
- * M18 and N18 are verified valid on the 7010. See fpga/README.md.
+ * Pins are from the Z7-Lite reference manual and constrained in
+ * fpga/z7010_selftest.xdc: PL_CLK_50M = N18, PL_LED1 = P15, PL_LED2 = U12
+ * (both LEDs active low). See fpga/README.md.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -21,9 +21,9 @@
 module z7010_selftest_top #(
     parameter integer CLK_HZ = 50_000_000
 ) (
-    input  wire clk50,          // J19, 50 MHz, not clock-capable: see build.tcl
-    output wire led_heartbeat,  // M18
-    output wire led_status      // N18
+    input  wire clk50,          // N18, 50 MHz, clock-capable on the 7010
+    output wire led_heartbeat,  // P15 (active low)
+    output wire led_status      // U12 (active low)
 );
 
   // --------------------------------------------------------- power-on reset

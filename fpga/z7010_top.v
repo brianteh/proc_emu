@@ -1,19 +1,12 @@
 /*
  * z7010_top.v — MicroPhase Z7-Lite (XC7Z010-CLG400) header bench top.
  *
- * The 24 TT pins come from the GPIO header exactly as on the chip, for an
- * external SPI master (FT232H / Raspberry Pi) acting as the host.
+ * The 24 TT pins are constrained in fpga/z7010_header.xdc (JP1 map verified
+ * against the Z7-Lite reference manual), driven by an external SPI master
+ * (FT232H / Raspberry Pi / Pico 2 W) acting as the host. The earlier
+ * fpga_board/7010 material is A7-Lite/7020 and does not apply to this board.
  *
- * PREREQUISITE: fpga/pins_7010.csv must be filled in from the board's own
- * 7010 schematic. The vendor table in fpga_board/7010 describes the
- * 7020-CLG484 variant (GPIO1 on banks 15/16); a 7010-CLG400 exposes only
- * banks 34/35, and Vivado confirms AA1/D17/... do not exist there.
- *
- * For a build that works today with no header wiring, use the self-test:
- * fpga/z7010_selftest_top.v (see fpga/README.md).
- *
- * Clock: 50 MHz on J19, which is a valid I/O but not clock-capable on the
- * 7010; build.tcl demotes that routing rule to a warning.
+ * Clock: 50 MHz on PL_CLK_50M = N18, clock-capable on the 7010-CLG400.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -23,7 +16,7 @@
 module z7010_top #(
     parameter integer CLK_HZ = 50_000_000
 ) (
-    input  wire       clk50,       // J19, 50 MHz oscillator
+    input  wire       clk50,       // N18, 50 MHz oscillator (clock-capable)
     input  wire       rst_btn_n,   // board reset, active low
     input  wire [7:0] ui_in,       // GPIO header: TT dedicated inputs
     output wire [7:0] uo_out,      // GPIO header: TT dedicated outputs

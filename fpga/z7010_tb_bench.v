@@ -98,6 +98,7 @@ module z7010_tb_bench;
   localparam [31:0] A_REC_MEM    = 32'h0000_5000;
 
   integer errors = 0;
+  reg [31:0] uart_rx_prog [0:15];
 
   task check32(input [31:0] got, input [31:0] exp, input [255:0] what);
     begin
@@ -278,7 +279,6 @@ module z7010_tb_bench;
     end
   endtask
 
-  reg [31:0] uart_rx_prog [0:15];
   reg [31:0] tmp, tmp2, capst, word;
   reg [15:0] last_cycle = 16'd0;
   reg [12:0] lvl;

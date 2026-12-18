@@ -13,10 +13,19 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build GDS
-        uses: TinyTapeout/tt-gds-action@ttihp27a
+      - name: Package hardened GDS (custom GDS action, ttihp27a)
+        # The full multi-engine SRAM hardening flow (DRT + antenna repair +
+        # KLayout/Netgen signoff) is too long for the GitHub Actions 6-hour job
+        # limit, and the final routed design includes a post-route hold ECO.
+        # Tiny Tapeout's ttihp27a custom-GDS action packages the locally
+        # hardened GDS/LEF/netlist for the official precheck and GL test.
+        uses: TinyTapeout/tt-gds-action/custom_gds@ttihp27a
         with:
-          pdk: ihp-sg13cmos5l # or ihp-sg13g2
+          pdk: ihp-sg13cmos5l
+          top_module: tt_um_protoemu
+          gds_path: harden_artifacts/sram_g39/tt_um_protoemu.gds
+          lef_path: harden_artifacts/sram_g39/tt_um_protoemu.lef
+          verilog_path: harden_artifacts/sram_g39/tt_um_protoemu.nl.v
 
   precheck:
     needs: gds
@@ -34,14 +43,63 @@ jobs:
         with:
           submodules: recursive
 
-      - name: GL test
-        uses: TinyTapeout/tt-gds-action/gl_test@ttihp27a
+      - name: Download tt_submission artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: tt_submission
 
-  viewer:
-    needs: gds
-    runs-on: ubuntu-26.04
-    permissions:
-      pages: write # to deploy to Pages
-      id-token: write # to verify the deployment originates from an appropriate source
-    steps:
-      - uses: TinyTapeout/tt-gds-action/viewer@ttihp27a
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install cocotb test packages
+        shell: bash
+        run: pip install -r verif/requirements.txt
+
+      - name: Install iverilog
+        shell: bash
+        run: |
+          wget https://github.com/TinyTapeout/iverilog/releases/download/v13.0/iverilog_13.0-1_amd64.deb
+          sudo apt-get update -y
+          sudo apt-get install -y ./iverilog_13.0-1_amd64.deb
+
+      - name: Install IHP SG13CMOS5L PDK
+        uses: TinyTapeout/ciel-action@v1
+        with:
+          pdk_name: ihp-sg13cmos5l
+          pdk_version: e73adb4045731ddec21634146d536380057f6a26
+          pdk_root: /home/runner/pdk
+
+      - name: Assemble all microcode programs
+        shell: bash
+        run: |
+          mkdir -p build
+          for p in programs/*.asm; do
+            python3 tools/asm.py "$p" -o "build/$(basename "$p" .asm)"
+          done
+
+      - name: Run chip-top gate-level testbench on hardened netlist
+        shell: bash
+        env:
+          PDK_ROOT: /home/runner/pdk
+          PDK: ihp-sg13cmos5l
+        run: |
+          cp tt_submission/*.v verif/top/gate_level_netlist.v
+          make -C verif/top -B GATES=yes SIM=icarus
+          python3 - <<'PY'
+          import glob
+          import sys
+          import xml.etree.ElementTree as ET
+
+          path = "verif/top/results.xml"
+          root = ET.parse(path).getroot()
+          tests = list(root.iter("testcase"))
+          failed = sum(
+              1
+              for test in tests
+              if test.find("failure") is not None or test.find("error") is not None
+          )
+          print(f"GL_TEST_XML tests={len(tests)} failed={failed}")
+          sys.exit(1 if failed or not tests else 0)
+          PY

@@ -1,19 +1,58 @@
 name: fpga
 
+# FPGA bench coverage without hardware:
+#   * The Tiny Tapeout ICE40UP5K breakout bitstream action is not used here.
+#     The current 3-engine SRAM RTL needs `-DPE_SRAM_BEHAV` for FPGA
+#     elaboration (the official tt_fpga.py flow does not define it) and, even
+#     with the behavioural SRAMs, synthesises to 15,069 ICESTORM_LC / 5,280
+#     available (285 %) on UP5K, so nextpnr cannot place it.  See fpga/README.md
+#     ("Tiny Tapeout ICE40UP5K breakout fit").
+#   * The Z7-Lite / Pico / sigrok hardware benches also live in fpga/ and are
+#     documented for local use; hosted GitHub runners have no board attached.
+#     On hosted runners we run the hardware-free Verilog simulations of the
+#     FPGA bench cores instead.
 on:
   push:
-    # Comment out (or remove) the following line to run the FPGA workflow on every push:
-    branches: none
   workflow_dispatch:
 
 jobs:
-  fpga:
-    runs-on: ubuntu-26.04
+  fpga_sim:
+    runs-on: ubuntu-latest
     steps:
-      - name: checkout repo
+      - name: Checkout repo
         uses: actions/checkout@v7
         with:
           submodules: recursive
 
-      - name: FPGA bitstream for TT ASIC Sim (ICE40UP5K)
-        uses: TinyTapeout/tt-gds-action/fpga/ice40up5k@ttihp27a
+      - name: Install Icarus Verilog and build tools
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y iverilog make python3
+
+      - name: Assemble uart_rx microcode program
+        shell: bash
+        run: |
+          mkdir -p build
+          python3 tools/asm.py programs/uart_rx.asm -o build/uart_rx
+
+      - name: FPGA self-test simulation (Icarus)
+        shell: bash
+        run: |
+          iverilog -g2012 -DPE_SRAM_BEHAV -o build/fpga_selftest.vvp \
+            src/project.v src/pe_top.v src/pe_engine.v src/pe_sram_64x32.v \
+            src/pe_sync.v src/spi_slave.v fpga/selftest_spi.v \
+            fpga/z7010_selftest_top.v fpga/z7010_tb_selftest.v
+          vvp build/fpga_selftest.vvp | tee build/fpga_selftest.log
+          grep -q '^SELFTEST PASS' build/fpga_selftest.log
+          ! grep -q '^SELFTEST FAIL' build/fpga_selftest.log
+
+      - name: FPGA JTAG/AXI bench-core simulation (Icarus)
+        shell: bash
+        run: |
+          iverilog -g2012 -DPE_SRAM_BEHAV -o build/fpga_bench.vvp \
+            src/project.v src/pe_top.v src/pe_engine.v src/pe_sram_64x32.v \
+            src/pe_sync.v src/spi_slave.v fpga/bench_bram_1w1r.v \
+            fpga/bench_host_spi.v fpga/bench_pattern_gen.v \
+            fpga/bench_recorder.v fpga/bench_core.v fpga/z7010_tb_bench.v
+          vvp build/fpga_bench.vvp | tee build/fpga_bench.log
+          grep -q '^BENCH_SIM_PASS' build/fpga_bench.log
+          ! grep -q '^BENCH_SIM_FAIL' build/fpga_bench.log
