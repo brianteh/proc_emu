@@ -23,7 +23,7 @@ import xml.etree.ElementTree as ET
 try:
     root = ET.parse("verif/top/results.xml").getroot()
 except Exception:
-    print(99)
+    print("ERR")
     raise SystemExit
 n = 0
 for tc in root.iter("testcase"):
@@ -36,7 +36,7 @@ PY
 run_capture() {
   local log="$1"
   ( cd verif/top && rm -rf sim_build results.xml && \
-    COCOTB_TEST_MODULES=test_capture make SIM=icarus ) > "$log" 2>&1
+    make SIM=icarus COCOTB_TEST_MODULES=test_capture ) > "$log" 2>&1
   fail_count
 }
 
@@ -63,6 +63,10 @@ PY
   fails=$(run_capture "$log")
   cp "$ENGINE.orig" "$ENGINE"
   echo "  failed/errored tests: $fails   (log: $log)"
+  if [ "$fails" = "ERR" ]; then
+    echo "MUTANT COMPILE/RUN ERROR: $name — no results.xml (not a kill)"
+    exit 2
+  fi
   if [ "${fails:-0}" -ge 1 ]; then
     echo "MUTANT KILLED: $name"
   else
@@ -78,15 +82,15 @@ mutate "capture write disabled" \
 
 # 2. full flag never sets
 mutate "full flag stuck low" \
-  "              if (cap_wptr == 7'd63)
+  "              if (cap_wptr == 9'd255)
                 cap_full <= 1'b1;" \
-  "              if (cap_wptr == 7'd63)
+  "              if (cap_wptr == 9'd255)
                 cap_full <= 1'b0;"
 
 # 3. host dump read pointer never advances
 mutate "read pointer stuck" \
   "if (cap_rd && (cap_rptr < cap_wptr))
-            cap_rptr <= cap_rptr + 7'd1;" \
+            cap_rptr <= cap_rptr + 9'd1;" \
   "if (cap_rd && (cap_rptr < cap_wptr))
             cap_rptr <= cap_rptr;"
 

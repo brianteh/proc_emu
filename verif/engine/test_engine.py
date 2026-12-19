@@ -430,3 +430,23 @@ async def test_i2c_master_matches_golden(dut):
     assert stretched_cycles > 0, "the scripted clock stretch never fired"
     assert int(dut.sticky_config.value) == 0
     assert int(dut.sticky_timeout.value) == 0
+
+
+@cocotb.test()
+async def test_wide_program_256_words(dut):
+    """A >64-word program fetches and executes correctly from the 256x32
+    program store (8-bit PC/address path, no 6-bit truncation)."""
+    dut._log.info("wide 256-word program fetch")
+    BP = 64
+    words, cfg, model = await load_and_start(dut, "wide256_probe", BP)
+    assert len(words) >= 72, f"wide256_probe assembled to {len(words)} words"
+    world = WireWorld(dut)
+    world.set_maps(cfg)
+    await engine_start(dut, model)
+    sim = CoSim(dut, world, model)
+    for _ in range(260):
+        await sim.step()
+    assert int(dut.drv_data_lvl.value) == 1, "far word 70 did not drive DATA high"
+    assert int(dut.drv_data_oe.value) == 1, "far word 70 did not enable DATA OE"
+    assert int(dut.running.value) == 1, "test program should still be running"
+    assert model.pc >= 70, f"golden pc {model.pc} did not reach the far word"

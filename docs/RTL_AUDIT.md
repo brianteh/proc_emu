@@ -11,20 +11,33 @@
 > findings (F68, F69) were added in later entries, so the findings section
 > covers **F65–F69**.
 > Rules and rationale: `docs/VERILOG_RTL_GUIDELINES.md`.
-> This RTL is included in the current signed-off `sram_g38` build (2026-12-16;
-> `docs/SRAM_VARIANT.md`).
+> This RTL (pre-2026-12-17) is included in the signed-off `sram_g38` build
+> (2026-12-16; `docs/SRAM_VARIANT.md`). The 2026-12-17 increments below are
+> post-signoff RTL and require a fresh harden before being claimed as GDS.
 >
 > **Update 2026-12-16.** The dated audit below (F65–F69) is retained as the
 > rationale record. The current lint gate is `tools/verify/run_lint.sh`
 > (Verilator 5.055); it passes with no errors and no `WIDTH*` / `LATCH` /
 > `MULTIDRIVEN` / `UNOPTFLAT` / `CASEINCOMPLETE` warnings (remaining notices:
-> 22 BLKSEQ, 21 UNUSEDSIGNAL, 1 UNUSEDPARAM). SymbiYosys proofs in
-> `verif/formal/` also drove two RTL corrections after this audit: same-cycle
-> capture-arm + start gating, and atomic FIFO clear (`fifo_clear`) overriding
-> same-cycle push/pop at the single FIFO update site. Current suite counts:
-> engine 44/44, chip top 49/49 on both simulators, rustdv testbench 4/4
-> components (85 transactions), Marlin stress 5/5 tests, formal 4/4, mutation
-> suites 26/26 killed.
+> 22 BLKSEQ, 6 UNUSEDSIGNAL, 1 UNUSEDPARAM — the 15 engine sticky wires are
+> now used). SymbiYosys proofs in `verif/formal/` also drove two RTL corrections
+> after this audit: same-cycle capture-arm + start gating, and atomic FIFO
+> clear (`fifo_clear`) overriding same-cycle push/pop at the single FIFO update
+> site.
+>
+> **Update 2026-12-17 (post-`sram_g38`).** Added USB low-speed pair mode
+> (`CODEC_CFG[14]` PAIR_EN: widened `codec_cfg[14:0]`, pair complement in
+> `tx_drive_bit` and the Manchester mid-tick; auto-clock still bypasses it)
+> and host-visible sticky overflow/error flags (`HOST_TX_OVR`, per-engine
+> `tx_ovr` set on a direct host push into a full TX FIFO, engine sticky
+> `rxovr/timeout/config/stuff/crcerr` exposed in `RX_STATUS` upper bits and the
+> global `0x0E` summary; `0x02` pulses `CFG_STICKY_CLR` to each engine).
+> `pe_top` gained `FIFO_DEPTH`/`HOST_DEPTH` parameters (default 8); all
+> hard-coded `5'd8` bridge/status comparisons were replaced by `FIFO_FULL` /
+> `HOST_FULL`. Verification: engine **47/47**, chip top **58/58** on Icarus
+> and Verilator, rustdv 4/4 components (85 transactions), Marlin stress 7/7
+> tests (4,932 randomized cases + 19 sticky-flag checks + smoke), formal 4/4,
+> lint pass, mutation suites re-run.
 
 ## How it was checked
 
@@ -148,7 +161,7 @@ alone did not catch until lint and the append test were added:
 | stuff_thr mutants (`tools/stuff_thr_mutants.sh`) | **5/5 killed** | — |
 | capture mutants (`tools/capture_mutants.sh`) | **5/5 killed** | — |
 | misc-opcode mutants (`tools/misc_mutants.sh`) | **3/3 killed** | — |
-| Lint | — | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; **0 WIDTH warnings** (was 9 WIDTHEXPAND); remaining 22 BLKSEQ, 21 UNUSEDSIGNAL, 1 UNUSEDPARAM |
+| Lint | — | no LATCH / MULTIDRIVEN / UNOPTFLAT / CASEINCOMPLETE; **0 WIDTH warnings** (was 9 WIDTHEXPAND); remaining 22 BLKSEQ, 6 UNUSEDSIGNAL, 1 UNUSEDPARAM (sticky wires now used) |
 
 ### Synthesis probe (PDK installed)
 
@@ -188,8 +201,9 @@ move with ABC mapping and are not used for the logic delta.)
   and `ASSISTIVE_PRIMITIVES.md` now document `REBASE` as a legacy no-op.
   (Synthesis already pruned these dead flops; the change removes RTL/golden
   state and simulation noise.)
-- **Config width trim** — `codec_cfg` is 14 bits and `crc_ctrl` 9 bits in the
-  engine (only used fields stored); `pe_top` keeps 16-bit readback shadows.
+- **Config width trim** — `codec_cfg` is 15 bits (bit 14 = PAIR_EN added
+  2026-12-17) and `crc_ctrl` 9 bits in the engine (only used fields stored);
+  `pe_top` keeps 16-bit readback shadows.
 - **Pin resolver width** — `om*_x == vp[4:0]` removes all 9 WIDTHEXPAND
   warnings.
 - **Chain prefetch gated by `cd_chain`** — port-B prog[pc+1]/prog[pc+2]
@@ -240,15 +254,52 @@ decision to move to SRAM (`docs/SRAM_VARIANT.md`).
 |---|---|---|
 | `now`, `ts`, `REBASE` timer state | `pe_engine.v`, `golden.py` | **fixed** — dead (`ts` written never read, `now` only fed `ts`); removed from RTL+golden; ISA documents `REBASE` as legacy no-op |
 | `pc_next1`, `pc_next2` | `pe_engine.v` | **fixed** — removed dead wires |
-| `codec_cfg[15:14]`, `crc_ctrl[15:9]` | `pe_engine.v` | **fixed** — engine regs trimmed to 14/9 bits; `pe_top` shadows remain 16-bit for readback |
+| `codec_cfg[15]`, `crc_ctrl[15:9]` | `pe_engine.v` | **fixed** — engine regs trimmed to 15/9 bits (`codec_cfg[14]` is PAIR_EN since 2026-12-17); `pe_top` shadows remain 16-bit for readback |
 | CRC mask barrel shifter / duplicated step | `pe_engine.v` | **fixed** — comparator mask and shared `crc_fb0/fb1` terms; see audit above |
 | chain prefetch | `pe_engine.v` | **fixed** — gated by `cd_chain`; reduces SRAM port activity for non-chain programs |
-| `prog_waddr[7:6]` | `pe_engine.v` | 64-word store, 8-bit port: two unused address bits |
+| `prog_waddr[7:6]` | `pe_engine.v` | **fixed in `sram_g40`** — all 8 bits are used by the 256×32 program store |
 | `sh[7]`, `wr_sh[31:24]` | `spi_slave.v:63,64` | partial words unused |
-| `a_din` | `pe_sram_64x32.v:21` | port A is read-only by design |
-| engine sticky wires unconnected | `pe_top.v` | **known gap**, documented in `docs/DATA_PATH.md:45-48`: timeout/overflow/stuff/CRC flags never reach the host |
+| `a_din` | `pe_sram_256x32.v:22` | port A is read-only by design |
+| engine sticky wires unconnected | `pe_top.v` | **fixed 2026-12-17** — timeout/rx-overflow/config/stuff/CRC stickies are exposed in per-engine `RX_STATUS` bits 16–20 and global `0x0E` bits 8–25 (engine TX direct-push overflow in `TX_STATUS` bit 6 / `0x0E` bits 11–13); `0x02` clears them |
 | `project.v` had no `timescale` | `src/project.v` | **fixed** — added `timescale 1ns/1ps`, so Verilator no longer errors with TIMESCALEMOD |
 | `om*_x == vp` comparisons | `pe_top.v` | **fixed** — compare against `vp[4:0]`; all 9 WIDTHEXPAND warnings gone |
+
+### Post-`sram_g38` RTL increment (2026-12-17)
+
+- `src/pe_engine.v`: `codec_cfg[14:0]`; `cd_pair`; `tx_drive_bit` local `lvl`
+  + pair CLK complement; Manchester mid-tick pair complement; internal
+  write-only `CFG_STICKY_CLR` (`4'h9`) clearing the five sticky flags.
+- `src/pe_top.v`: parameters `FIFO_DEPTH`/`HOST_DEPTH` (default 8) with
+  `FIFO_FULL`/`HOST_FULL`; `host_tx_ovr` and `tx_ovr0..2` stickies; `0x02`
+  clear pulses to the engines; status/flag read decode; no change to the
+  bridge arbitration logic.
+- `tools/golden.py`: `cd_pair`, `tx_bit_path` D+ level + pair CLK, Manchester
+  mid-tick pair complement.
+- Programs: `programs/usb_tx_pair.asm` (12 words), `programs/manchester_pair.asm`
+  (4 words); `programs/usb_tx.asm` unchanged as the single-line fixture.
+- Tests: 3 engine tests in `verif/engine/test_usb.py`, 4 top tests in
+  `verif/top/test_top.py` (USB pair top + host TX, engine TX, engine RX
+  overflow flags/clear), 1 Marlin test `host_overflow_sticky_flags`.
+- Lint warnings after the change: 22 BLKSEQ, 6 UNUSEDSIGNAL, 1 UNUSEDPARAM;
+  no errors and no width/latch/loop/case warnings.
+
+### Post-`sram_g39` RTL increment (2026-12-18, `sram_g40`)
+
+- `src/pe_sram_256x32.v`: `RM_IHPSG13_2P_256x32_c2_bm_bist` 256×32 two-port
+  macro wrapper; BIST inputs tied low and `A_BM`/`B_BM` tied high; behavioural
+  `PE_SRAM_BEHAV` model is 256×32 with one-cycle latency.
+- `src/pe_engine.v`: full 8-bit fetch/load/prefetch addresses (no `pc[5:0]`
+  truncation); 256-record capture counters (`cap_wptr/cap_rptr` 9 bits,
+  `cap_count[8:0]`); `MATCH` reads any 8-bit lane of ISR/OSR (`IMM[2:1]` lane,
+  `IMM[0]` source) instead of only lane 0.
+- `src/pe_top.v`: `PROG_DEPTH = 256`; `CAP_STATUS[11:10]` carries count[8:7]
+  (9-bit count up to 256) while preserving legacy low-bit positions.
+- Tests: `test_engine.py::test_wide_program_256_words` (72-word program; fetch
+  and execute word 70), `test_match.py::test_match_any_byte_lane` (ISR lane 1),
+  `test_capture.py::test_capture_stops_when_full` (256-record saturation + read
+  past record 64). Formal `capture.sby` proves count ≤ 256 and full ⇔ count=256.
+- Lint warnings after the change: 22 BLKSEQ, 5 UNUSEDSIGNAL, 1 UNUSEDPARAM;
+  no errors and no width/latch/loop/case warnings.
 
 ## What this audit does not prove
 

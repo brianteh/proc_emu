@@ -31,7 +31,9 @@
  *                  [13:11] ENG_TX_OVR0..2, [16:14] ENG_TIMEOUT0..2,
  *                  [19:17] ENG_CONFIG0..2, [22:20] ENG_STUFF0..2,
  *                  [25:23] ENG_CRCERR0..2, [31:26] = 0
- *     0x0F CAP_CTRL write / CAP_STATUS read (engine-2 capture)
+ *     0x0F CAP_CTRL write / CAP_STATUS read (engine-2 capture):
+ *                  CAP_STATUS: [6:0] count[6:0], [7] full, [8] overrun,
+ *                  [9] armed, [11:10] count[8:7] (9-bit count, 0..256)
  *   per engine e, base 0x10 + 0x10*e
  *     +0x0..+0x8  engine config registers (same offsets as docs/ISA.md)
  *     +0x9  TX_DATA (WO push)
@@ -89,7 +91,7 @@ module pe_top #(
 `endif
 );
 
-  localparam PROG_DEPTH = 64;
+  localparam PROG_DEPTH = 256;
   localparam [4:0] FIFO_FULL = FIFO_DEPTH[4:0];
   localparam [4:0] HOST_FULL = HOST_DEPTH[4:0];
   // Host FIFO pointers must wrap at HOST_DEPTH, not at 16 (F65). The arrays
@@ -182,7 +184,7 @@ module pe_top #(
   wire st_st0, st_st1, st_st2;
   wire st_ce0, st_ce1, st_ce2;
 
-  // edge capture control (engine 2's store is the 64x32 capture ring)
+  // edge capture control (engine 2's store is the 256x32 capture ring)
   wire cap_ctrl_wr = h_wr && (h_addr[6:4] == 3'd0) && (h_addr[3:0] == 4'hF);
   wire cap_arm   = cap_ctrl_wr && h_wdata[0];
   wire cap_clear = cap_ctrl_wr && h_wdata[1];
@@ -190,7 +192,7 @@ module pe_top #(
   wire cap_edge  = |(vpin_rise[15:0] | vpin_fall[15:0]);
   wire cap_rd    = h_rd && (h_addr[6:4] == 3'd3) && (h_addr[3:0] == 4'hE);
   wire [31:0] cap_rdata2;
-  wire [6:0]  cap_count2;
+  wire [8:0]  cap_count2;
   wire        cap_full2, cap_overrun2, cap_armed2;
 
   // Capture outputs are intentionally unconnected on the two non-capture
@@ -239,7 +241,7 @@ module pe_top #(
 
   // Third engine (SRAM variant): the register map, the bridge table and the
   // pin mux already had engine 2's slots, so it only needed the sequencer.
-  // CAPTURE=1: its 64x32 store doubles as the edge-capture ring.
+  // CAPTURE=1: its 256x32 store doubles as the edge-capture ring.
   pe_engine #(.PROG_DEPTH(PROG_DEPTH), .FIFO_DEPTH(FIFO_DEPTH),
               .CAPTURE(1)) u_e2 (
       .clk(clk), .rst_n(rst_n),
@@ -475,8 +477,9 @@ module pe_top #(
                          tx_ovr2, tx_ovr1, tx_ovr0,
                          st_ro2, st_ro1, st_ro0,
                          3'd0, host_tx_ovr, br_en};
-        4'hF: h_rdata = {22'd0, cap_armed2, cap_overrun2, cap_full2,
-                         cap_count2};
+        4'hF: h_rdata = {20'd0, cap_count2[8:7],
+                         cap_armed2, cap_overrun2, cap_full2,
+                         cap_count2[6:0]};
         default: ;
       endcase
     end else begin

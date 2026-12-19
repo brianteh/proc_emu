@@ -28,7 +28,7 @@
 `timescale 1ns / 1ps
 
 module pe_engine #(
-    parameter PROG_DEPTH = 64,
+    parameter PROG_DEPTH = 256,
     parameter FIFO_DEPTH = 16,
     parameter AW         = 8,
     parameter CAPTURE    = 0     // 1 = edge-capture mode using the store
@@ -56,7 +56,7 @@ module pe_engine #(
     input  wire           cap_edge,
     input  wire           cap_rd,
     output wire [31:0]    cap_rdata,
-    output wire [6:0]     cap_count,
+    output wire [8:0]     cap_count,
     output reg            cap_full,
     output reg            cap_overrun,
     output reg            cap_armed,
@@ -179,22 +179,23 @@ module pe_engine #(
   reg        running_q;
 
   // ---------------------------------------------------------------- storage
-  // SRAM program store (variant): 64 x 32 two-port macro. Port A fetches,
+  // SRAM program store (variant): 256 x 32 two-port macro. Port A fetches,
   // port B loads and prefetches the chain successor. A synchronous store
   // costs one fetch pipeline stage (S_FETCH -> S_FETCH2).
   wire        a_en;
-  wire [5:0]  a_addr;
+  wire [7:0]  a_addr;
   wire [31:0] a_dout;
   reg         b_en, b_wen;
-  reg  [5:0]  b_addr;
+  reg  [7:0]  b_addr;
   reg  [31:0] b_din;
   wire [31:0] b_dout;
 
   // edge-capture state (CAPTURE=1 only; constant-pruned when CAPTURE=0).
-  // The store is the engine's 64x32 program SRAM: port B writes the ring
-  // while the engine is halted, port A serves the host dump.
-  reg  [6:0]  cap_wptr;
-  reg  [6:0]  cap_rptr;
+  // The store is the engine's 256x32 program SRAM: port B writes the ring
+  // while the engine is halted, port A serves the host dump. The ring is
+  // stop-on-full at 256 records (9-bit count including the full value 256).
+  reg  [8:0]  cap_wptr;
+  reg  [8:0]  cap_rptr;
   reg  [15:0] cap_now;
   reg  [31:0] cap_shadow;
   wire        cap_read_mode = CAPTURE && !running;
@@ -204,9 +205,9 @@ module pe_engine #(
                                                         : 32'd0;
 
   assign a_en   = cap_read_mode ? 1'b1 : (state == S_FETCH);
-  assign a_addr = cap_read_mode ? cap_rptr[5:0] : pc[5:0];
+  assign a_addr = cap_read_mode ? cap_rptr[7:0] : pc[7:0];
 
-  pe_sram_64x32 u_store (
+  pe_sram_256x32 u_store (
       .clk(clk),
       .a_en(a_en), .a_wen(1'b0), .a_addr(a_addr), .a_din(32'd0),
       .a_dout(a_dout),
@@ -219,33 +220,33 @@ module pe_engine #(
   // successor read > chain lookahead read. A program load is refused while
   // capture is armed, so the host cannot race the ring.
   reg        pf_issue;        // drive the lookahead read this cycle
-  reg [5:0]  pf_addr;
+  reg [7:0]  pf_addr;
   reg        pf_latch;        // capture the lookahead data this cycle
   reg [31:0] pf_next;         // prog[pc+2], ready for the next handover
 
   always @* begin
     b_en   = 1'b0;
     b_wen  = 1'b0;
-    b_addr = 6'd0;
+    b_addr = 8'd0;
     b_din  = 32'd0;
     if (CAPTURE && cap_armed) begin
-      if (cap_edge && (cap_wptr < 7'd64)) begin
+      if (cap_edge && (cap_wptr < 9'd256)) begin
         b_en   = 1'b1;
         b_wen  = 1'b1;
-        b_addr = cap_wptr[5:0];
+        b_addr = cap_wptr[7:0];
         b_din  = {cap_now, cap_levels};
       end
     end else if (prog_wr) begin
       b_en   = 1'b1;
       b_wen  = 1'b1;
-      b_addr = prog_waddr[5:0];
+      b_addr = prog_waddr[7:0];
       b_din  = prog_wdata;
     end else if (cd_chain && state == S_FETCH2) begin
       b_en   = 1'b1;                  // chain successor = prog[pc+1]
-      b_addr = pc[5:0] + 6'd1;
+      b_addr = pc + 8'd1;
     end else if (cd_chain && state == S_EXEC) begin
       b_en   = 1'b1;                  // lookahead successor = prog[pc+2]
-      b_addr = pc[5:0] + 6'd2;
+      b_addr = pc + 8'd2;
     end else if (cd_chain && pf_issue) begin
       b_en   = 1'b1;
       b_addr = pf_addr;
@@ -299,6 +300,13 @@ module pe_engine #(
   wire [7:0]  f_target = instr[22:15];
   wire [7:0]  f_imm    = instr[14:7];
   wire [6:0]  f_ss     = instr[6:0];
+  // MATCH byte selection: IMM[0] chooses ISR(0)/OSR(1), IMM[2:1] chooses
+  // one of the four 8-bit lanes. IMM=0/1 keep the original lane-0 behavior.
+  wire [31:0] match_word = f_imm[0] ? osr : isr;
+  wire [7:0]  match_byte = (f_imm[2:1] == 2'd0) ? match_word[7:0]   :
+                           (f_imm[2:1] == 2'd1) ? match_word[15:8]  :
+                           (f_imm[2:1] == 2'd2) ? match_word[23:16] :
+                                                  match_word[31:24];
 
   wire [15:0] dly_timed = (f_imm * bit_period) >> 1;
   wire [15:0] dly_val  = (f_cond == C_TIMER_EXPIRED) ? dly_timed
@@ -675,7 +683,7 @@ module pe_engine #(
       chain_valid    <= 1'b0;
       pf_issue       <= 1'b0;
       pf_latch       <= 1'b0;
-      pf_addr        <= 6'd0;
+      pf_addr        <= 8'd0;
       pf_next        <= 32'd0;
       loop_cnt       <= 8'd0;
       flags          <= 8'd0;
@@ -710,8 +718,8 @@ module pe_engine #(
       irq            <= 1'b0;
       tx_wr_ptr <= {PTRW{1'b0}}; tx_rd_ptr <= {PTRW{1'b0}}; tx_count_q <= 5'd0;
       rx_wr_ptr <= {PTRW{1'b0}}; rx_rd_ptr <= {PTRW{1'b0}}; rx_count_q <= 5'd0;
-      cap_wptr    <= 7'd0;
-      cap_rptr    <= 7'd0;
+      cap_wptr    <= 9'd0;
+      cap_rptr    <= 9'd0;
       cap_now     <= 16'd0;
       cap_shadow  <= 32'd0;
       cap_full    <= 1'b0;
@@ -733,29 +741,29 @@ module pe_engine #(
           cap_shadow <= a_dout;
         if (cap_arm && !running) begin
           cap_armed   <= 1'b1;
-          cap_wptr    <= 7'd0;
-          cap_rptr    <= 7'd0;
+          cap_wptr    <= 9'd0;
+          cap_rptr    <= 9'd0;
           cap_full    <= 1'b0;
           cap_overrun <= 1'b0;
         end else if (cap_clear) begin
-          cap_wptr    <= 7'd0;
-          cap_rptr    <= 7'd0;
+          cap_wptr    <= 9'd0;
+          cap_rptr    <= 9'd0;
           cap_full    <= 1'b0;
           cap_overrun <= 1'b0;
         end else begin
           if (cap_stop)
             cap_armed <= 1'b0;
           if (cap_armed && !cap_stop && !running && cap_edge) begin
-            if (cap_wptr < 7'd64) begin
-              cap_wptr <= cap_wptr + 7'd1;
-              if (cap_wptr == 7'd63)
+            if (cap_wptr < 9'd256) begin
+              cap_wptr <= cap_wptr + 9'd1;
+              if (cap_wptr == 9'd255)
                 cap_full <= 1'b1;
             end else begin
               cap_overrun <= 1'b1;
             end
           end
           if (cap_rd && (cap_rptr < cap_wptr))
-            cap_rptr <= cap_rptr + 7'd1;
+            cap_rptr <= cap_rptr + 9'd1;
         end
       end
 
@@ -1103,16 +1111,16 @@ module pe_engine #(
 
               OP_MATCH: begin
                 // Masked 8-bit compare against the pattern in CFG_MATCH.
-                // imm[0] selects the source byte: 0 = ISR[7:0] (received),
-                // 1 = OSR[7:0] (transmitted).  A 1 in match_mask means "this
-                // bit must agree"; 0 is a don't-care, so one register covers
-                // whole-byte matches and field matches (e.g. an address byte
-                // with a wildcard low nibble).
+                // imm[0] selects the source: 0 = ISR (received), 1 = OSR
+                // (transmitted); imm[2:1] selects byte lane 0..3.  A 1 in
+                // match_mask means "this bit must agree"; 0 is a don't-care,
+                // so one register covers whole-byte matches and field
+                // matches (e.g. an address byte with a wildcard low nibble).
                 //
                 // The comparison IS the branch condition, as with BR_BIT:
                 // match -> TARGET, no match -> PC+1.  "Branch when NOT equal"
                 // is the same instruction with the two targets swapped.
-                if (((f_imm[0] ? osr[7:0] : isr[7:0]) & match_mask)
+                if ((match_byte & match_mask)
                     == (match_pat & match_mask))
                   pc <= f_target;
                 else
@@ -1367,7 +1375,7 @@ module pe_engine #(
                   chain_instr <= next2_instr;
                   chain_valid <= cd_chain && chain_ok(next2_instr);
                   pf_issue   <= 1'b1;               // refresh prog[pc+3]
-                  pf_addr    <= pc[5:0] + 6'd3;
+                  pf_addr    <= pc + 8'd3;
                 end else begin
                   crc_app    <= 1'b0;
                   imm_active <= 1'b0;

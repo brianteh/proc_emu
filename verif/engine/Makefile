@@ -7,7 +7,7 @@ FST ?= -fst
 TOPLEVEL_LANG ?= verilog
 
 SRC_DIR = $(CURDIR)/../../src
-VERILOG_SOURCES = $(SRC_DIR)/pe_engine.v $(SRC_DIR)/pe_sram_64x32.v \
+VERILOG_SOURCES = $(SRC_DIR)/pe_engine.v $(SRC_DIR)/pe_sram_256x32.v \
                   $(SRC_DIR)/pe_sync.v $(CURDIR)/tb_engine.v
 COMPILE_ARGS += -DPE_SRAM_BEHAV
 

@@ -21,7 +21,7 @@ SIM_BUILD = sim_build/gl
 # Zero-delay gate-level simulation: functional cell models and behavioral
 # SRAM macros (`FUNCTIONAL` selects the direct SRAM model path rather than
 # specify-delay placeholders).  The hardened netlist instantiates the PDK
-# RM_IHPSG13_2P_64x32_c2 macro three times, so include its behavioral core.
+# RM_IHPSG13_2P_256x32_c2_bm_bist macro three times, so include its behavioral core.
 COMPILE_ARGS += -DGL_TEST -DFUNCTIONAL -DSYNTHESIS
 ifeq ($(SDF_ANNOTATE),yes)
 SIM_BUILD = sim_build/pls
@@ -33,12 +33,12 @@ PDK_LIBS_REF = $(PDK_ROOT)/$(PDK)/libs.ref
 VERILOG_SOURCES = $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_io/verilog/$(PDK_CELL_PREFIX)_io.v
 VERILOG_SOURCES += $(wildcard $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog/$(PDK_CELL_PREFIX)_udp.v)
 VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog/$(PDK_CELL_PREFIX)_stdcell.v
-VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_sram/verilog/RM_IHPSG13_2P_core_behavioral_ideal.v
-VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_sram/verilog/RM_IHPSG13_2P_64x32_c2.v
+VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_sram/verilog/RM_IHPSG13_2P_core_behavioral_bm_bist_ideal.v
+VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_sram/verilog/RM_IHPSG13_2P_256x32_c2_bm_bist.v
 VERILOG_SOURCES += $(CURDIR)/gate_level_netlist.v
 else
 SIM_BUILD = sim_build/rtl
-VERILOG_SOURCES = $(SRC_DIR)/pe_engine.v $(SRC_DIR)/pe_sram_64x32.v \
+VERILOG_SOURCES = $(SRC_DIR)/pe_engine.v $(SRC_DIR)/pe_sram_256x32.v \
                   $(SRC_DIR)/pe_sync.v \
                   $(SRC_DIR)/spi_slave.v $(SRC_DIR)/pe_top.v \
                   $(SRC_DIR)/project.v

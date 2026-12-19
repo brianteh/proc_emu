@@ -2,7 +2,7 @@
 
 A **microcoded protocol emulator**. Three isolated engine slices share 19
 engine virtual pins (routed across the chip's 24 digital pins) and a 4×4 byte
-crossbar. Each engine executes a 64-word, 32-bit microcode program from its
+crossbar. Each engine executes a 256-word, 32-bit microcode program from its
 own program store (an IHP two-port SRAM macro in this build) and drives one
 DATA/CLK/AUX pin group; UART, SPI, I²C and low-speed USB are **programs, not
 fixed-function blocks** (USB-LS supports the single-line packet reflex and a
@@ -22,9 +22,10 @@ the emulator is also a translator. Host-visible sticky overflow/error flags
 report FIFO and protocol errors; global register `0x02` clears them without
 emptying the FIFOs.
 
-The die also includes **edge capture** on engine 2's 64×32 SRAM: while that
-engine is halted, its program store records up to 64 `{16-bit cycle stamp,
-16 pin levels}` edge records (stop-on-full with an overrun flag, vpins 0–15)
+The die also includes **edge capture** on engine 2's 256×32 SRAM: while that
+engine is halted, its program store records up to 256 `{16-bit cycle stamp,
+16 pin levels}` edge records (9-bit count, high bits in CAP_STATUS[11:10];
+stop-on-full with an overrun flag, vpins 0–15)
 for the host to dump and analyse. See `docs/EDGE_CAPTURE.md`.
 
 There is no non-volatile memory on the die. At every power-up the host loads
@@ -41,13 +42,13 @@ runs without further host involvement.
 | `uo_out[7..2]` | Engine virtual pins 13-18 (output only) |
 
 Bit periods are expressed in clock cycles, so the host selects them for the
-board's clock. The current three-engine SRAM build (`sram_g39`, Metal4 harden
-`sram_vD`, signed off 2026-12-17) closes timing at 60 MHz: setup WNS +3.6863 ns
-(slow), hold WNS +0.0803 ns (fast), 0 setup/hold/slew/cap violations, with
+board's clock. The current three-engine 256×32 SRAM build (`sram_g40`, Metal4,
+signed off 2026-12-19) closes timing at 60 MHz: setup WNS +2.8383 ns (slow),
+hold WNS +0.0305 ns (fast), 0 setup/hold/slew/cap violations, with
 TritonRoute DRC, KLayout DRC/XOR, Netgen LVS and antenna checks all clear and
-official Tiny Tapeout precheck passing (no TopMetal1 layers; TopMetal1 is
-reserved for the chip-level power grid). Zero-delay gate-level simulation
-passes 58/58 top tests.
+official Tiny Tapeout precheck passing 10/10 (no TopMetal1 layers; TopMetal1
+is reserved for the chip-level power grid). Zero-delay gate-level simulation
+passes 59/59 top tests.
 
 ## How to test
 
@@ -70,10 +71,10 @@ bridging and matched vs unmatched rate tests), by a rustdv 0.3 UVM-analog
 testbench on Icarus VPI, by a Marlin 0.21.1 direct-Verilator stress layer, by
 four SymbiYosys formal proofs (capture, FIFO,
 config/CRC, bridge/pin conflict), by Verilator lint and planted-defect mutation
-suites, and by zero-delay gate-level simulation of the hardened `sram_g39`
-netlist (58/58 top tests).
-See `verif/README.md`, `docs/VERIFICATION.md`, `docs/G39_HARDEN_SIGNOFF.md`
-and `docs/GLS_G39.md`.
+suites, and by zero-delay gate-level simulation of the hardened `sram_g40`
+netlist (59/59 top tests).
+See `verif/README.md`, `docs/VERIFICATION.md`, `docs/G40_HARDEN_SIGNOFF.md`
+and `docs/GLS_G40.md`.
 
 ## External hardware
 

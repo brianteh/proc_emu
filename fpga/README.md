@@ -114,7 +114,7 @@ Reproduce without hardware:
 
 ```bash
 iverilog -g2012 -DPE_SRAM_BEHAV -o /tmp/st.vvp src/project.v src/pe_top.v \
-    src/pe_engine.v src/pe_sram_64x32.v src/pe_sync.v src/spi_slave.v \
+    src/pe_engine.v src/pe_sram_256x32.v src/pe_sync.v src/spi_slave.v \
     fpga/selftest_spi.v fpga/z7010_selftest_top.v fpga/z7010_tb_selftest.v
 vvp /tmp/st.vvp          # SELFTEST PASS
 ```
@@ -217,8 +217,8 @@ The official Tiny Tapeout FPGA workflow (`tt_fpga.py harden`) is **not usable
 for the current three-engine SRAM design** as-is:
 
 - `tt_fpga.py harden` runs `synth_ice40` without `-DPE_SRAM_BEHAV`, so
-  `pe_sram_64x32` instantiates the missing ASIC macro
-  `RM_IHPSG13_2P_64x32_c2` and Yosys fails during hierarchy.
+  `pe_sram_256x32` instantiates the missing ASIC macro
+  `RM_IHPSG13_2P_256x32_c2_bm_bist` and Yosys fails during hierarchy.
 - With `-DPE_SRAM_BEHAV` added, Yosys maps the design to **15,069
   ICESTORM_LC** (5,280 available on iCE40UP5K = **285 %**), **12/30**
   ICESTORM_RAM blocks (40 %) and **26/39** SB_IOs (66 %). nextpnr-ice40 fails

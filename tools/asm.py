@@ -184,6 +184,9 @@ def assemble(path: Path) -> Program:
     for i, w in enumerate(p.words):
         if w is None:
             raise AsmError(f"internal: word {i} not encoded")
+    if len(p.words) > 256:
+        raise AsmError(
+            f"program has {len(p.words)} words; the 256x32 store holds at most 256")
     validate_chain(p)
     return p
 

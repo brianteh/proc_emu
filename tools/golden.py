@@ -728,7 +728,9 @@ class EngineModel:
                 # selects ISR[7:0] (0, received) or OSR[7:0] (1, sent).  The
                 # comparison is the branch condition, exactly as BR_BIT's bit
                 # test is; `branch when different` swaps the two targets.
-                byte = (self.osr & 0xFF) if (imm & 1) else (self.isr & 0xFF)
+                lane = (imm >> 1) & 3
+                word = self.osr if (imm & 1) else self.isr
+                byte = (word >> (8 * lane)) & 0xFF
                 same = (byte & self.match_mask) == (self.match_pat & self.match_mask)
                 self.pc = target if same else (self.pc + 1)
                 self.state = FETCH

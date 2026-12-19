@@ -27,11 +27,11 @@ module fifo_formal (
   wire        running, sticky_timeout, sticky_rxovr, sticky_config;
   wire        sticky_stuff, sticky_crcerr, irq;
   wire [31:0] cap_rdata;
-  wire [6:0]  cap_count;
+  wire [8:0]  cap_count;
   wire        cap_full, cap_overrun, cap_armed;
   wire [4:0]  dbg_tx_diff, dbg_rx_diff;
 
-  pe_engine #(.PROG_DEPTH(64), .FIFO_DEPTH(8), .CAPTURE(0)) dut (
+  pe_engine #(.PROG_DEPTH(256), .FIFO_DEPTH(8), .CAPTURE(0)) dut (
       .clk(clk), .rst_n(rst_n),
       .prog_wr(prog_wr), .prog_waddr(prog_waddr), .prog_wdata(prog_wdata),
       .cfg_wr(cfg_wr), .cfg_waddr(cfg_waddr), .cfg_wdata(cfg_wdata),

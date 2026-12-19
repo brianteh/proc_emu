@@ -6,10 +6,10 @@ depth 8
 smtbmc z3
 
 [script]
-read_verilog -formal -DPE_SRAM_BEHAV -sv capture_formal.v pe_engine.v pe_sram_64x32.v
+read_verilog -formal -DPE_SRAM_BEHAV -sv capture_formal.v pe_engine.v pe_sram_256x32.v
 prep -top capture_formal
 
 [files]
 capture_formal.v
 ../../src/pe_engine.v
-../../src/pe_sram_64x32.v
+../../src/pe_sram_256x32.v

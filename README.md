@@ -14,27 +14,28 @@ wire protocols (e.g. JTAG/SWD/PS/2/CAN-style framing) and protocols that
 didn't exist at tape-out are **firmware, not silicon** — they would be new
 `.asm` programs, not fixed-function blocks.
 
-**Current configuration (signed off 2026-12-17, `sram_g39` / run `sram_vD`,
-Metal4):** three engine slices, each with its own 64×32 IHP two-port SRAM
-program store (`RM_IHPSG13_2P_64x32_c2`), 8-byte engine/host FIFOs, host SPI
-register bus and 4×4 byte bridge. Edge capture reuses engine 2's SRAM. The
-hardened post-`sram_g38` RTL adds USB-LS pair mode (`CODEC_CFG[14]`),
-host-visible sticky overflow/error flags with global `0x02` clear, and
-`FIFO_DEPTH`/`HOST_DEPTH` top parameters (default 8). The signed-off
-`sram_vD` route uses the top-right macro-e2 floorplan, **Metal4 as the top
-routing layer** (TopMetal1 is reserved for the Tiny Tapeout chip-level power
-grid and is rejected by official precheck), and post-GRT repair + post-DRT
-antenna diodes (326 antenna cells). Final placed logic + macro area is
-**713,144 µm² = 59.02 %** of the 1,208,170 µm² core (555,281 µm² stdcell +
-157,863 µm² macros; synthesis estimate 490,279 µm²); setup WNS
-slow/typ/fast **+3.6863 / +7.2474 / +9.2197 ns**, hold WNS slow/typ/fast
-**+0.3213 / +0.1676 / +0.0803 ns**, 0 setup/hold/max-slew/max-cap violations;
-TritonRoute DRC 0, KLayout DRC 0, KLayout XOR 0, Netgen LVS clear, antenna
-0 nets / 0 pins. Zero-delay functional GLS is **58/58** and official Tiny
-Tapeout precheck passes with no TopMetal1 layers. Evidence:
-`docs/G39_HARDEN_SIGNOFF.md`, `docs/GLS_G39.md`, `docs/SRAM_VARIANT.md` and
-`docs/DRT_CONVERGENCE.md`; the earlier TopMetal1 `sram_vC` records in
-`docs/GLS_VC.md`, `docs/STA_VC.md`, `docs/SDF_VC.md` are superseded history.
+**Current configuration (signed off 2026-12-19, `sram_g40` on branch
+`sram256x32`, Metal4):** three engine slices, each with its own **256×32**
+IHP two-port SRAM program store (`RM_IHPSG13_2P_256x32_c2_bm_bist`, full
+8-bit program address path, 256-record edge capture in engine 2's store, and
+MATCH byte-lane selection), 8-byte engine/host FIFOs, host SPI register bus
+and 4×4 byte bridge. The Metal4 `sram_g40` route places the three tall
+256×32 macros at the core corners with 10 µm halos, uses
+`Project.GlobalPlacementOpts` (GRT-driven routability placement), restored
+the spatial singleton tie-buffer tree, and derates Metal2 by 60 % in global
+routing (`GRT_LAYER_ADJUSTMENTS = [0, 0.6, 0, 0, 0]`). A post-route
+incremental ECO inserted one `sg13cmos5l_buf_8` on the long
+`u_top.u_e1.dly_cnt[6]` net to remove the only max-cap/max-slew violation.
+Final placed logic + macro area is **829,923 µm² = 68.69 %** of the
+1,208,170 µm² core (541,123 µm² stdcell + 288,800 µm² macros; synthesis
+estimate 472,180 µm²); setup WNS slow/typ/fast **+2.8383 / +7.0729 /
++9.5648 ns**, hold WNS slow/typ/fast **+0.2797 / +0.1240 / +0.0305 ns**,
+0 setup/hold/max-slew/max-cap violations; TritonRoute DRC 0, KLayout DRC 0,
+KLayout XOR 0, Netgen LVS clear, antenna 0 nets / 0 pins. Zero-delay
+functional GLS is **59/59** and official Tiny Tapeout precheck passes
+(10/10 checks) with no TopMetal1 layers. Evidence:
+`docs/G40_HARDEN_SIGNOFF.md`, `docs/GLS_G40.md`, `docs/SRAM_VARIANT.md`.
+
 
 Scope note: USB low-speed includes the single-line packet reflex (NRZI,
 stuffing, CRC, both directions) **and** D+/D− pair mode implemented in
@@ -75,13 +76,13 @@ Short path:
 
 | Feature | Status |
 |---|---|
-| Three isolated microcoded engines, each with its own 64×32 two-port SRAM program store | Implemented in `src/`; signed off in `sram_g39` (`sram_vD`, Metal4) |
+| Three isolated microcoded engines, each with its own 256×32 two-port SRAM program store (`RM_IHPSG13_2P_256x32_c2_bm_bist`) | Implemented in `src/`; signed off in `sram_g40` (Metal4) |
 | UART TX/RX 8N1, SPI master/slave **modes 0, 1, 2, 3**, I²C master open-drain write/read with clock stretch | Implemented as `.asm` programs; tested in cocotb and the rustdv UVM-analog testbench |
 | 4×4 on-chip byte bridge (3 engines + host) | Implemented; tested for **UART↔SPI modes 0–3**, **SPI slave modes 0–3→UART**, **UART↔I²C**, **SPI modes 0–3↔I²C**; **matched vs unmatched sustained data-rate** cases included |
 | Host SPI loader/register file, 8-byte host FIFOs (default; `FIFO_DEPTH`/`HOST_DEPTH` parameters), CPU byte port | Implemented and tested |
 | Host-visible sticky overflow/error flags | Implemented: `HOST_TX_OVR` (`0x05` bit6), `ENG_TX_OVR` (engine `+0xB` bit6), `ENG_RX_OVR`/timeout/config/stuff/crcerr (engine `+0xC` bits16–20), global summary `0x0E`; global `0x02` clears all without touching FIFO contents |
-| Edge capture in engine 2's 64×32 SRAM | Implemented (arm/dump/full/overrun/start guard; UART decode from the capture log) |
-| Host-side protocol inference from edge captures (`tools/capture_infer.py`) | Implemented 2026-12-17: raw 64-word SRAM capture parsing with `CAP_STATUS`/unknown-clock handling, UART/SPI/line-code inference, multi-capture consensus, jitter tolerance, ISA hints + `.sys` emission, VCD export cross-checked with sigrok and Linecraft; 5 real-capture `test_capture.py` inference tests |
+| Edge capture in engine 2's 256×32 SRAM | Implemented (256 records; 9-bit count with high bits in CAP_STATUS[11:10]; arm/dump/full/overrun/start guard; UART decode from the capture log) |
+| Host-side protocol inference from edge captures (`tools/capture_infer.py`) | Implemented 2026-12-17: raw 256-word SRAM capture parsing with `CAP_STATUS`/unknown-clock handling, UART/SPI/line-code inference, multi-capture consensus, jitter tolerance, ISA hints + `.sys` emission, VCD export cross-checked with sigrok and Linecraft; 5 real-capture `test_capture.py` inference tests |
 | CRC-32/reflected, programmable stuff threshold, MATCH, LOAD_CNT/DEC_JNZ/FLAG_SYNC | Implemented, verified by co-sim + mutants (+ formal checks for CRC width/mask and stuff-threshold config; MATCH/LOAD_CNT/DEC_JNZ/FLAG_SYNC are not formally proved) |
 | rustdv UVM-analog testbench (`verif/rustdv_tb/`) | Implemented with rustdv 0.3.0 as an Icarus VPI testbench: **4 test components** (HostRegisterTest, SpiModesTest, UartI2cTest, BridgeTest) with **85 scoreboarded transactions** |
 | Marlin stress layer (`verif/marlin_stress/`) | Implemented with Marlin 0.21.1 direct-Verilator `cargo test`: **7 tests** (host-ID smoke, host-register stress, SPI-mode stress, UART→SPI and SPI→UART bridge stress, direct-model smoke, and host/engine overflow sticky flags; 4,932 randomized cases + 19 sticky checks) |
@@ -114,10 +115,10 @@ Recorded verification (2026-12-17/18; lint, static audit, engine Icarus, Marlin,
 rustdv and FPGA self-test re-confirmed; the full rustdv and Marlin histories are
 also recorded in `verif/README.md`):
 
-- Engine cocotb suite: **47/47** on Icarus and **47/47** on Verilator (cycle-exact
+- Engine cocotb suite: **48/48** on Icarus and **48/48** on Verilator (cycle-exact
   against `tools/golden.py` plus wire-level peers; includes SPI modes 0–3 and
   the three USB-LS pair-mode tests).
-- Chip-top cocotb suite: **58/58** on Icarus and **58/58** on Verilator
+- Chip-top cocotb suite: **59/59** on Icarus and **59/59** on Verilator
   (includes `test_protocol_bridge.py`: 17 bridge-mode tests, the sustained
   rate tests: matched S5 45 produced / 44 delivered vs unmatched 102 produced /
   22 delivered, delivered words intact, the USB-LS pair/open-drain top
@@ -161,12 +162,10 @@ also recorded in `verif/README.md`):
   FPGA self-test is now an executed 10-section `run_all.sh` step
   (`FPGA_SELFTEST_PASS`); see `docs/TESTBENCH_QUALIFICATION.md`.
 - Gate-level / timing evidence for the current netlist: zero-delay GLS
-  **58/58** (`docs/GLS_G39.md`, independent rerun `docs/GLS_VC.md`); routed-SPEF
-  STA **+5.147/+8.092/+9.838 ns setup WNS** and **+0.172/+0.100/+0.037 ns hold
-  WNS** slow/typ/fast, 0 TNS/slew/cap violations, 29 max-fanout warnings and 58
-  unannotated drivers (`docs/STA_VC.md`); CVC full-SDF diagnostic smoke PASS at
-  all three corners with known SRAM/`dfrbpq_1` gaps and reset-window warnings
-  (`docs/SDF_G38.md`, `docs/SDF_VC.md`) — STA remains the timing signoff.
+  **59/59** (`docs/GLS_G40.md`); routed-SPEF STA **+2.8383/+7.0729/+9.5648 ns
+  setup WNS** and **+0.2797/+0.1240/+0.0305 ns hold WNS** slow/typ/fast,
+  0 TNS/slew/cap violations (`docs/G40_HARDEN_SIGNOFF.md`); STA is the timing
+  signoff.
 - Formal verification drove two RTL corrections in `src/pe_engine.v`:
   simultaneous capture-arm + engine-start is refused, and FIFO clear
   (`ENG_CTRL[2]`) atomically overrides same-cycle pushes/pops at the single
@@ -181,7 +180,8 @@ Several configurations and historical snapshots appear in the docs; always quote
 
 | Configuration | Engines | Program store | Area (placed logic + macro) | Utilisation | Setup WNS | Status |
 |---|---|---|---|---|---|---|
-| **`sram_g39` / `sram_vD` (current, Metal4, signed off 2026-12-17)** | 3 | 64×32 SRAM macros | **713,144 µm²** (synthesis estimate 490,279 µm²) | **59.02 %** | **+3.6863 ns** slow (typ +7.2474, fast +9.2197; hold +0.0803 ns fast) | all signoff checks + official precheck clear; GLS 58/58 |
+| **`sram_g40` (current, Metal4, signed off 2026-12-19, branch `sram256x32`)** | 3 | 256×32 SRAM macros (`RM_IHPSG13_2P_256x32_c2_bm_bist`) | **829,923 µm²** (synthesis estimate 472,180 µm²) | **68.69 %** | **+2.8383 ns** slow (typ +7.0729, fast +9.5648; hold +0.0305 ns fast) | all signoff checks + official precheck 10/10 clear; GLS 59/59 |
+| `sram_g39` / `sram_vD` (Metal4, 2026-12-17) | 3 | 64×32 SRAM macros | 713,144 µm² (synthesis estimate 490,279 µm²) | 59.02 % | +3.6863 ns slow (typ +7.2474, fast +9.2197; hold +0.0803 ns fast) | previous signoff + precheck clear; GLS 58/58 |
 | `sram_vC` (previous, TopMetal1, 2026-12-17) | 3 | 64×32 SRAM macros | 712,130 µm² | 58.94 % | +5.1474 ns slow | superseded: TopMetal1 rejected by TT precheck; kept as history |
 | `sram_g38` (previous signed off, 2026-12-16) | 3 | 64×32 SRAM macros | 705,284 µm² (synthesis estimate 604,531 µm²) | 58.38 % | +2.7034 ns slow (hold +0.0378 ns fast) | previous signoff record (`docs/GLS_G38.md`) |
 | Week-4 record (`wokwi`, 2026-12-12) | 2 | 64×32 flops | 712,741 µm² | 58.99 % | +1.2463 ns | earlier configuration record (`docs/W4_PROGRESS.md`) |

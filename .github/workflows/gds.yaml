@@ -23,9 +23,9 @@ jobs:
         with:
           pdk: ihp-sg13cmos5l
           top_module: tt_um_protoemu
-          gds_path: harden_artifacts/sram_g39/tt_um_protoemu.gds
-          lef_path: harden_artifacts/sram_g39/tt_um_protoemu.lef
-          verilog_path: harden_artifacts/sram_g39/tt_um_protoemu.nl.v
+          gds_path: harden_artifacts/sram_g40/tt_um_protoemu.gds
+          lef_path: harden_artifacts/sram_g40/tt_um_protoemu.lef
+          verilog_path: harden_artifacts/sram_g40/tt_um_protoemu.nl.v
 
   precheck:
     needs: gds

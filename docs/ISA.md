@@ -10,7 +10,7 @@
 |--------|----------|-------|-------|
 | 31:28  | OPCODE   | 4     | 16 opcodes |
 | 27:23  | COND     | 5     | 32 condition codes |
-| 22:15  | TARGET   | 8     | branch target within the engine's program slice |
+| 22:15  | TARGET   | 8     | branch target within the engine's 256-word program store |
 | 14:7   | IMM      | 8     | count / delay multiplier / literal / flag select |
 | 6:0    | SIDE_SET | 7     | pin actions + legacy REBASE bit, applied the cycle the instruction issues |
 
@@ -49,7 +49,7 @@ it); the assembler warns but permits it, the hardware makes it safe.
 | 0x7 | POP_TX     | OSR ← TX FIFO byte | FIFO empty: IMM=0 → stall; IMM≠0 → branch TARGET |
 | 0x8 | PUSH_RX    | RX FIFO (or bridge) ← ISR byte; RX_OVR sticky if full | PC+1 (or TARGET if COND) |
 | 0x9 | CRC_OP     | IMM[1:0]: 0=reset, 1=append/shift-out, 2=verify, 3=pause/resume feed | Verify fail → TARGET, else PC+1 |
-| 0xA | MATCH      | Masked 8-bit compare: `(imm[0] ? OSR : ISR)[7:0] & MASK` against `PATTERN & MASK`, both from config `+0x2 = {MASK[15:8], PATTERN[7:0]}` (reset: MASK=0xFF, PATTERN=0x00) | Match → TARGET, else PC+1 |
+| 0xA | MATCH      | Masked 8-bit compare: `imm[0]` selects ISR (0) / OSR (1), `imm[2:1]` selects byte lane 0..3; compared against `MATCH_CFG = {MASK[15:8], PATTERN[7:0]}` (reset: MASK=0xFF, PATTERN=0x00). `imm` 0/1 preserve the original lane-0 behavior | Match → TARGET, else PC+1 |
 | 0xB | LOAD_CNT   | LOOP_CNT ← IMM[7:0] | PC+1 |
 | 0xC | DEC_JNZ    | LOOP_CNT ← LOOP_CNT−1 | ≠0 → TARGET, else PC+1 |
 | 0xD | BR_BIT    | Test IMM-selected ISR/OSR bit vs IMM-selected expected level | Match → TARGET, else PC+1 |

@@ -6,7 +6,7 @@
 `default_nettype none
 
 module pe_engine #(
-    parameter PROG_DEPTH = 64,
+    parameter PROG_DEPTH = 256,
     parameter FIFO_DEPTH = 16,
     parameter AW         = 8,
     parameter CAPTURE    = 0
@@ -29,7 +29,7 @@ module pe_engine #(
     input  wire           cap_edge,
     input  wire           cap_rd,
     output wire [31:0]    cap_rdata,
-    output wire [6:0]     cap_count,
+    output wire [8:0]     cap_count,
     output wire           cap_full,
     output wire           cap_overrun,
     output wire           cap_armed,
@@ -57,7 +57,7 @@ module pe_engine #(
 );
 
   (* anyseq *) wire [31:0] f_cap_rdata;
-  (* anyseq *) wire [6:0]  f_cap_count;
+  (* anyseq *) wire [8:0]  f_cap_count;
   (* anyseq *) wire        f_cap_full, f_cap_overrun, f_cap_armed;
   (* anyseq *) wire [4:0]  f_tx_count, f_rx_count;
   (* anyseq *) wire        f_tx_full, f_rx_full;

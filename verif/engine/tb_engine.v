@@ -51,7 +51,7 @@ module tb_engine ();
   wire        sticky_stuff, sticky_crcerr;
 
   pe_engine #(
-      .PROG_DEPTH(64),
+      .PROG_DEPTH(256),
       .FIFO_DEPTH(16)
   ) dut (
       .clk            (clk),

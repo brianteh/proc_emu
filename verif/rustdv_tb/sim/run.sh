@@ -35,6 +35,6 @@ for p in programs/*.asm; do
 done
 iverilog -g2012 -DPE_SRAM_BEHAV -o "$BUILD/sim.vvp" -s pe_top \
   "$CRATE/sim/timescale.v" \
-  src/pe_sram_64x32.v src/pe_sync.v src/spi_slave.v src/pe_engine.v src/pe_top.v
+  src/pe_sram_256x32.v src/pe_sync.v src/spi_slave.v src/pe_engine.v src/pe_top.v
 vvp -M "$BUILD" -m pe_rustdv_tb "$BUILD/sim.vvp" 2>&1 | tee "$HOME/asic/protoemu/build/logs/rustdv_tb.log"
 grep -q 'REGRESSION: PASS' "$HOME/asic/protoemu/build/logs/rustdv_tb.log"

@@ -64,8 +64,30 @@ UPSIZE_PAIRS = {
 OUTPUT_PINS = {"X", "Y", "Q", "Q_N", "L_HI", "L_LO"}
 MACRO_OUTPUT_PORTS = {"A_DOUT", "B_DOUT"}
 
+
+def _tie_output_nets(text):
+    """Nets driven by sg13cmos5l_tiehi/tielo cells (singleton constant nets).
+
+    Yosys hilomap -singleton turns every constant into one tiehi/tielo cell
+    output net; those nets must stay unbuffered here so Project.RepairDesign
+    can build the spatial tie buffer tree over all constant loads.  Buffering
+    the shared tie net as a "macro data input" would move all BIST/BM/constant
+    macro pins onto one huge-fanout eco net.
+    """
+    out = set()
+    for m in re.finditer(
+        r"\bsg13cmos5l_tie(?:hi|lo)\s+\S+\s*\((.*?)\n\s*\);", text, re.S
+    ):
+        pm = re.search(
+            r"\.(?:L_HI|L_LO)\(\s*(\\\S+|[A-Za-z_][A-Za-z0-9_]*)\s*\)",
+            m.group(1),
+        )
+        if pm:
+            out.add(pm.group(1))
+    return out
+
 CELL_RE = re.compile(
-    r"(?m)^([ \t]*)(sg13cmos5l_\w+|RM_IHPSG13_2P_64x32_c2)([ \t]+)(\\\S+|\S+)([ \t]*\()(.*?)(\n[ \t]*\);)",
+    r"(?m)^([ \t]*)(sg13cmos5l_\w+|RM_IHPSG13_2P_256x32_c2_bm_bist)([ \t]+)(\\\S+|\S+)([ \t]*\()(.*?)(\n[ \t]*\);)",
     re.S,
 )
 PIN_RE = re.compile(r"\.(\w+)\(\s*([^()]*?)\s*\)", re.S)
@@ -87,7 +109,7 @@ def _collect_macro_nets(text):
     ctrl_nets = []
     din_nets = []
     for m in re.finditer(
-        r"RM_IHPSG13_2P_64x32_c2\s+(\\\S+)\s*\((.*?)\n[ \t]*\);",
+        r"RM_IHPSG13_2P_256x32_c2_bm_bist\s+(\\\S+)\s*\((.*?)\n[ \t]*\);",
         text,
         re.S,
     ):
@@ -172,8 +194,19 @@ def transform_netlist(path):
             raise RuntimeError(f"output upsize: expected 1 {inst}, got {n}")
 
     macro_dout, macro_addr, macro_ctrl, macro_din = _collect_macro_nets(text)
+    # Keep singleton tie-cell nets out of the macro Data/Address/Control
+    # buffer insertion (they are split by the RepairDesign tie tree instead).
+    tie_nets = _tie_output_nets(text)
+    if tie_nets:
+        print(f"[eco] shared tie nets skipped: {sorted(tie_nets)}")
+    macro_dout = [n for n in macro_dout if n not in tie_nets]
+    macro_addr = [n for n in macro_addr if n not in tie_nets]
+    macro_ctrl = [n for n in macro_ctrl if n not in tie_nets]
+    macro_din = [n for n in macro_din if n not in tie_nets]
     single_buffers = []  # (net, celltype)
     for n in LOGIC_BUFFER_NETS:
+        if n in tie_nets:
+            continue
         # only buffer nets that actually exist in this synthesized netlist
         # (driver + at least one load); net names shift when RTL changes.
         if len(_token_re(n).findall(text)) >= 2:

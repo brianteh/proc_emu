@@ -23,7 +23,7 @@ pub fn make_runtime(manifest: &Path) -> Result<VerilatorRuntime, Box<dyn std::er
         src.join("pe_engine.v"),
         src.join("pe_sync.v"),
         src.join("spi_slave.v"),
-        manifest.join("src").join("pe_sram_64x32_marin.v"),
+        manifest.join("src").join("pe_sram_256x32_marin.v"),
     ];
     let includes: Vec<PathBuf> = Vec::new();
     let artifact = manifest.join("target").join("marlin_artifacts");

@@ -15,7 +15,7 @@ mkdir -p build/logs
 LOG="build/logs/verilator_lint.log"
 verilator --lint-only -Wall -Wno-fatal -Wno-TIMESCALEMOD -Wno-DECLFILENAME \
   -DPE_SRAM_BEHAV --top-module tt_um_protoemu \
-  src/project.v src/pe_top.v src/pe_engine.v src/pe_sram_64x32.v \
+  src/project.v src/pe_top.v src/pe_engine.v src/pe_sram_256x32.v \
   src/pe_sync.v src/spi_slave.v >"$LOG" 2>&1
 RC=$?
 

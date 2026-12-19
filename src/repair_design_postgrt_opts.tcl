@@ -742,6 +742,79 @@ proc project_insert_hold_delays_generic {} {
     puts "\[postgrt\] generic hold inserted $inserted delay cells on $epcount endpoints (skipped $skipped)"
 }
 
+
+proc project_insert_macro_bwen_hold {} {
+    set block [ord::get_db_block]
+    set tech [ord::get_db_tech]
+    set dbu 1000.0
+    if {![catch {set dbu [expr {double([$tech getDbUnitsPerMicron])}]}]} {
+        set dbu 1000.0
+    }
+    # The final routed fast-corner hold check on sram_vC showed one residual
+    # macro endpoint (_77502_/Q -> e1 macro B_WEN, -14 ps) whose GRT-estimated
+    # slack was just above the generic hold scan cutoff.  Add one extra
+    # dlygate on the input of the macro pin's eco_buf driver before routing.
+    set targets {
+        {u_top.u_e1.u_store.u_macro B_WEN}
+    }
+    set idx 300
+    set inserted 0
+    foreach target $targets {
+        set macro [lindex $target 0]
+        set pinbit [lindex $target 1]
+        set fullpin "${macro}/${pinbit}"
+        if {[catch {set mpin [get_pins $fullpin]} perr] || [llength $mpin] != 1} {
+            puts "\[postgrt\] WARN: macro hold pin $fullpin lookup failed: $perr"
+            incr idx
+            continue
+        }
+        if {[catch {set mnet [get_nets -of_objects $mpin]} nerr] || [llength $mnet] != 1} {
+            puts "\[postgrt\] WARN: macro hold net for $fullpin lookup failed: $nerr"
+            incr idx
+            continue
+        }
+        set drvs [get_pins -of_objects $mnet -filter {direction == output}]
+        if {[llength $drvs] != 1} {
+            puts "\[postgrt\] WARN: macro hold net for $fullpin has [llength $drvs] drivers"
+            incr idx
+            continue
+        }
+        set drvcell [get_cells -of_objects $drvs]
+        if {[llength $drvcell] != 1} {
+            puts "\[postgrt\] WARN: macro hold driver cell for $fullpin count [llength $drvcell]"
+            incr idx
+            continue
+        }
+        set drvname [get_full_name $drvcell]
+        set apinname "${drvname}/A"
+        if {[catch {set apin [get_pins $apinname]} perr] || [llength $apin] != 1} {
+            puts "\[postgrt\] WARN: macro hold driver input $apinname lookup failed: $perr"
+            incr idx
+            continue
+        }
+        set it [$block findITerm $apinname]
+        if {$it eq "NULL" || $it eq ""} {
+            puts "\[postgrt\] WARN: macro hold driver iterm $apinname not found"
+            incr idx
+            continue
+        }
+        set bb [$it getBBox]
+        set x [expr {0.5 * (double([$bb xMin]) + double([$bb xMax]))}]
+        set y [expr {0.5 * (double([$bb yMin]) + double([$bb yMax]))}]
+        set bname "eco_hold_bwen_${idx}"
+        set nname "eco_hold_bwen_net_${idx}"
+        if {[catch {set ret [insert_buffer -buffer_cell sg13cmos5l_dlygate4sd3_1 -load_pins $apin -buffer_name $bname -net_name $nname -location [list [expr {$x / $dbu}] [expr {$y / $dbu}]]]} err]} {
+            puts "\[postgrt\] WARN: macro B_WEN hold insert failed for $apinname: $err"
+        } else {
+            incr inserted
+            puts "\[postgrt\] extra macro hold delay inserted before $apinname for $fullpin at [format %.2f [expr {$x / $dbu}]] [format %.2f [expr {$y / $dbu}]]"
+        }
+        incr idx
+    }
+    puts "\[postgrt\] inserted $inserted extra macro hold delay cells on [llength $targets] macro endpoints"
+}
+
+
 read_current_odb
 
 set_propagated_clock [all_clocks]
@@ -764,6 +837,7 @@ source $::env(SCRIPTS_DIR)/openroad/common/dpl.tcl
 
 project_buffer_high_slew_nets
 project_insert_hold_delays_generic
+project_insert_macro_bwen_hold
 
 # Re-DPL and GRT
 source $::env(SCRIPTS_DIR)/openroad/common/dpl.tcl

@@ -52,13 +52,13 @@ bash tools/verify/run_all.sh --no-mutants --no-synth
 | `test_translate.py` | made-up protocol translation, flow-control variants, bidirectional SPI↔UART, abort recovery, **S5 rate matched vs unmatched sustained tests** |
 | `test_protocol_bridge.py` | UART/SPI modes 0–3/I²C bridge matrix and testbench continuation helpers |
 | `test_cpu_port.py` | “CPU port” bridge byte path (name only, not a hardware CPU port): mode-0 SPI slave program + bridge routes, READY handshake, 3-engine async arrangement |
-| `test_match.py` | MATCH masked compare |
-| `test_capture.py` | edge capture in engine 2 SRAM (arm, dump, full/overrun, passive, start guard, UART decode from capture) |
+| `test_match.py` | MATCH masked compare; exact/masked and any ISR/OSR byte lane (`IMM[2:1]`) |
+| `test_capture.py` | edge capture in engine 2's 256×32 SRAM (arm, dump, 256-record full/overrun, passive, start guard, UART decode from capture) + host inference from real captures |
 
 ## Results at the latest verification pass
 
-- cocotb engine: **44/44** on Icarus and **44/44** on Verilator.
-- cocotb chip-top: **49/49** on Icarus and **49/49** on Verilator.
+- cocotb engine: **48/48** on Icarus and **48/48** on Verilator.
+- cocotb chip-top: **59/59** on Icarus and **59/59** on Verilator.
 - rustdv UVM-analog testbench (`verif/rustdv_tb/`): **4/4 tests PASS**
   (`REGRESSION: PASS`) covering **85 scoreboarded transactions**:
   `HostRegisterTest` (64 random register checks), `SpiModesTest` (master+slave

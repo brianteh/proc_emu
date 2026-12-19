@@ -33,12 +33,12 @@ if [ "${1:-}" = "--synth" ]; then
   echo "lib: $LIB"
 
   echo "--- variant A: engine + 64x32 program store (behavioural model) ---"
-  yosys -p "read_verilog -DPE_SRAM_BEHAV src/pe_sram_64x32.v src/pe_engine.v; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB; write_verilog -noattr build/engine_synth.v" \
+  yosys -p "read_verilog -DPE_SRAM_BEHAV src/pe_sram_256x32.v src/pe_engine.v; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB; write_verilog -noattr build/engine_synth.v" \
       > build/synth_engine.log 2>&1 || { tail -30 build/synth_engine.log; exit 1; }
   grep -E "^\s+[0-9]+ cells|Chip area|sequential elements" build/synth_engine.log
 
   echo "--- variant B: engine core only (program store blackboxed) ---"
-  yosys -p "read_verilog -DPE_SRAM_BEHAV src/pe_sram_64x32.v src/pe_engine.v; blackbox pe_sram_64x32; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB" \
+  yosys -p "read_verilog -DPE_SRAM_BEHAV src/pe_sram_256x32.v src/pe_engine.v; blackbox pe_sram_256x32; synth -top pe_engine -flatten; dfflibmap -liberty $LIB; abc -liberty $LIB; stat -liberty $LIB" \
       > build/synth_core.log 2>&1 || { tail -30 build/synth_core.log; exit 1; }
   grep -E "^\s+[0-9]+ cells|Chip area|sequential elements" build/synth_core.log
   echo SYNTH_PROBE_OK

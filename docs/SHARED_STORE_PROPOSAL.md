@@ -1,13 +1,19 @@
 # Proposal: one program memory for the three engines
 
-> 2026-12-14. **Proposal only — no RTL, config or run has been changed.** This
-> document exists so the decision can be taken on numbers instead of intuition.
+> **Status:** proposal only — **not implemented and not adopted.**
+> **Current state:** the three-engine SRAM configuration signed off as
+> `sram_g38` on 2026-12-16 using three separate 64×32 macros
+> (`docs/SRAM_VARIANT.md`, `docs/DRT_CONVERGENCE.md` §18.28).
 >
-> Context: the three-macro floorplan does not detail-route
-> (`docs/DRT_CONVERGENCE.md`), and the cause is the macro pin faces and their
-> corridors, not the cells (`docs/IHP_SRAM_INTEGRATION.md`). The cheapest fix is
-> a floorplan with real channels; the structural fix is to stop having three pin
-> faces at all.
+> 2026-12-14, written before routing closed. Kept so the decision can be
+> revisited on numbers instead of intuition.
+>
+> Context at the time: the three-macro floorplan did not detail-route
+> (`docs/DRT_CONVERGENCE.md`), and the cause was the macro pin faces and their
+> corridors, not the cells (`docs/IHP_SRAM_INTEGRATION.md`). The cheapest fix
+> proved to be a floorplan with real channels (2 + 1 layout, adopted in
+> `sram_g12` and carried through `sram_g38`); this proposal is the structural
+> alternative that was not needed.
 
 ## 1. The proposal
 
@@ -134,7 +140,7 @@ they run. That is the version worth prototyping.
   `{engine, prog_waddr[5:0]}` at the store, so the existing per-engine register
   decode still means "write into engine *n*'s program".
 - Keep the macro's `A_DLY`/`B_DLY` tied high and the BIST pins tied low, as the
-  datasheet requires and as `pe_sram_64x32.v` already does for the current macro.
+  datasheet requires and as `pe_sram_256x32.v` already does for the current macro.
 
 ## 7. Verification
 

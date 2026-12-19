@@ -71,7 +71,7 @@ proc project_place_macro_buffers {} {
     foreach inst [$block getInsts] {
         set m [$inst getMaster]
         set mname [$m getName]
-        if {$mname ne "RM_IHPSG13_2P_64x32_c2"} {
+        if {$mname ne "RM_IHPSG13_2P_256x32_c2_bm_bist"} {
             continue
         }
         set mbb [$inst getBBox]
@@ -180,6 +180,69 @@ proc project_place_macro_buffers {} {
     puts "\[repair-opts\] placed $moved macro-side buffers at their macro pin faces ($nomatch unmatched)"
 }
 
+# ---------------------------------------------------------------------------
+# Bounded tie fanout: build a real buffer tree on each singleton tie cell
+# output net instead of OpenROAD's repair_tie_fanout (which clones one tie
+# cell per load).  The singleton tie cells come from hilomap -singleton in
+# Project.Synthesis; this is the sram_g28 tie-tree fix restored for sram_g40.
+# ---------------------------------------------------------------------------
+proc project_buffer_tie_net {net bufcell max_fanout} {
+    set block [ord::get_db_block]
+    set dbu 1000.0
+    if {[catch {set dbu [expr {double([[ord::get_db_tech] getDbUnitsPerMicron])}]}]} {
+        set dbu 1000.0
+    }
+    set level 0
+    while {$level < 8} {
+        set loads [get_pins -of_objects $net -filter "direction == input"]
+        set n [llength $loads]
+        if {$n <= $max_fanout} {
+            break
+        }
+        # dbITerm has no getLocation; use its bbox centre (dbu), order loads
+        # spatially (50 um x-bucket, then y), and place each group's buffer
+        # at the group centroid.
+        set items [list]
+        foreach p $loads {
+            set x 0.0; set y 0.0
+            set nm [get_full_name $p]
+            if {![catch {set it [$block findITerm $nm]}] && $it ne "NULL" && $it ne ""} {
+                if {![catch {set bb [$it getBBox]}]} {
+                    set x [expr {0.5 * (double([$bb xMin]) + double([$bb xMax]))}]
+                    set y [expr {0.5 * (double([$bb yMin]) + double([$bb yMax]))}]
+                }
+            }
+            set bucket [expr {int($x / (50.0 * $dbu))}]
+            set key [expr {$bucket * 1000000000 + int($y)}]
+            lappend items [list $key $p $x $y]
+        }
+        set items [lsort -integer -index 0 $items]
+        set inserted 0
+        set i 0
+        while {$i < $n} {
+            set grp [lrange $items $i [expr {$i + $max_fanout - 1}]]
+            set g [list]
+            set sx 0.0; set sy 0.0; set cnt 0
+            foreach item $grp {
+                lappend g [lindex $item 1]
+                set sx [expr {$sx + [lindex $item 2]}]
+                set sy [expr {$sy + [lindex $item 3]}]
+                incr cnt
+            }
+            if {$cnt > 0} {
+                set loc [list [expr {$sx / $cnt / $dbu}] [expr {$sy / $cnt / $dbu}]]
+                log_cmd insert_buffer -buffer_cell $bufcell -net $net -load_pins $g -location $loc -buffer_name "tiebuf_${level}_${inserted}" -net_name "tienet_${level}_${inserted}"
+            } else {
+                log_cmd insert_buffer -buffer_cell $bufcell -net $net -load_pins $g -buffer_name "tiebuf_${level}_${inserted}" -net_name "tienet_${level}_${inserted}"
+            }
+            incr inserted
+            incr i $max_fanout
+        }
+        puts "\[INFO\] tie tree level $level: split $n loads into $inserted buffers on [get_full_name $net]"
+        incr level
+    }
+}
+
 read_current_odb
 
 unset_propagated_clock [all_clocks]
@@ -229,10 +292,19 @@ if { $::env(DESIGN_REPAIR_PRE_PLACEMENT) } {
 log_cmd repair_design {*}$arg_list
 
 if { $::env(DESIGN_REPAIR_TIE_FANOUT) } {
-    # repair tie lo fanout
-    repair_tie_fanout -verbose -separation $::env(DESIGN_REPAIR_TIE_SEPARATION) $::env(SYNTH_TIELO_CELL)
-    # repair tie hi fanout
-    repair_tie_fanout -verbose -separation $::env(DESIGN_REPAIR_TIE_SEPARATION) $::env(SYNTH_TIEHI_CELL)
+    set tie_bufcell sg13cmos5l_buf_1
+    puts "\[INFO\] tie tree buffer cell: $tie_bufcell"
+    foreach tie_ref {sg13cmos5l_tielo sg13cmos5l_tiehi} {
+        set ties [get_cells -hierarchical -filter "ref_name == $tie_ref"]
+        puts "\[INFO\] tie tree: [llength $ties] $tie_ref cells"
+        foreach c $ties {
+            set op [get_pins -of_objects $c -filter "direction == output"]
+            if {[llength $op] == 0} { continue }
+            set net [get_nets -of_objects $op]
+            project_buffer_tie_net $net $tie_bufcell 10
+        }
+    }
+    report_floating_nets -verbose
 }
 
 report_floating_nets -verbose

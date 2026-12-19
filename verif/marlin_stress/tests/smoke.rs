@@ -12,7 +12,7 @@ fn host_id_smoke() -> Result<(), Box<dyn std::error::Error>> {
         src_dir.join("pe_engine.v"),
         src_dir.join("pe_sync.v"),
         src_dir.join("spi_slave.v"),
-        manifest.join("src").join("pe_sram_64x32_marin.v"),
+        manifest.join("src").join("pe_sram_256x32_marin.v"),
     ];
     let includes: Vec<PathBuf> = Vec::new();
     let artifact = manifest.join("target").join("marlin_artifacts");

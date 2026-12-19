@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """capture_infer.py -- host-side protocol inference over edge-capture dumps.
 
-The chip's edge capture (docs/EDGE_CAPTURE.md) stores up to 64 records of
+The chip's edge capture (docs/EDGE_CAPTURE.md) stores up to 256 records of
 {cycle[15:0], vpin_sync[15:0]} while engine 2 is halted.  This tool is the
 host-side analysis stage: it reads a capture dump (JSON), infers the physical
 layer and framing parameters, and optionally emits a protocol model, an ISA
@@ -21,7 +21,7 @@ Capture JSON format accepted:
      "records": [{"t": <raw 16-bit cycle stamp>, "levels": <16-bit vpin levels>}, ...]}
 or the equivalent list of 32-bit raw words / [t, levels] pairs.
 A raw SRAM word is {cycle_now[31:16], vpin_levels[15:0]}; CAP_STATUS.count
-selects the valid prefix of the 64-word dump (unwritten/stale words after it
+selects the valid prefix of the 256-word dump (unwritten/stale words after it
 are ignored).
 
 The 16-bit *cycle* timestamps are the time information the hardware records:
@@ -110,7 +110,7 @@ class Capture:
 
         Hardware leaves unwritten/stale words after the valid prefix; `count`
         (from CAP_STATUS) masks them.  If count is absent and the caller
-        supplies a full 64-word dump, trailing zero words are treated as
+        supplies a full 256-word dump, trailing zero words are treated as
         unwritten.
         """
         raw_words = [int(w) & 0xFFFFFFFF for w in words]
@@ -119,7 +119,7 @@ class Capture:
             count = st.get("count")
         if count is None:
             count = len(raw_words)
-            if len(raw_words) == 64 and raw_words and raw_words[-1] == 0:
+            if len(raw_words) in (64, 256) and raw_words and raw_words[-1] == 0:
                 while count > 0 and raw_words[count - 1] == 0:
                     count -= 1
         count = max(0, min(int(count), len(raw_words)))
@@ -1305,7 +1305,7 @@ def _selftest_metadata():
     assert c2.count == len(words) and c2.complete(), (c2.count, c2.complete())
     m = infer_uart(c2)
     assert m is not None and m["bytes"] == [0xA5], m
-    # Trailing zero words trimmed when count is absent from a full 64-word dump
+    # Trailing zero words trimmed when count is absent from a full 256-word dump
     c3 = Capture.from_raw_words(raw)
     assert len(c3.raw) == len(words), (len(c3.raw), len(words))
     # Overrun flag propagates to the model's capture quality field

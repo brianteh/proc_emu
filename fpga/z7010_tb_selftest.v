@@ -1,7 +1,7 @@
 // z7010_tb_selftest.v — simulation check for the 3-pin FPGA self-test build.
 //
 //   iverilog -g2012 -DPE_SRAM_BEHAV -o /tmp/st.vvp \
-//       src/project.v src/pe_top.v src/pe_engine.v src/pe_sram_64x32.v \
+//       src/project.v src/pe_top.v src/pe_engine.v src/pe_sram_256x32.v \
 //       src/pe_sync.v src/spi_slave.v fpga/selftest_spi.v \
 //       fpga/z7010_selftest_top.v fpga/z7010_tb_selftest.v
 //   vvp /tmp/st.vvp          # prints SELFTEST PASS / SELFTEST FAIL

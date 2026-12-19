@@ -137,9 +137,9 @@ that overlap an engine start.
 | `test_top.py` | host SPI transactions, ID/registers, CRC_HI config, loader, host TX/RX FIFOs, F65 FIFO wrap, UART, zero-host SPI↔UART bridge |
 | `test_translate.py` | made-up protocol translation, flow-control variants, bidirectional SPI↔UART, abort recovery, **sustained S5→S5 rate matched (45 produced / 44 delivered) vs unmatched (102 produced / 22 delivered, delivered words intact)** |
 | `test_protocol_bridge.py` | **17 bridge tests**: SPI master modes 0–3 RX→UART TX; UART RX→SPI master modes 0–3 TX; external SPI master→SPI slave modes 0–3→UART TX; UART↔I²C bidirectional with stretch; SPI slave modes 0–3↔I²C↔SPI master modes 0–3 |
-| `test_capture.py` | edge capture in engine 2's 64×32 store: edge records/timestamps, full+overrun, passive running engine, start guard, UART byte decoded from the log alone |
+| `test_capture.py` | edge capture in engine 2's 256×32 store: edge records/timestamps, 256-record full+overrun, passive running engine, start guard, UART byte decoded from the log alone; host inference from real UART/SPI/USB-NRZI captures |
 | `test_cpu_port.py` | CPU byte port, READY handshake, 3-engine async link |
-| `test_match.py` | MATCH masked compare (replaces retired LINE_SPEC) |
+| `test_match.py` | MATCH masked compare and any ISR/OSR byte lane (`IMM[2:1]`) |
 
 The bridge is **buffer-then-drop** (F51/F53): when a destination TX FIFO is
 full the bridge stops, source RX fills, and surplus bytes set `sticky_rxovr` and
@@ -203,7 +203,7 @@ stress, while rustdv is the UVM-analog layer.
 
 | Proof | DUT | Main invariants |
 |---|---|---|
-| `capture.sby` | `pe_engine #(CAPTURE=1)` | ring count `<=64`; `full ⇔ count==64`; overrun implies full; armed implies engine not running (including same-cycle arm+start); empty ring reads zero |
+| `capture.sby` | `pe_engine #(CAPTURE=1)` | ring count `<=256`; `full ⇔ count==256`; overrun implies full; armed implies engine not running (including same-cycle arm+start); empty ring reads zero |
 | `fifo.sby` | `pe_engine` (FIFO_DEPTH=8) | TX/RX count `<=8`; full flags equivalent; pointer distance equals count; full pointers wrap together (F65 error class excluded) |
 | `config_crc.sby` | `pe_engine` | CRC width clamps `<=32` (0 maps to 1 on write); contiguous mask for widths 0..32; masked polynomial/base/feedback terms; `fb1 = fb0 ^ poly`; stuff threshold 1..15 |
 | `bridge.sby` | `pe_top` + symbolic engine stub | pairwise destination exclusivity (two sources never pop to one destination in a cycle); pops only enabled/valid/non-empty and map to their route; engine destination push never with full FIFO or host write; host RX push room; two engines driving one output vpin (or any drive on input-only vpin) forces `pin_conflict_next` |
@@ -222,7 +222,7 @@ cycle, so all route/occupancy/drive combinations are covered.
    earlier/later non-blocking assignments could make pointer and count
    disagree (F65 class).
 
-Both fixes are covered by the full cocotb suite (44/44 engine, 49/49 top on
+Both fixes are covered by the full cocotb suite (48/48 engine, 59/59 top on
 both simulators) and by the formal proofs, and did not change the normal RTL
 interface.
 

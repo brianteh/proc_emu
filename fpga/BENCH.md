@@ -154,7 +154,7 @@ Run from the repository root (Icarus Verilog 11):
 
 ```bash
 iverilog -g2012 -DPE_SRAM_BEHAV -o /tmp/bench.vvp \
-  src/project.v src/pe_top.v src/pe_engine.v src/pe_sram_64x32.v \
+  src/project.v src/pe_top.v src/pe_engine.v src/pe_sram_256x32.v \
   src/pe_sync.v src/spi_slave.v \
   fpga/bench_bram_1w1r.v fpga/bench_host_spi.v fpga/bench_pattern_gen.v \
   fpga/bench_recorder.v fpga/bench_core.v fpga/z7010_tb_bench.v

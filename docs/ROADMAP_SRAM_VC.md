@@ -763,7 +763,7 @@ Before claiming a new signoff:
 |---|---|
 | `src/pe_engine.v` | engine ISA, fetch/chain, TX/RX, CRC, capture, sticky flags |
 | `src/pe_top.v` | top, host registers, host FIFOs, bridge, pin resolver, flags |
-| `src/pe_sram_64x32.v` | current 64×32 two-port wrapper / behavioural model |
+| `src/pe_sram_256x32.v` | current 64×32 two-port wrapper / behavioural model |
 | `src/config.json`, `src/config_C.json` | flow/floorplan config (g39 snapshot in `protoemu_g39`) |
 | `tools/golden.py` | cycle-exact engine model |
 | `tools/asm.py` | assembler; `.asm` directives (`.codec`, `.map`, `.crc_*`, `.chain`) |

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """
-test_capture.py — edge capture in engine 2's 64x32 program SRAM.
+test_capture.py — edge capture in engine 2's 256x32 program SRAM.
 
 The ring records {cycle[15:0], vpin_sync[15:0]} on every edge of vpins
 0-15. Engine 2 is halted while armed; port B writes the ring, port A feeds
@@ -41,6 +41,11 @@ async def cap_dump(sim, count, ext_in=0):
             for _ in range(count)]
 
 
+def cap_count(st):
+    """Decode the 9-bit CAP_STATUS count: [6:0] low, [11:10] high."""
+    return (st & 0x7F) | (((st >> 10) & 0x3) << 7)
+
+
 def ts(word):
     return (word >> 16) & 0xFFFF
 
@@ -65,7 +70,7 @@ async def test_capture_records_edges(dut):
     await cap_stop(sim, ext_in=CPIN)
 
     st = await cap_status(sim)
-    count = st & 0x7F
+    count = cap_count(st)
     assert count == 8, f"captured {count} records, expected 8"
     assert (st >> 7) & 1 == 0, "full set with only eight edges"
     assert (st >> 8) & 1 == 0, "overrun set with only eight edges"
@@ -83,23 +88,25 @@ async def test_capture_records_edges(dut):
 
 @cocotb.test()
 async def test_capture_stops_when_full(dut):
-    """More than 64 edges: count saturates, full and overrun are sticky."""
-    dut._log.info("capture stops when full")
+    """More than 256 edges: count saturates at 256 (9-bit count), full and
+    overrun are sticky, and records beyond the old 64-entry bound are stored."""
+    dut._log.info("capture stops when full (256 records)")
     sim = await bring_up(dut)
     await cap_begin(sim)
-    for i in range(80):
+    for i in range(270):
         await sim.step(ext_in=((i & 1) << CAP_VPIN))
     await cap_stop(sim)
 
     st = await cap_status(sim)
-    count = st & 0x7F
-    assert count == 64, f"count {count}, expected 64 (full)"
-    assert (st >> 7) & 1 == 1, "full not set after 80 edges"
-    assert (st >> 8) & 1 == 1, "overrun not set after 80 edges"
+    count = cap_count(st)
+    assert count == 256, f"count {count}, expected 256 (full)"
+    assert (st >> 7) & 1 == 1, "full not set after 270 edges"
+    assert (st >> 8) & 1 == 1, "overrun not set after 270 edges"
     assert (st >> 9) & 1 == 0, "armed still set after stop"
 
-    recs = await cap_dump(sim, 64)
-    assert len(recs) == 64
+    # Read past record 64 to prove the ring uses the full 256-word SRAM.
+    recs = await cap_dump(sim, 81)
+    assert len(recs) == 81
     assert all(w != 0 for w in recs), "empty records in a full ring"
 
 
@@ -122,7 +129,7 @@ async def test_capture_is_passive(dut):
         f"engine 0 UART changed while capture was armed: {frames}")
 
     st = await cap_status(sim, ext_in=idle)
-    assert (st & 0x7F) > 0, "capture saw no engine-0 pin activity"
+    assert cap_count(st) > 0, "capture saw no engine-0 pin activity"
     await cap_stop(sim, ext_in=idle)
 
 
@@ -169,7 +176,7 @@ async def test_capture_decodes_uart_frame(dut):
     await cap_stop(sim, ext_in=idle)
 
     st = await cap_status(sim, ext_in=idle)
-    count = st & 0x7F
+    count = cap_count(st)
     assert count >= 4, f"only {count} capture records for a UART frame"
     recs = await cap_dump(sim, count, ext_in=idle)
     assert level(recs[0]) == 0, "first record is not the start-bit fall"
@@ -186,16 +193,16 @@ async def test_capture_decodes_uart_frame(dut):
 
 
 def _write_capture_json(name, st, recs):
-    """Write a capture dump with raw 64 SRAM words + CAP_STATUS metadata.
+    """Write a capture dump with raw 256 SRAM words + CAP_STATUS metadata.
 
-    Hardware gives 64 raw words ({cycle[31:16], levels[15:0]}); only the first
+    Hardware gives 256 raw words ({cycle[31:16], levels[15:0]}); only the first
     CAP_STATUS.count words are valid, and trailing words may be stale/zero.
     sample_clock_hz is null: the host knows cycle counts, not Hz.
     """
     BUILD.mkdir(exist_ok=True)
-    count = st & 0x7F
+    count = cap_count(st)
     raw = [int(w) & 0xFFFFFFFF for w in recs][:count]
-    raw += [0] * (64 - len(raw))
+    raw += [0] * (256 - len(raw))
     out = {
         "schema": 1,
         "sample_clock_hz": None,
@@ -242,7 +249,7 @@ async def test_capture_infer_uart_and_run_engine(dut):
     await cap_stop(sim, ext_in=idle)
 
     st = await cap_status(sim, ext_in=idle)
-    count = st & 0x7F
+    count = cap_count(st)
     recs = await cap_dump(sim, count, ext_in=idle)
     path = _write_capture_json("uart", st, recs)
 
@@ -298,7 +305,7 @@ async def test_capture_infer_spi_mode0(dut):
     await cap_stop(sim, ext_in=idle_mask)
 
     st = await cap_status(sim, ext_in=idle_mask)
-    count = st & 0x7F
+    count = cap_count(st)
     recs = await cap_dump(sim, count, ext_in=idle_mask)
     path = _write_capture_json("spi", st, recs)
 
@@ -347,7 +354,7 @@ async def test_capture_infer_usb_nrzi(dut):
     await cap_stop(sim, ext_in=(levels[-1] << CAP_VPIN))
 
     st = await cap_status(sim, ext_in=idle)
-    count = st & 0x7F
+    count = cap_count(st)
     recs = await cap_dump(sim, count, ext_in=idle)
     path = _write_capture_json("linecode", st, recs)
 
@@ -375,7 +382,7 @@ async def _capture_cycles(sim, cycles, idle_mask):
         await sim.step(ext_in=mask)
     await cap_stop(sim, ext_in=cycles[-1] if cycles else idle_mask)
     st = await cap_status(sim, ext_in=idle_mask)
-    count = st & 0x7F
+    count = cap_count(st)
     recs = await cap_dump(sim, count, ext_in=idle_mask)
     return st, recs
 
@@ -390,7 +397,7 @@ async def test_capture_infer_uart_variants_and_multi(dut):
     sim = await bring_up(dut)
     idle = CPIN
 
-    # Snapshot 1: two 8N1 frames (0xA5, 0x3C) in one 64-edge window.
+    # Snapshot 1: two 8N1 frames (0xA5, 0x3C) in one capture window.
     cycles = ([1] * (2 * BP) + uart_wave(0xA5, BP) + [1] * (3 * BP) +
               uart_wave(0x3C, BP) + [1] * (2 * BP))
     st, recs = await _capture_cycles(

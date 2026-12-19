@@ -72,3 +72,26 @@ async def test_match_exact_and_masked(dut):
         "a masked match on the high nibble did not branch: the don't-care bits "
         "are being compared")
     assert got["field miss"] == 0, "a differing high nibble still matched"
+
+
+@cocotb.test()
+async def test_match_any_byte_lane(dut):
+    """MATCH selects any ISR/OSR byte lane with IMM[2:1] and source with
+    IMM[0]; verify lane 1 of ISR (the previous received byte) here."""
+    dut._log.info("MATCH: byte-lane compare")
+    sim = await bring_up(dut)
+    await load_engine(sim, 0, "match_lane_probe")
+    await start_engine(sim, 0)
+
+    # First frame A5 -> ISR[7:0]; second frame 5A shifts A5 to ISR[15:8].
+    await spi_xfer(sim, 0x12, 0xFFA5)       # mask FF, pattern A5
+    await send_frame(sim, 0xA5)
+    await send_frame(sim, 0x5A)
+    assert verdict(sim) == 1, "MATCH did not hit ISR lane 1 (0xA5)"
+
+    # New pair: first frame 11 lands in lane 1 after the second frame 22;
+    # pattern AA must miss.
+    await spi_xfer(sim, 0x12, 0xFFAA)
+    await send_frame(sim, 0x11)
+    await send_frame(sim, 0x22)
+    assert verdict(sim) == 0, "MATCH lane 1 ignored the pattern mismatch"

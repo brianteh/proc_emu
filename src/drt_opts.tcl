@@ -89,6 +89,14 @@ if { [info exists ::env(DRT_DISABLE_AUTO_TAPER)] } {
     }
 }
 
+# Pre-DRT antenna repair may legalize/move cells after the last global-route
+# step, leaving some pin outside its guide and causing DRT-0218 ("Guide is not
+# connected to design").  Refresh global routing on the current ODB before
+# detailed route so guides match the post-repair placement.  This is the
+# same GRT script used by OpenROAD.GlobalRouting; guides are written into the
+# live ODB.
+source $::env(SCRIPTS_DIR)/openroad/common/grt.tcl
+
 set drc_report_iter_step_arg ""
 if { $::env(DRT_SAVE_SNAPSHOTS) } {
     set_debug_level DRT snapshot 1

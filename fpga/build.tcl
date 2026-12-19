@@ -43,8 +43,8 @@ if {$mode eq "selftest"} {
 
 puts "== reading sources"
 # Current RTL has three behavioural 64x32 two-port SRAM stores
-# (src/pe_sram_64x32.v with PE_SRAM_BEHAV); without this define Vivado would
-# try to resolve the PDK macro RM_IHPSG13_2P_64x32_c2.
+# (src/pe_sram_256x32.v with PE_SRAM_BEHAV); without this define Vivado would
+# try to resolve the PDK macro RM_IHPSG13_2P_256x32_c2_bm_bist.
 set_property verilog_define {PE_SRAM_BEHAV} [current_fileset]
 read_verilog $srcs
 read_xdc $xdc

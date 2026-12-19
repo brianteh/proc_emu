@@ -27,7 +27,7 @@ module capture_formal (
 );
 
   wire [31:0] cap_rdata;
-  wire [6:0]  cap_count;
+  wire [8:0]  cap_count;
   wire        cap_full, cap_overrun, cap_armed;
   wire [4:0]  tx_count, rx_count;
   wire        tx_full, rx_full;
@@ -37,7 +37,7 @@ module capture_formal (
   wire        running, sticky_timeout, sticky_rxovr, sticky_config;
   wire        sticky_stuff, sticky_crcerr, irq;
 
-  pe_engine #(.PROG_DEPTH(64), .FIFO_DEPTH(8), .CAPTURE(1)) dut (
+  pe_engine #(.PROG_DEPTH(256), .FIFO_DEPTH(8), .CAPTURE(1)) dut (
       .clk(clk), .rst_n(rst_n),
       .prog_wr(prog_wr), .prog_waddr(prog_waddr), .prog_wdata(prog_wdata),
       .cfg_wr(cfg_wr), .cfg_waddr(cfg_waddr), .cfg_wdata(cfg_wdata),
@@ -68,8 +68,8 @@ module capture_formal (
     if (rst_n) begin
       // Ring occupancy: writes only while armed and below 64, and the full
       // flag is exactly the occupancy==64 state.
-      assert (cap_count <= 7'd64);
-      assert (cap_full == (cap_count == 7'd64));
+      assert (cap_count <= 9'd256);
+      assert (cap_full == (cap_count == 9'd256));
 
       // Overrun can only be raised once the ring is full; once raised it
       // stays set until arm/clear resets the ring.
@@ -80,13 +80,13 @@ module capture_formal (
       if (cap_armed) assert (!running);
 
       // A read of an empty ring always returns zero.
-      if (cap_count == 7'd0) assert (cap_rdata == 32'd0);
+      if (cap_count == 9'd0) assert (cap_rdata == 32'd0);
 
       // Control priority: arm (only when halted) wins over clear/stop; a
       // clear while not arming empties the ring and clears full/overrun;
       // stop while armed releases the arm unless arm/clear takes priority.
       if (cap_arm && !running) begin
-        assert (cap_count <= 7'd64); // structural, checked across transition
+        assert (cap_count <= 9'd256); // structural, checked across transition
       end
     end
   end

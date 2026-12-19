@@ -17,7 +17,7 @@ configuration DB, TLM analysis ports, sequences, scoreboards) belongs in
 - `src/lib.rs` — `#[verilog(...)] struct PeTop`, Marlin runtime setup, host SPI
   BFM, program/config loader, CPOL/CPHA `SpiPeer`, UART waveform/decode, and
   the pluggable `Wire` hook.
-- `src/pe_sram_64x32_marin.v` — behavioural 64×32 two-port store matching
+- `src/pe_sram_256x32_marin.v` — behavioural 64×32 two-port store matching
   `PE_SRAM_BEHAV`; Marlin does not expose Verilator `-D` flags, so this module
   replaces the PDK macro branch at Verilator compile time.
 - `tests/stress.rs` — randomized high-volume stress tests:

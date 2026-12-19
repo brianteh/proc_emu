@@ -1,24 +1,24 @@
-// Behavioural 64x32 two-port program store for Marlin/Verilator stress tests.
-// Same one-cycle read latency and four sources as src/pe_sram_64x32.v's
+// Behavioural 256x32 two-port program store for Marlin/Verilator stress tests.
+// Same one-cycle read latency and four sources as src/pe_sram_256x32.v's
 // PE_SRAM_BEHAV branch; Marlin does not expose Verilator -D flags, so the
 // behavioural module is supplied directly here instead of defining
 // PE_SRAM_BEHAV for the PDK macro branch.
 `default_nettype none
 
-module pe_sram_64x32 (
+module pe_sram_256x32 (
     input  wire        clk,
     input  wire        a_en,
     input  wire        a_wen,
-    input  wire [5:0]  a_addr,
+    input  wire [7:0]  a_addr,
     input  wire [31:0] a_din,
     output wire [31:0] a_dout,
     input  wire        b_en,
     input  wire        b_wen,
-    input  wire [5:0]  b_addr,
+    input  wire [7:0]  b_addr,
     input  wire [31:0] b_din,
     output wire [31:0] b_dout
 );
-  reg [31:0] mem [0:63];
+  reg [31:0] mem [0:255];
   reg [31:0] a_q, b_q;
 
   always @(posedge clk) begin

@@ -3,7 +3,7 @@ project:
   title:        "Protocol Emulator — 3 microcoded SRAM engines + bridge"
   author:       "brianteh"
   discord:      ""
-  description:  "Three programmable microcoded engines with 64-word SRAM stores, host SPI and 4x4 byte bridge for UART/SPI/I2C/USB-style protocols"
+  description:  "Three programmable microcoded engines with 256-word SRAM stores, host SPI and 4x4 byte bridge for UART/SPI/I2C/USB-style protocols"
   language:     "Verilog"
   clock_hz:     60000000
 
@@ -18,7 +18,7 @@ project:
     - "project.v"
     - "pe_top.v"
     - "pe_engine.v"
-    - "pe_sram_64x32.v"
+    - "pe_sram_256x32.v"
     - "pe_sync.v"
     - "spi_slave.v"
 
